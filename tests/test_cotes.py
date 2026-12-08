@@ -9,6 +9,7 @@ import ast
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,8 +18,14 @@ FIXTURE = Path(__file__).with_name("fixtures") / "contrat" / "cotes.json"
 CAS = json.loads(FIXTURE.read_text(encoding="utf-8"))["cas"]
 
 NOM_CONSTANTE = re.compile(r"[A-Z][A-Z0-9_]*")
-# Saisie admise dans le champ de cote : virgule ou point, signe moins, exposant.
+# Saisie admise dans le champ de cote : virgule ou point, signe moins, exposant, 40 caractères.
 SAISIE = re.compile(r"-?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?", re.ASCII)
+SAISIE_MAX = 40
+# Fins de ligne de Python : `\r` seul compte aussi.
+FIN_DE_LIGNE = re.compile(r"\r\n|\r|\n")
+FIN_DE_LIGNE_OCTETS = re.compile(rb"\r\n|\r|\n")
+# Au-delà, une saisie à exposant s'écrit en flottant même sur un entier.
+ENTIER_EXACT = 1e15
 
 
 def tete(module: ast.Module):
@@ -31,14 +38,16 @@ def tete(module: ast.Module):
 
 def _decalages(octets: bytes) -> list[int]:
     """Position en octets du début de chaque ligne (ast compte les colonnes en octets UTF-8)."""
-    return [0] + [i + 1 for i, o in enumerate(octets) if o == ord("\n")]
+    return [0] + [m.end() for m in FIN_DE_LIGNE_OCTETS.finditer(octets)]
 
 
 def cotes_selon_ast(source: str) -> list[dict]:
-    """Les cotes de la tête de `source`, avec le texte du nombre (`segment`) et de l'expression."""
+    """Les cotes de la tête de `source`, avec le texte du nombre (`segment`) et de l'expression.
+    Une marque d'ordre des octets en tête est ignorée, comme à l'import."""
+    source = source.removeprefix("\ufeff")
     octets = source.encode("utf-8")
     debuts = _decalages(octets)
-    lignes = source.split("\n")
+    lignes = FIN_DE_LIGNE.split(source)
     trouvees = []
     for noeud in tete(ast.parse(source)):
         if not isinstance(noeud, ast.Assign) or noeud.col_offset != 0:
@@ -79,7 +88,11 @@ def _litterale(noeud: ast.Assign, nom: str, segment: str, ligne: str) -> bool:
 
 def saisie_valide(saisie: str) -> bool:
     texte = saisie.strip()
-    return bool(SAISIE.fullmatch(texte)) and math.isfinite(float(texte.replace(",", ".")))
+    return (
+        len(texte) <= SAISIE_MAX
+        and bool(SAISIE.fullmatch(texte))
+        and math.isfinite(float(texte.replace(",", ".")))
+    )
 
 
 def forme_flottante(nombre: str) -> bool:
@@ -87,18 +100,34 @@ def forme_flottante(nombre: str) -> bool:
 
 
 def test_des_cas_et_des_reecritures():
-    assert len(CAS) >= 5
-    assert sum(len(cas["reecritures"]) for cas in CAS) >= 40
+    assert len(CAS) >= 12
+    assert sum(len(cas["reecritures"]) for cas in CAS) >= 50
 
 
-def test_gachette_est_la_tete_du_depot():
+def test_gachette_garde_des_constantes_apres_le_premier_def():
+    """L'instantané de gachette exerce la fin de tête : des constantes après le premier def."""
     gachette = next(cas for cas in CAS if cas["nom"] == "gachette")
-    source = (Path(__file__).resolve().parents[1] / "pieces/gachette/piece.py").read_text(encoding="utf-8")
-    assert gachette["source"] == source
+    module = ast.parse(gachette["source"])
+    premier_def = next(i for i, n in enumerate(module.body) if isinstance(n, ast.FunctionDef))
+    apres = {
+        n.targets[0].id
+        for n in module.body[premier_def:]
+        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
+        and NOM_CONSTANTE.fullmatch(n.targets[0].id)
+    }
+    assert apres
+    assert apres.isdisjoint(c["nom"] for c in gachette["cotes"])
+
+
+def _python_requis(cas):
+    minimum = tuple(cas.get("python", (3, 11)))
+    if sys.version_info < minimum:
+        pytest.skip(f"syntaxe de Python {'.'.join(map(str, minimum))}")
 
 
 @pytest.mark.parametrize("cas", CAS, ids=[cas["nom"] for cas in CAS])
 def test_cotes_comme_ast(cas):
+    _python_requis(cas)
     attendues = [{k: c[k] for k in ("nom", "ligne", "texte", "litterale")} for c in cotes_selon_ast(cas["source"])]
     assert cas["cotes"] == attendues
     for cote in cotes_selon_ast(cas["source"]):
@@ -108,6 +137,7 @@ def test_cotes_comme_ast(cas):
 
 @pytest.mark.parametrize("cas", CAS, ids=[cas["nom"] for cas in CAS])
 def test_reecritures_comme_ast(cas):
+    _python_requis(cas)
     source = cas["source"]
     trouvees = cotes_selon_ast(source)
     for reecriture in cas["reecritures"]:
@@ -136,8 +166,10 @@ def test_reecritures_comme_ast(cas):
 
 def _verifier_reecriture(source: str, attendu: str, cote: dict, saisie: str, voulue: float):
     """`attendu` ne diffère de `source` que par le nombre de la cote, au format de l'original."""
-    avant, apres = source.encode("utf-8").split(b"\n"), attendu.encode("utf-8").split(b"\n")
+    avant = FIN_DE_LIGNE_OCTETS.split(source.encode("utf-8"))
+    apres = FIN_DE_LIGNE_OCTETS.split(attendu.encode("utf-8"))
     assert len(avant) == len(apres)
+    assert len(attendu.encode()) - len(source.encode()) == len(apres[cote["ligne"] - 1]) - len(avant[cote["ligne"] - 1])
     rang = cote["ligne"] - 1
     assert [l for i, l in enumerate(avant) if i != rang] == [l for i, l in enumerate(apres) if i != rang]
     nouvelle = next(c for c in cotes_selon_ast(attendu) if c["nom"] == cote["nom"] and c["ligne"] == cote["ligne"])
@@ -146,7 +178,8 @@ def _verifier_reecriture(source: str, attendu: str, cote: dict, saisie: str, vou
     debut = avant[rang].index(ancien, len(cote["nom"]))
     assert apres[rang] == avant[rang][:debut] + neuf + avant[rang][debut + len(ancien):]
     assert ast.literal_eval(nouvelle["segment"]) == voulue
-    entiere = voulue.is_integer() and not any(c in saisie for c in "eE")
+    exposant = any(c in saisie for c in "eE")
+    entiere = voulue.is_integer() and (not exposant or abs(voulue) < ENTIER_EXACT)
     if entiere:
         assert forme_flottante(nouvelle["segment"]) == forme_flottante(cote["segment"])
     else:

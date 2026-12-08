@@ -5,6 +5,7 @@ paths:
   - "atelier/controles.py"
   - "tests/test_generer.py"
   - "tests/test_contrat.py"
+  - "tests/test_cotes.py"
   - "tests/fixtures/contrat/**"
   - "docs/generer.md"
   - "ide/src/**/*.rs"

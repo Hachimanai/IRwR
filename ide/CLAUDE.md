@@ -123,9 +123,12 @@ contredire ces règles.
     tenue des deux côtés par `tests/fixtures/contrat/cotes.json` (`cargo test` et
     `tests/test_cotes.py`, contre `ast`) ;
   - `ecrire_cote` ne reçoit ni chemin ni fichier : la source vient de l'inventaire, refusée si
-    c'est un lien symbolique ou si la pièce a deux sources. Écriture dans `.piece.py.cote` du
-    même dossier, aux droits de l'original, relecture de l'empreinte, puis renommage ; la
-    surveillance ignore ce temporaire.
+    c'est un lien symbolique, si elle est en lecture seule ou si la pièce a deux sources.
+    Écriture dans `.piece.py.cote` du même dossier, créé aux droits de l'original, relecture de
+    l'empreinte, puis renommage ; la surveillance ignore ce temporaire (`est_temporaire`). La
+    commande rend la nouvelle empreinte : la saisie suivante n'attend pas l'événement ;
+  - le lecteur suit les fins de ligne de Python (`\n`, `\r\n`, `\r` seul), la marque
+    d'ordre des octets et les f-strings imbriquées de Python 3.12.
 - **Noms en français**, comme le Python du dépôt (`inventaire`, `etat`, `cotes`, `runs`).
 
 ## Vérifier avant de conclure

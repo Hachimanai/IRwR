@@ -3,7 +3,7 @@
 //! surveillance et des runs.
 
 use ide::affichage::{Affichage, EtatAffiche, affichage};
-use ide::cotes::{self, Demande, Ecriture, Lecture, RefusDeCote};
+use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
 use ide::inventaire::{Filiere, inventaire, nom_valide};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
@@ -203,7 +203,7 @@ pub fn ecrire_cote(
     ligne: usize,
     empreinte: String,
     saisie: String,
-) -> Result<Ecriture, ErreurDeCommande> {
+) -> Result<Retour, ErreurDeCommande> {
     let racine = verrouiller(&runs).racine().to_path_buf();
     verifier(&racine, &nom)?;
     let demande = Demande {
@@ -372,6 +372,7 @@ pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ide::cotes::Ecriture;
     use std::fs;
     use std::os::unix::fs::symlink;
     use tauri::Listener;
@@ -640,7 +641,7 @@ mod tests {
             )
         };
         assert_eq!(
-            ecrire("PAS", 1, &lecture.empreinte, "14"),
+            ecrire("PAS", 1, &lecture.empreinte, "14").map(|r| r.ecriture),
             Ok(Ecriture::Inchangee)
         );
         assert_eq!(
@@ -649,9 +650,10 @@ mod tests {
                 .to_string(),
             "TOTAL est calculée : lecture seule"
         );
+        let ecrite = ecrire("PAS", 1, &lecture.empreinte, "15").unwrap();
         assert_eq!(
-            ecrire("PAS", 1, &lecture.empreinte, "15"),
-            Ok(Ecriture::Ecrite)
+            serde_json::to_value(&ecrite).unwrap(),
+            serde_json::json!({"ecriture": "écrite", "empreinte": ide::etat::empreinte(b"PAS = 15.0  # pas\nTOTAL = 2 * PAS\n")})
         );
         assert_eq!(
             fs::read_to_string(&source).unwrap(),

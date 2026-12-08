@@ -34,11 +34,6 @@ pub enum Cible {
     Tout,
 }
 
-/// Fichier temporaire d'une écriture de cote (`.piece.py.cote`) : seul son renommage compte.
-fn temporaire_de_cote(fichier: &str) -> bool {
-    fichier.starts_with('.') && fichier.ends_with(".cote")
-}
-
 /// La cible d'un chemin touché, ou `None` s'il ne change rien à l'écran.
 pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
     let relatif = chemin.strip_prefix(racine).ok()?;
@@ -53,7 +48,9 @@ pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
         ["pieces" | "commun" | "out"] => Some(Cible::Dossiers),
         ["pieces" | "commun", reste @ ..]
             if !reste.contains(&"__pycache__")
-                && !reste.last().is_some_and(|f| temporaire_de_cote(f)) =>
+                && !reste
+                    .last()
+                    .is_some_and(|f| crate::cotes::est_temporaire(f)) =>
         {
             Some(Cible::Sources)
         }

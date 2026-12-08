@@ -175,6 +175,36 @@
      "attendu": null
     },
     {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "1e1",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 10\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "2,5e1",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 25\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "1e20",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 1e20\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1e1",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 1e1  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1000000000000000000000000000000000000000",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 1000000000000000000000000000000000000000.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
      "constante": "PAS",
      "ligne": 5,
      "saisie": "",
@@ -274,6 +304,12 @@
      "constante": "PAS",
      "ligne": 5,
      "saisie": "١٤",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "10000000000000000000000000000000000000000",
      "refus": "saisie invalide"
     },
     {
@@ -514,6 +550,215 @@
    "nom": "vide",
    "source": "",
    "cotes": [],
+   "reecritures": []
+  },
+  {
+   "nom": "fin_de_tete_class",
+   "source": "A = 1\nclass C:\n    pass\nB = 2\n",
+   "cotes": [
+    {
+     "nom": "A",
+     "ligne": 1,
+     "texte": "1",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "B",
+     "ligne": 4,
+     "saisie": "3",
+     "refus": "introuvable"
+    }
+   ]
+  },
+  {
+   "nom": "fin_de_tete_async_def",
+   "source": "X = 1\ndefault = 3\nasync  def f():\n    pass\nY = 2\n",
+   "cotes": [
+    {
+     "nom": "X",
+     "ligne": 1,
+     "texte": "1",
+     "litterale": true
+    }
+   ],
+   "reecritures": []
+  },
+  {
+   "nom": "crlf_continuation_dans_une_chaine",
+   "source": "TITRE = 'pas \\\r\n(en mm'\r\nPAS = 14.0\r\nLOBES = 7\r\n",
+   "cotes": [
+    {
+     "nom": "TITRE",
+     "ligne": 1,
+     "texte": "'pas \\\r\n(en mm'",
+     "litterale": false
+    },
+    {
+     "nom": "PAS",
+     "ligne": 3,
+     "texte": "14.0",
+     "litterale": true
+    },
+    {
+     "nom": "LOBES",
+     "ligne": 4,
+     "texte": "7",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "PAS",
+     "ligne": 3,
+     "saisie": "15",
+     "attendu": "TITRE = 'pas \\\r\n(en mm'\r\nPAS = 15.0\r\nLOBES = 7\r\n"
+    }
+   ]
+  },
+  {
+   "nom": "bom",
+   "source": "﻿PAS = 14.0\nLOBES = 7\n",
+   "cotes": [
+    {
+     "nom": "PAS",
+     "ligne": 1,
+     "texte": "14.0",
+     "litterale": true
+    },
+    {
+     "nom": "LOBES",
+     "ligne": 2,
+     "texte": "7",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "PAS",
+     "ligne": 1,
+     "saisie": "15",
+     "attendu": "﻿PAS = 15.0\nLOBES = 7\n"
+    }
+   ]
+  },
+  {
+   "nom": "cr_seul",
+   "source": "A = 1\rB = 2.5\r",
+   "cotes": [
+    {
+     "nom": "A",
+     "ligne": 1,
+     "texte": "1",
+     "litterale": true
+    },
+    {
+     "nom": "B",
+     "ligne": 2,
+     "texte": "2.5",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "B",
+     "ligne": 2,
+     "saisie": "3",
+     "attendu": "A = 1\rB = 3.0\r"
+    }
+   ]
+  },
+  {
+   "nom": "continuation_puis_ligne_vide",
+   "source": "X = 1 \\\n\nY = 2\n",
+   "cotes": [
+    {
+     "nom": "X",
+     "ligne": 1,
+     "texte": "1",
+     "litterale": false
+    },
+    {
+     "nom": "Y",
+     "ligne": 3,
+     "texte": "2",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "X",
+     "ligne": 1,
+     "saisie": "3",
+     "refus": "calculée"
+    }
+   ]
+  },
+  {
+   "nom": "f_strings",
+   "source": "E = f\"{x!r:>{w}} {{litt}}\"\nF = f'{x:\"^5}'\nI = 1 if\"f{\" else 2\nG = 1.5\n",
+   "cotes": [
+    {
+     "nom": "E",
+     "ligne": 1,
+     "texte": "f\"{x!r:>{w}} {{litt}}\"",
+     "litterale": false
+    },
+    {
+     "nom": "F",
+     "ligne": 2,
+     "texte": "f'{x:\"^5}'",
+     "litterale": false
+    },
+    {
+     "nom": "I",
+     "ligne": 3,
+     "texte": "1 if\"f{\" else 2",
+     "litterale": false
+    },
+    {
+     "nom": "G",
+     "ligne": 4,
+     "texte": "1.5",
+     "litterale": true
+    }
+   ],
+   "reecritures": []
+  },
+  {
+   "nom": "f_strings_imbriquees",
+   "python": [
+    3,
+    12
+   ],
+   "source": "A = f\"{d[\"(\"]}\"\nB = 2\nC = f\"{f\"{f\"{1}\"}\"}\"\nD = 3\n",
+   "cotes": [
+    {
+     "nom": "A",
+     "ligne": 1,
+     "texte": "f\"{d[\"(\"]}\"",
+     "litterale": false
+    },
+    {
+     "nom": "B",
+     "ligne": 2,
+     "texte": "2",
+     "litterale": true
+    },
+    {
+     "nom": "C",
+     "ligne": 3,
+     "texte": "f\"{f\"{f\"{1}\"}\"}\"",
+     "litterale": false
+    },
+    {
+     "nom": "D",
+     "ligne": 4,
+     "texte": "3",
+     "litterale": true
+    }
+   ],
    "reecritures": []
   },
   {

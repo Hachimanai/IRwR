@@ -9,6 +9,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::ops::Range;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Une constante de la tête du fichier.
@@ -41,6 +42,14 @@ pub struct Demande {
     pub saisie: String,
 }
 
+/// Ce qu'a fait l'écriture, et l'empreinte du fichier ensuite : la saisie suivante la redemande
+/// sans attendre l'événement `affichage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Retour {
+    pub ecriture: Ecriture,
+    pub empreinte: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Ecriture {
     #[serde(rename = "écrite")]
@@ -63,6 +72,7 @@ pub enum RefusDeCote {
     Calculee(String),
     SansSource,
     DeuxSources,
+    LectureSeule(&'static str),
     /// Le dossier de la pièce ou sa source est un lien symbolique.
     Lien(PathBuf),
     Disque(String),
@@ -79,6 +89,7 @@ impl fmt::Display for RefusDeCote {
             RefusDeCote::Calculee(nom) => write!(f, "{nom} est calculée : lecture seule"),
             RefusDeCote::SansSource => write!(f, "ni piece.py ni scene.py"),
             RefusDeCote::DeuxSources => write!(f, "piece.py et scene.py à la fois"),
+            RefusDeCote::LectureSeule(fichier) => write!(f, "{fichier} est en lecture seule"),
             RefusDeCote::Lien(chemin) => {
                 write!(f, "lien symbolique refusé : {}", chemin.display())
             }
@@ -99,13 +110,13 @@ struct Trouvee {
     nombre: Option<Range<usize>>,
 }
 
-/// Une instruction qui commence en colonne 0 : son code, sans le commentaire final ;
-/// `point_virgule` si un `;` la clôt : elle n'est alors pas éditable.
+/// Une instruction qui commence en colonne 0 : son code, sans le commentaire final ; `suite`
+/// si elle tient sur plusieurs lignes ou qu'un `;` la clôt : elle n'est alors pas éditable.
 struct Instruction {
     debut: usize,
     fin: usize,
     ligne: usize,
-    point_virgule: bool,
+    suite: bool,
 }
 
 /// Les cotes de la tête de `source`.
@@ -124,11 +135,10 @@ fn lister(source: &str) -> Vec<Trouvee> {
             continue;
         };
         let brut = &code[apres_egal..];
-        let texte = brut.trim_matches(BLANCS);
-        let debut =
-            instruction.debut + apres_egal + (brut.len() - brut.trim_start_matches(BLANCS).len());
-        let nombre = (!instruction.point_virgule && !texte.contains('\n') && nombre_python(texte))
-            .then(|| debut..debut + texte.len());
+        let texte = brut.trim_start_matches(BLANCS);
+        let debut = instruction.debut + code.len() - texte.len();
+        let nombre =
+            (!instruction.suite && nombre_python(texte)).then(|| debut..debut + texte.len());
         trouvees.push(Trouvee {
             cote: Cote {
                 nom: nom.to_owned(),
@@ -142,8 +152,19 @@ fn lister(source: &str) -> Vec<Trouvee> {
     trouvees
 }
 
-/// Blancs d'une ligne Python, fin de ligne Windows comprise.
-const BLANCS: &[char] = &[' ', '\t', '\r', '\x0c'];
+/// Blancs d'une ligne Python.
+const BLANCS: &[char] = &[' ', '\t', '\x0c'];
+
+/// Ce qui termine le code d'une instruction sans en faire partie : blancs, fins de ligne et `\`
+/// de continuation.
+const FIN_DE_CODE: &[char] = &[' ', '\t', '\x0c', '\r', '\n', '\\'];
+
+/// Marque d'ordre des octets qu'un éditeur peut poser en tête : Python l'ignore.
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+/// Imbrication des f-strings suivie au-delà de laquelle `{` n'ouvre plus de champ : une pièce
+/// pathologique ne fait pas déborder la pile.
+const IMBRICATION: usize = 32;
 
 fn identifiant(octet: u8) -> bool {
     octet.is_ascii_alphanumeric() || octet == b'_' || octet >= 0x80
@@ -182,16 +203,46 @@ fn affectation(code: &str) -> Option<(&str, usize)> {
     Some((nom, code.len() - apres.len()))
 }
 
+/// Longueur de la fin de ligne en `i` (`\n`, `\r\n` ou `\r` seul, comme Python), 0 sinon.
+fn fin_de_ligne(octets: &[u8], i: usize) -> usize {
+    match octets.get(i) {
+        Some(b'\n') => 1,
+        Some(b'\r') if octets.get(i + 1) == Some(&b'\n') => 2,
+        Some(b'\r') => 1,
+        _ => 0,
+    }
+}
+
+/// Nombre de fins de ligne dans `octets`.
+fn lignes(octets: &[u8]) -> usize {
+    let (mut n, mut i) = (0, 0);
+    while i < octets.len() {
+        match fin_de_ligne(octets, i) {
+            0 => i += 1,
+            saut => {
+                n += 1;
+                i += saut;
+            }
+        }
+    }
+    n
+}
+
 /// Les instructions de `source` qui commencent en colonne 0, en suivant chaînes, crochets,
 /// commentaires, `;` et `\` de fin de ligne.
 fn instructions(source: &str) -> Vec<Instruction> {
     let octets = source.as_bytes();
+    let depart = if octets.starts_with(BOM) {
+        BOM.len()
+    } else {
+        0
+    };
     let mut trouvees = Vec::new();
     let mut courante: Option<(usize, usize, bool)> = None;
     let mut profondeur = 0usize;
     let mut commentaire: Option<usize> = None;
     let mut ligne = 1;
-    let mut i = 0;
+    let mut i = depart;
     let mut fermer = |courante: &mut Option<(usize, usize, bool)>,
                       commentaire: Option<usize>,
                       fin: usize,
@@ -199,58 +250,53 @@ fn instructions(source: &str) -> Vec<Instruction> {
         if let Some((debut, ligne, colonne_zero)) = courante.take()
             && colonne_zero
         {
-            let fin = commentaire.unwrap_or(fin);
-            let fin = debut + source[debut..fin].trim_end_matches(BLANCS).len();
+            let brute = &source[debut..commentaire.unwrap_or(fin)];
             trouvees.push(Instruction {
                 debut,
-                fin,
+                fin: debut + brute.trim_end_matches(FIN_DE_CODE).len(),
                 ligne,
-                point_virgule,
+                suite: point_virgule || brute.contains(['\n', '\r']),
             });
         }
     };
     while i < octets.len() {
-        let octet = octets[i];
-        match octet {
-            b'\n' => {
-                if profondeur == 0 {
-                    fermer(&mut courante, commentaire.take(), i, false);
-                }
-                ligne += 1;
-                i += 1;
+        let saut = fin_de_ligne(octets, i);
+        if saut > 0 {
+            if profondeur == 0 {
+                fermer(&mut courante, commentaire.take(), i, false);
             }
+            ligne += 1;
+            i += saut;
+            continue;
+        }
+        match octets[i] {
             b'#' => {
                 if courante.is_some() {
                     commentaire = Some(i);
                 }
-                i = octets[i..]
-                    .iter()
-                    .position(|&o| o == b'\n')
-                    .map_or(octets.len(), |n| i + n);
+                while i < octets.len() && fin_de_ligne(octets, i) == 0 {
+                    i += 1;
+                }
             }
-            b' ' | b'\t' | b'\r' | b'\x0c' => i += 1,
+            b' ' | b'\t' | b'\x0c' => i += 1,
             b';' if profondeur == 0 => {
                 fermer(&mut courante, None, i, true);
                 i += 1;
             }
-            b'\\' if matches!(octets.get(i + 1), Some(b'\n')) => {
+            b'\\' if fin_de_ligne(octets, i + 1) > 0 => {
                 ligne += 1;
-                i += 2;
+                i += 1 + fin_de_ligne(octets, i + 1);
             }
-            b'\\' if octets[i + 1..].starts_with(b"\r\n") => {
-                ligne += 1;
-                i += 3;
-            }
-            _ => {
+            octet => {
                 if courante.is_none() {
-                    let colonne_zero = i == 0 || octets[i - 1] == b'\n';
+                    let colonne_zero = i == depart || matches!(octets[i - 1], b'\n' | b'\r');
                     courante = Some((i, ligne, colonne_zero));
                 }
                 commentaire = None;
                 match octet {
                     b'\'' | b'"' => {
-                        let fin = fin_de_chaine(octets, i);
-                        ligne += octets[i..fin].iter().filter(|&&o| o == b'\n').count();
+                        let fin = fin_de_chaine(octets, i, 0);
+                        ligne += lignes(&octets[i..fin]);
                         i = fin;
                         continue;
                     }
@@ -266,20 +312,71 @@ fn instructions(source: &str) -> Vec<Instruction> {
     trouvees
 }
 
+/// Vrai si la chaîne qui commence en `debut` est une f-string ou une t-string : un préfixe
+/// valide (`f`, `rf`, `t`…) collé au guillemet.
+fn gabarit(octets: &[u8], debut: usize) -> bool {
+    let lettres = octets[..debut]
+        .iter()
+        .rev()
+        .take_while(|o| identifiant(**o))
+        .count();
+    let prefixe = &octets[debut - lettres..debut];
+    prefixe.len() <= 2
+        && prefixe.iter().all(|o| b"rRbBfFuUtT".contains(o))
+        && prefixe.iter().any(|o| b"fFtT".contains(o))
+}
+
 /// Position juste après la chaîne qui commence en `debut` (guillemet simple ou triple). Une
-/// chaîne simple s'arrête aussi à la fin de la ligne ; `\` saute toujours le caractère suivant.
-fn fin_de_chaine(octets: &[u8], debut: usize) -> usize {
+/// chaîne simple s'arrête aussi à la fin de la ligne ; `\` saute le caractère ou la fin de ligne
+/// qui suit ; dans une f-string, un champ `{…}` peut contenir d'autres chaînes.
+fn fin_de_chaine(octets: &[u8], debut: usize, niveau: usize) -> usize {
     let guillemet = octets[debut];
     let triple = [guillemet; 3];
     let longue = octets[debut..].starts_with(&triple);
+    let champs = niveau < IMBRICATION && gabarit(octets, debut);
     let mut i = debut + if longue { 3 } else { 1 };
     while i < octets.len() {
         match octets[i] {
-            b'\\' => i += 2,
-            b'\n' if !longue => return i,
+            b'\\' => i += 1 + fin_de_ligne(octets, i + 1).max(1),
+            _ if !longue && fin_de_ligne(octets, i) > 0 => return i,
+            b'{' if champs && octets.get(i + 1) == Some(&b'{') => i += 2,
+            b'{' if champs => i = fin_de_champ(octets, i + 1, niveau + 1),
             o if o == guillemet && (!longue || octets[i..].starts_with(&triple)) => {
                 return i + if longue { 3 } else { 1 };
             }
+            _ => i += 1,
+        }
+    }
+    octets.len()
+}
+
+/// Position juste après le `}` qui ferme le champ d'f-string ouvert avant `i`.
+fn fin_de_champ(octets: &[u8], mut i: usize, niveau: usize) -> usize {
+    let mut profondeur = 0usize;
+    while i < octets.len() {
+        match octets[i] {
+            b'\'' | b'"' => {
+                i = fin_de_chaine(octets, i, niveau);
+                continue;
+            }
+            b'(' | b'[' | b'{' => profondeur += 1,
+            b')' | b']' => profondeur = profondeur.saturating_sub(1),
+            b'}' if profondeur == 0 => return i + 1,
+            b'}' => profondeur -= 1,
+            b':' if profondeur == 0 => return fin_de_format(octets, i + 1, niveau),
+            _ => {}
+        }
+        i += 1;
+    }
+    octets.len()
+}
+
+/// Position juste après le `}` qui ferme la spécification de format commencée en `i`.
+fn fin_de_format(octets: &[u8], mut i: usize, niveau: usize) -> usize {
+    while i < octets.len() {
+        match octets[i] {
+            b'{' => i = fin_de_champ(octets, i + 1, niveau),
+            b'}' => return i + 1,
             _ => i += 1,
         }
     }
@@ -331,67 +428,44 @@ fn valeur(texte: &str) -> Option<f64> {
     texte.replace('_', "").parse().ok()
 }
 
-/// La saisie (virgule ou point), réécrite au format de `original` : `14.0` → `15.0`,
+/// Longueur maximale d'une saisie : au-delà, ce n'est plus une cote.
+const SAISIE_MAX: usize = 40;
+
+/// Plus grande valeur entière écrite en chiffres quand la saisie porte un exposant : au-delà, un
+/// `f64` ne garde plus chaque unité.
+const ENTIER_EXACT: f64 = 1e15;
+
+/// La saisie (virgule ou point, sans `_`), réécrite au format de `original` : `14.0` → `15.0`,
 /// `14` → `15`, `7` → `7.5`. `None` si elle n'est pas un nombre décimal fini.
 fn ecrire_nombre(saisie: &str, original: &str) -> Option<String> {
-    let octets = saisie.trim().as_bytes();
-    let mut i = 0;
-    let negatif = octets.first() == Some(&b'-');
-    i += usize::from(negatif);
-    let debut_entier = i;
-    while octets.get(i).is_some_and(u8::is_ascii_digit) {
-        i += 1;
-    }
-    let entier = &octets[debut_entier..i];
-    let mut fraction: Option<&[u8]> = None;
-    if matches!(octets.get(i), Some(b'.' | b',')) {
-        let debut = i + 1;
-        i = debut;
-        while octets.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        }
-        fraction = Some(&octets[debut..i]);
-    }
-    if entier.is_empty() && fraction.is_none_or(<[u8]>::is_empty) {
+    let texte = saisie.trim().replacen(',', ".", 1);
+    if texte.len() > SAISIE_MAX || texte.contains('_') || !nombre_python(&texte) {
         return None;
     }
-    let mut exposant: Option<&[u8]> = None;
-    if matches!(octets.get(i), Some(b'e' | b'E')) {
-        let debut = i;
-        i += 1;
-        if matches!(octets.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        let chiffres_debut = i;
-        while octets.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        }
-        if i == chiffres_debut {
-            return None;
-        }
-        exposant = Some(&octets[debut..i]);
-    }
-    if i != octets.len() {
-        return None;
-    }
-    let texte = |o: &[u8]| String::from_utf8_lossy(o).into_owned();
-    let signe = if negatif { "-" } else { "" };
-    let sans_zeros = texte(entier).trim_start_matches('0').to_owned();
-    let entier = if sans_zeros.is_empty() {
-        "0".to_owned()
-    } else {
-        sans_zeros
+    let v = valeur(&texte).filter(|v| v.is_finite())?;
+    let (signe, absolu) = match texte.strip_prefix('-') {
+        Some(absolu) => ("-", absolu),
+        None => ("", texte.as_str()),
     };
-    let fraction = fraction.map(texte).unwrap_or_default();
+    let (mantisse, exposant) = match absolu.find(['e', 'E']) {
+        Some(e) => (&absolu[..e], &absolu[e..]),
+        None => (absolu, ""),
+    };
+    let (entier, fraction) = mantisse.split_once('.').unwrap_or((mantisse, ""));
+    let entier = match entier.trim_start_matches('0') {
+        "" => "0",
+        chiffres => chiffres,
+    };
     let flottant = original.contains(['.', 'e', 'E']);
-    let ecrit = match exposant {
-        Some(exposant) if fraction.is_empty() => format!("{signe}{entier}{}", texte(exposant)),
-        Some(exposant) => format!("{signe}{entier}.{fraction}{}", texte(exposant)),
-        None if fraction.bytes().all(|o| o == b'0') && !flottant => format!("{signe}{entier}"),
-        None if fraction.is_empty() => format!("{signe}{entier}.0"),
-        None => format!("{signe}{entier}.{fraction}"),
+    let ecrit = match (v.fract() == 0.0 && !flottant, exposant.is_empty()) {
+        (true, true) => format!("{signe}{entier}"),
+        (true, false) if v.abs() < ENTIER_EXACT => format!("{v:.0}"),
+        (_, false) if fraction.is_empty() => format!("{signe}{entier}{exposant}"),
+        (_, false) => format!("{signe}{entier}.{fraction}{exposant}"),
+        (false, true) if fraction.is_empty() => format!("{signe}{entier}.0"),
+        (false, true) => format!("{signe}{entier}.{fraction}"),
     };
-    valeur(&ecrit).filter(|v| v.is_finite()).map(|_| ecrit)
+    Some(ecrit)
 }
 
 /// `source` avec la constante `constante` de la ligne `ligne` portée à `saisie`, ou `None` si la
@@ -461,7 +535,11 @@ pub fn lire(racine: &Path, nom: &str) -> Option<Lecture> {
             crate::tracer_une_fois(&chemin, e);
         })
         .ok()?;
-    let texte = std::str::from_utf8(&octets).ok()?;
+    let Ok(texte) = std::str::from_utf8(&octets) else {
+        let erreur = io::Error::new(io::ErrorKind::InvalidData, "pas en UTF-8");
+        crate::tracer_une_fois(&chemin, &erreur);
+        return None;
+    };
     Some(Lecture {
         fichier: fichier.to_owned(),
         empreinte: empreinte(&octets),
@@ -471,23 +549,44 @@ pub fn lire(racine: &Path, nom: &str) -> Option<Lecture> {
 
 /// Écrit la cote demandée dans la source de `nom` si le fichier est encore celui de la demande :
 /// fichier temporaire caché du même dossier, relecture, puis renommage. `nom` est déjà validé.
-pub fn ecrire(racine: &Path, nom: &str, demande: &Demande) -> Result<Ecriture, RefusDeCote> {
+pub fn ecrire(racine: &Path, nom: &str, demande: &Demande) -> Result<Retour, RefusDeCote> {
     let (chemin, fichier) = source_de(racine, nom)?;
     let octets = fs::read(&chemin)?;
     if empreinte(&octets) != demande.empreinte {
         return Err(RefusDeCote::ModifieAilleurs);
     }
+    if fs::metadata(&chemin)?.permissions().readonly() {
+        return Err(RefusDeCote::LectureSeule(fichier));
+    }
     let texte = std::str::from_utf8(&octets)
         .map_err(|_| RefusDeCote::Disque(format!("{fichier} n'est pas en UTF-8")))?;
     let Some(nouveau) = reecrire(texte, &demande.constante, demande.ligne, &demande.saisie)? else {
-        return Ok(Ecriture::Inchangee);
+        return Ok(Retour {
+            ecriture: Ecriture::Inchangee,
+            empreinte: demande.empreinte.clone(),
+        });
     };
-    let temporaire = chemin.with_file_name(format!(".{fichier}.cote"));
-    let remplace = remplacer(&chemin, &temporaire, &demande.empreinte, nouveau.as_bytes());
+    let provisoire = chemin.with_file_name(temporaire(fichier));
+    let remplace = remplacer(&chemin, &provisoire, &demande.empreinte, nouveau.as_bytes());
     if remplace.is_err() {
-        let _ = fs::remove_file(&temporaire);
+        let _ = fs::remove_file(&provisoire);
     }
-    remplace.map(|()| Ecriture::Ecrite)
+    remplace.map(|()| Retour {
+        ecriture: Ecriture::Ecrite,
+        empreinte: empreinte(nouveau.as_bytes()),
+    })
+}
+
+/// Nom du fichier temporaire d'une écriture de `fichier`, caché et dans le même dossier.
+fn temporaire(fichier: &str) -> String {
+    format!(".{fichier}.cote")
+}
+
+/// Vrai pour le temporaire d'une écriture de cote : seul son renommage change une source.
+pub fn est_temporaire(nom: &str) -> bool {
+    FICHIERS
+        .iter()
+        .any(|(fichier, _)| nom == temporaire(fichier))
 }
 
 /// Écrit `octets` dans `temporaire` avec les droits de `chemin`, vérifie que `chemin` a encore
@@ -506,6 +605,7 @@ fn remplacer(
     let mut fichier = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(droits.mode())
         .open(temporaire)?;
     fichier.write_all(octets)?;
     fichier.set_permissions(droits)?;
@@ -581,6 +681,18 @@ mod tests {
         assert!(vus >= 40);
     }
 
+    #[test]
+    fn une_f_string_tres_imbriquee_ne_deborde_pas_la_pile() {
+        let profonde = format!(
+            "A = {}1{}\nB = 2\n",
+            "f\"{".repeat(100_000),
+            "}\"".repeat(100_000)
+        );
+        let trouvees = cotes(&profonde);
+        assert_eq!(trouvees[0].nom, "A");
+        assert!(!trouvees[0].litterale);
+    }
+
     /// Un dépôt jetable avec la pièce `exemple` en build123d.
     fn depot(nom: &str, source: &str) -> PathBuf {
         let racine = dossier_jetable(nom);
@@ -635,13 +747,68 @@ mod tests {
         fs::set_permissions(&chemin, fs::Permissions::from_mode(0o640)).unwrap();
         let lecture = lire(&racine, "exemple").unwrap();
         assert_eq!(
-            ecrire(&racine, "exemple", &demande(&lecture, "PAS", "15,5")),
+            ecrire(&racine, "exemple", &demande(&lecture, "PAS", "15,5")).map(|r| r.ecriture),
             Ok(Ecriture::Ecrite)
         );
         assert_eq!(source(&racine), SOURCE.replace("PAS = 14.0", "PAS = 15.5"));
         assert_eq!(fs::metadata(&chemin).unwrap().mode() & 0o777, 0o640);
         seule_la_source(&racine);
         fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn l_empreinte_rendue_permet_la_saisie_suivante_sans_relire() {
+        let racine = depot("cotes-empreinte", SOURCE);
+        let lecture = lire(&racine, "exemple").unwrap();
+        let premier = ecrire(&racine, "exemple", &demande(&lecture, "PAS", "15")).unwrap();
+        assert_eq!(premier.ecriture, Ecriture::Ecrite);
+        assert_eq!(premier.empreinte, empreinte(source(&racine).as_bytes()));
+        let suivante = Demande {
+            empreinte: premier.empreinte.clone(),
+            ..demande(&lecture, "LOBES", "9")
+        };
+        let second = ecrire(&racine, "exemple", &suivante).unwrap();
+        assert_eq!(second.ecriture, Ecriture::Ecrite);
+        let identique = Demande {
+            empreinte: second.empreinte.clone(),
+            ..demande(&lecture, "LOBES", "9")
+        };
+        let rien = ecrire(&racine, "exemple", &identique).unwrap();
+        assert_eq!(
+            (rien.ecriture, rien.empreinte),
+            (Ecriture::Inchangee, second.empreinte)
+        );
+        assert_eq!(
+            source(&racine),
+            SOURCE
+                .replace("PAS = 14.0", "PAS = 15.0")
+                .replace("LOBES = 7", "LOBES = 9")
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_source_en_lecture_seule_n_est_pas_reecrite() {
+        let racine = depot("cotes-lecture-seule", SOURCE);
+        let chemin = racine.join("pieces/exemple/piece.py");
+        fs::set_permissions(&chemin, fs::Permissions::from_mode(0o444)).unwrap();
+        let lecture = lire(&racine, "exemple").unwrap();
+        assert_eq!(
+            ecrire(&racine, "exemple", &demande(&lecture, "PAS", "15")),
+            Err(RefusDeCote::LectureSeule("piece.py"))
+        );
+        assert_eq!(source(&racine), SOURCE);
+        seule_la_source(&racine);
+        fs::set_permissions(&chemin, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn le_temporaire_porte_le_nom_que_la_surveillance_ignore() {
+        assert!(est_temporaire(".piece.py.cote") && est_temporaire(".scene.py.cote"));
+        for autre in ["piece.py", ".piece.py.swp", ".kit.py.cote", "piece.py.cote"] {
+            assert!(!est_temporaire(autre), "{autre}");
+        }
     }
 
     #[test]
@@ -653,7 +820,7 @@ mod tests {
         let lecture = lire(&racine, "exemple").unwrap();
         for saisie in ["14", "14,0", "14.00"] {
             assert_eq!(
-                ecrire(&racine, "exemple", &demande(&lecture, "PAS", saisie)),
+                ecrire(&racine, "exemple", &demande(&lecture, "PAS", saisie)).map(|r| r.ecriture),
                 Ok(Ecriture::Inchangee)
             );
         }
@@ -736,7 +903,7 @@ mod tests {
         symlink(&dehors, racine.join("pieces/exemple/.piece.py.cote")).unwrap();
         let lecture = lire(&racine, "exemple").unwrap();
         assert_eq!(
-            ecrire(&racine, "exemple", &demande(&lecture, "LOBES", "8")),
+            ecrire(&racine, "exemple", &demande(&lecture, "LOBES", "8")).map(|r| r.ecriture),
             Ok(Ecriture::Ecrite)
         );
         assert_eq!(fs::read_to_string(&dehors).unwrap(), "intact");
