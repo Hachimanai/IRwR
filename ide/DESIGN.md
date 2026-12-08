@@ -56,6 +56,9 @@ Embarquées dans `ui/fonts/` (version, licence et sha256 : `ui/fonts/SOURCES.md`
 Graisses servies : Inter 400 et 600, JetBrains Mono 400. Cotes, chrono et dimensions en
 chiffres tabulaires (`font-variant-numeric: tabular-nums`, classe `.chiffres`).
 
+Les symboles d'état (✓ ! ✗ ↻ … △ ○ ■ ? ●) s'écrivent en `--police` : Inter les a tous,
+JetBrains Mono n'a pas ↻.
+
 ## Tailles de texte
 
 Rien sous 12 px.

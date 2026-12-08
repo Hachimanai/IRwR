@@ -4,8 +4,30 @@ Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, leurs vues 
 réécrit les cotes littérales et lance `uv run generer <nom>`. La géométrie reste en Python :
 l'appli n'en calcule aucune. Architecture et jalons : `docs/ide.md`.
 
-Le squelette (tâche T7 du plan) n'existe pas encore : ce fichier fixe les règles décidées en
-revue. Le compléter quand le code arrive, sans contredire ces règles.
+Ce fichier fixe les règles décidées en revue. Le compléter quand le code arrive, sans
+contredire ces règles.
+
+## Organisation
+
+| Chemin | Rôle |
+| --- | --- |
+| `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`) |
+| `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, trace de chargement ; les commandes iront dans `src/commandes.rs` |
+| `build.rs` | `COMMANDES` : la liste des commandes Tauri appelables |
+| `capabilities/` | permissions de la fenêtre `main` |
+| `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
+| `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, modules ES |
+| `ui/three/`, `ui/fonts/` | copies de three.js et des polices ; version, licence et sha256 dans leur `SOURCES.md` |
+| `DESIGN.md` | seule source des jetons de design |
+| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) |
+| `ide.sh` | construit, teste et lance ; `--test` sans lancer |
+
+- **Racine du dépôt** : premier ancêtre du dossier courant qui contient `pieces/` et
+  `atelier/generer.py` (`racine_du_depot`). Sans elle, l'appli refuse de démarrer (code 1).
+- **Trace de démarrage**, sur stderr : `ide : dépôt <racine>`, puis
+  `ide : page chargée tauri://localhost/ (servie par ui/)` quand la fenêtre a chargé l'écran
+  (« absente de ui/ » si le fichier manque).
+- `target/` et `gen/` (schémas produits par `tauri-build`) ne se versionnent pas.
 
 ## À retenir
 
@@ -20,6 +42,20 @@ revue. Le compléter quand le code arrive, sans contredire ces règles.
   - une seule commande écrit, et seulement dans `pieces/<nom>/piece.py` ou `scene.py` ;
   - `<nom>` validé par la règle de nom avant tout usage ;
   - `uv` lancé directement, jamais à travers un shell.
+- **Commandes Tauri** : une commande n'est appelable que si elle figure dans `COMMANDES`
+  (`build.rs`) **et** que sa permission `allow-<commande>` est accordée dans `capabilities/`.
+  Le lot qui l'ajoute pose les deux, l'ajoute à `PERMISSIONS_ADMISES`
+  (`tests/configuration.rs`) et la teste. Vérifié dans la fenêtre réelle : une commande listée
+  sans permission est refusée (« not allowed »), une commande hors de la liste aussi
+  (« Command not found »), et les plugins du cœur (`event.listen`…) sont refusés tant que leur
+  permission `core:*` n'est pas accordée.
+- **Écran** : le JS ne parle à Rust que par `ui/pont.js`, seul module qui touche
+  `window.__TAURI__`. Aucun script, style ni gestionnaire d'événement en ligne dans le HTML :
+  la CSP les refuse. Couleurs, polices et tailles de texte : seulement les variables de
+  `ui/styles.css`, recopiées de `DESIGN.md`.
+- **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
+  d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
+  importmap en ligne (`ui/three/SOURCES.md`).
 - **Runs** :
   - `generer` tourne dans son propre groupe de processus (`process_group(0)`) ;
   - l'arrêt envoie SIGTERM puis SIGKILL au groupe entier : tuer le seul PID laisse Blender
@@ -41,8 +77,9 @@ revue. Le compléter quand le code arrive, sans contredire ces règles.
 
 ## Vérifier avant de conclure
 
-- Le script de `ide/` (créé par T7) : construit, lance `cargo test`, puis l'appli.
-- `cargo fmt --check` et `cargo clippy -- -D warnings`, sans avertissement.
+- `sh ide/ide.sh --test` : build, `cargo test`, `cargo fmt --check` et
+  `cargo clippy --all-targets -- -D warnings`, sans lancer l'appli. `sh ide/ide.sh` construit,
+  lance `cargo test`, puis l'appli.
 - `rust-toolchain.toml` fixe la version de Rust ; `Cargo.lock` est versionné.
 - `generer` ou un cas du contrat touché : `uv run pytest` en plus.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur

@@ -30,3 +30,6 @@ Servies par `ui/styles.css` en `@font-face`, sans aucune origine distante.
 
 Fichiers tels que publiés, jeu complet : les deux archives officielles ne proposent pas de
 sous-ensemble latin.
+
+Symboles d'état ✓ ! ✗ ↻ … △ ○ ■ ? ● : tous présents dans les deux fichiers Inter ;
+JetBrains Mono les a tous sauf ↻ (relevé sur la table `cmap` avec fontTools).
