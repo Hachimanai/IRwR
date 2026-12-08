@@ -37,7 +37,10 @@ def _noms(nom: str, globales: dict | None, depuis, niveau: int) -> list[str]:
         return []
     morceaux = absolu.split(".")
     noms = [".".join(morceaux[: i + 1]) for i in range(len(morceaux))]
-    return noms + [f"{absolu}.{x}" for x in depuis or () if x != "*"]
+    depuis = list(depuis or ())
+    if "*" in depuis:  # les sous-modules de __all__ se chargent sans repasser par __import__
+        depuis += [x for x in getattr(sys.modules.get(absolu), "__all__", ()) if isinstance(x, str)]
+    return noms + [f"{absolu}.{x}" for x in depuis if x != "*"]
 
 
 def _empreinte(fichier: str) -> str | None:

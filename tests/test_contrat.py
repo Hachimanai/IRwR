@@ -389,7 +389,10 @@ def test_sous_module_et_import_relatif_releves(depot):
     outillage = depot.racine / "pieces" / "outillage"
     outillage.mkdir(parents=True)
     (outillage / "mesures.py").write_text("LARGEUR = 20\n", encoding="utf-8")
-    (outillage / "kit.py").write_text("from .mesures import LARGEUR\n", encoding="utf-8")
+    (outillage / "kit.py").write_text("from .mesures import LARGEUR\nfrom .gabarits import *\n", encoding="utf-8")
+    (outillage / "gabarits").mkdir()
+    (outillage / "gabarits" / "__init__.py").write_text("__all__ = ['equerre']\n", encoding="utf-8")
+    (outillage / "gabarits" / "equerre.py").write_text("", encoding="utf-8")
     depot.ecrire("cale", """
 from build123d import Align, Box
 from commun import jeux
@@ -401,6 +404,8 @@ def construire():
     code, etat = generer_a_part(depot, "cale")
     assert code == 0
     assert list(etat["empreintes"])[1:] == ["commun/__init__.py", "commun/jeux.py",
+                                            "pieces/outillage/gabarits/__init__.py",
+                                            "pieces/outillage/gabarits/equerre.py",
                                             "pieces/outillage/kit.py", "pieces/outillage/mesures.py"]
     assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
 

@@ -90,8 +90,8 @@ c'est sa correction qui rendra la vue juste. Hors du relevé : `atelier/`, `.ven
 Blender.
 
 Limites du relevé :
-- un module chargé par `importlib.import_module`, un sous-module chargé par `from <paquet> import *`
-  ou un fichier de données lu par la pièce (un `.3mf`) n'y figure pas ;
+- un module chargé par `importlib.import_module` ou un fichier de données lu par la pièce (un
+  `.3mf`) n'y figure pas ;
 - les imports propres à un module que l'atelier charge avant la pièce (`commun/__init__.py`,
   `commun/imprimante.py`) ne sont pas vus ; `commun/imprimante.py` n'importe aujourd'hui rien du
   dépôt ;
