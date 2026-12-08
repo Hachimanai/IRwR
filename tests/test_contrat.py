@@ -22,7 +22,6 @@ import pytest
 from atelier import dependances, generer
 from atelier.generer import NOM, main
 from atelier.rendu import VUES
-from tests.conftest import Depot
 
 DEPOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).with_name("fixtures") / "contrat"
@@ -79,8 +78,9 @@ def exemple(nom):
 
 
 def empreintes_valides(empreintes) -> bool:
-    """`empreintes` : chemin relatif à la racine du dépôt → sha256 en hexadécimal."""
-    return bool(empreintes) and all(
+    """`empreintes` : chemin relatif à la racine du dépôt → sha256 en hexadécimal ; vide quand la
+    source n'a pas pu être lue."""
+    return all(
         isinstance(chemin, str) and not chemin.startswith("/") and len(somme) == 64 and int(somme, 16) >= 0
         for chemin, somme in empreintes.items()
     )
@@ -91,6 +91,7 @@ def assert_comme_l_exemple(etat, nom_exemple):
     assert (etat["version"], etat["etat"], etat["code"]) == (attendu["version"], attendu["etat"], attendu["code"])
     # Les clés d'`empreintes` sont des chemins, pas des champs : elles se vérifient à part.
     assert empreintes_valides(etat["empreintes"]) and empreintes_valides(attendu["empreintes"])
+    assert bool(etat["empreintes"]) == bool(attendu["empreintes"])
     reel, modele = {**etat, "empreintes": {}}, {**attendu, "empreintes": {}}
     assert meme_forme(reel, modele), f"forme différente de {nom_exemple}.json :\n{json.dumps(etat, indent=1)}"
 
@@ -100,7 +101,7 @@ def assert_comme_l_exemple(etat, nom_exemple):
 
 def test_un_exemple_par_etat():
     etats = {exemple(f.stem)["etat"] for f in (FIXTURES / "etats").glob("*.json")}
-    assert len(list((FIXTURES / "etats").glob("*.json"))) == 7  # ÉCHEC : par un contrôle, par une exception
+    assert len(list((FIXTURES / "etats").glob("*.json"))) == 8  # ÉCHEC : par un contrôle, par une exception, source disparue
     assert etats == {"en cours", "OK", "AVERTISSEMENT", "ÉCHEC", "interrompu", "erreur d'usage"}
 
 
@@ -257,30 +258,35 @@ def test_terminal_ferme_l_etat_final_s_ecrit(depot, monkeypatch):
     assert depot.verrou_libre("casse")
 
 
-def stderr_tolerant(monkeypatch):
-    """Le stderr d'un vrai processus : il écrit un texte hors UTF-8 en `\\udcff` au lieu de lever.
-    Posé dans le test : la capture de pytest remet son propre stderr avant l'appel."""
-    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="backslashreplace"))
+def terminal_strict(monkeypatch):
+    """stdout et stderr qui lèvent sur un texte hors UTF-8, comme un stdout réel. Posés dans le test :
+    la capture de pytest remet ses flux avant l'appel."""
+    flux = [io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True) for _ in range(2)]
+    monkeypatch.setattr(sys, "stdout", flux[0])
+    monkeypatch.setattr(sys, "stderr", flux[1])
+    return flux
 
 
-def test_texte_hors_utf8_l_etat_final_s_ecrit(tmp_path, monkeypatch):
-    stderr_tolerant(monkeypatch)
-    depot = Depot(tmp_path / os.fsdecode(b"d\xff"))  # le message d'ÉCHEC cite ce chemin
+def test_texte_hors_utf8_l_etat_final_s_ecrit(depot, tmp_path, monkeypatch):
+    terminal_strict(monkeypatch)
+    depot = type(depot)(tmp_path / os.fsdecode(b"d\xff"))  # la trace et le message d'ÉCHEC citent ce chemin
     depot.ecrire("casse", "def construire():\n    raise RuntimeError('cote negative')\n")
     assert depot.generer("casse") == 1
     brut = (depot.out / "casse.json").read_bytes()
     assert b"\\udc" not in brut  # ni surrogat échappé, refusé par un lecteur JSON strict
     etat = json.loads(brut.decode("utf-8"))
     assert_comme_l_exemple(etat, "echec_exception")
+    assert "/d?/pieces/casse/piece.py" in etat["message"]
     assert not (depot.out / "casse.json.tmp").exists()
 
 
-def test_texte_hors_utf8_de_la_piece_dans_le_log(depot, monkeypatch):
-    stderr_tolerant(monkeypatch)
+def test_texte_hors_utf8_de_la_piece_dans_le_log_et_le_terminal(depot, monkeypatch):
+    sortie, erreur = terminal_strict(monkeypatch)
     depot.ecrire("bavarde", "import sys\nfrom build123d import Box\n\ndef construire():\n"
-                            "    sys.stderr.write('x\\udcffy\\n')\n    return Box(10, 10, 10)\n")
+                            "    print('x\\udcffy')\n    sys.stderr.write('z\\udcfft\\n')\n    return Box(10, 10, 10)\n")
     assert depot.generer("bavarde") == 0
-    assert "x\\udcffy" in depot.log("bavarde")
+    assert "x\\udcffy" in depot.log("bavarde") and "z\\udcfft" in depot.log("bavarde")
+    assert b"x\\udcffy" in sortie.buffer.getvalue() and b"z\\udcfft" in erreur.buffer.getvalue()
 
 
 def test_writelines_recopie_dans_le_log(depot):
@@ -300,9 +306,7 @@ def test_source_disparue_pendant_l_attente_du_verrou(depot, monkeypatch):
     monkeypatch.setattr(generer, "_run", apres_l_attente)
     depot.boite("partie")
     assert depot.generer("partie") == 1
-    etat = depot.etat("partie")
-    assert (etat["etat"], etat["code"], etat["empreintes"]) == ("ÉCHEC", 1, {})
-    assert etat.keys() == exemple("echec_exception").keys() and etat["message"]
+    assert_comme_l_exemple(depot.etat("partie"), "echec_source_disparue")
     assert depot.verrou_libre("partie")
 
 

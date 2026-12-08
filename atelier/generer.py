@@ -249,7 +249,11 @@ class _Copie:
     def write(self, texte: str) -> int:
         self._log.write(texte)
         try:
-            self._flux.write(texte)
+            try:
+                self._flux.write(texte)
+            except UnicodeEncodeError:  # flux strict (stdout) : ce qu'il ne peut pas encoder s'y écrit échappé
+                encodage = getattr(self._flux, "encoding", None) or "utf-8"
+                self._flux.write(texte.encode(encodage, "backslashreplace").decode(encodage))
         except OSError:
             pass
         return len(texte)
@@ -286,8 +290,7 @@ def _directions() -> dict:
 
 def _ecrire_etat(base: Path, nom: str, etat: dict) -> None:
     """Écrit `base/<nom>.json` d'un coup (fichier temporaire puis renommage) : un lecteur ne voit
-    jamais un fichier à moitié écrit. Un texte hors UTF-8 (chemin, variable d'environnement) y
-    devient « ? » : le fichier reste du JSON en UTF-8 strict."""
+    jamais un fichier à moitié écrit. Un texte hors UTF-8 y devient « ? »."""
     document = {**etat, "fichiers": [f.relative_to(base).as_posix() for f in etat["fichiers"]]}
     temporaire = base / f"{nom}.json.tmp"
     texte = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"

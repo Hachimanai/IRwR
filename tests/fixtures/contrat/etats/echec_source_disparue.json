@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "etat": "ÉCHEC",
+  "code": 1,
+  "debut": "2026-12-08T16:30:00+01:00",
+  "fin": "2026-12-08T16:30:01+01:00",
+  "groupe": 48213,
+  "empreintes": {},
+  "log": "exemple.log",
+  "message": "erreur inattendue (FileNotFoundError : [Errno 2] No such file or directory: '/chemin/du/depot/pieces/exemple/piece.py')",
+  "ecarts": [],
+  "dimensions": null,
+  "volume": null,
+  "fichiers": [],
+  "vues": {
+    "iso_avant_droite": [
+      [
+        1,
+        -1.3,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "iso_avant_gauche": [
+      [
+        -1,
+        -1.3,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "iso_arriere_droite": [
+      [
+        1,
+        1.3,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "iso_arriere_gauche": [
+      [
+        -1,
+        1.3,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "dessus": [
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        0
+      ]
+    ],
+    "dessous": [
+      [
+        0,
+        0,
+        -1
+      ],
+      [
+        0,
+        1,
+        0
+      ]
+    ],
+    "face": [
+      [
+        0,
+        -1,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "arriere": [
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "droite": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "gauche": [
+      [
+        -1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ]
+  }
+}
