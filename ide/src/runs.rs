@@ -436,6 +436,13 @@ impl Runs {
         if matches!(suivi.bloque, Some(Blocage::File)) {
             suivi.bloque = None;
         }
+        // Sans run de l'appli, un verrou tenu est celui d'un terminal : l'écran montre l'attente
+        // dès la demande, sans attendre la sonde suivante.
+        if suivi.run.is_none()
+            && etat::sonder_verrou(&self.sortie.join(format!("{nom}.lock"))) == Verrou::Tenu
+        {
+            suivi.bloque = Some(Blocage::Verrou(maintenant));
+        }
         let relance = match &mut suivi.run {
             Some(run) if run.sigterm.is_none() && declencheur == Declencheur::Bouton => return,
             Some(_) => true,
@@ -912,6 +919,39 @@ mod tests {
             None,
             "une demande efface l'erreur"
         );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_programme_sans_droit_d_execution_est_refuse() {
+        use std::os::unix::fs::PermissionsExt;
+        let racine = dossier_jetable("refus");
+        let programme = racine.join("uv");
+        fs::write(&programme, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&programme, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut runs = Runs::new(
+            &racine,
+            Commande {
+                programme,
+                arguments: Vec::new(),
+            },
+        );
+        let maintenant = Instant::now();
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        let fins = runs.avancer(maintenant);
+        assert_eq!(fins.len(), 1);
+        let Issue::Lancement(ErreurDeLancement::Refus(nom, _)) = &fins[0].issue else {
+            panic!("refus attendu : {:?}", fins[0].issue);
+        };
+        assert_eq!(nom, "uv");
+        let erreur = runs.file().erreur("exemple").map(str::to_owned);
+        assert_eq!(erreur, Some(fins[0].issue.to_string()));
+        assert!(
+            erreur.is_some_and(|e| e.starts_with("uv ne se lance pas (")),
+            "le refus se lit à l'écran"
+        );
+        assert_eq!(runs.file().demande("exemple"), None, "plus rien en cours");
+        assert!(!runs.actif());
         fs::remove_dir_all(racine).unwrap();
     }
 
