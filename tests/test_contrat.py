@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from atelier import generer
+from atelier import dependances, generer
 from atelier.generer import NOM, main
 from atelier.rendu import VUES
 
@@ -421,6 +421,18 @@ def test_dependances_gardees_sans_piece(depot, corps, code, nom_exemple):
     etat = depot.etat("cale")
     assert_comme_l_exemple(etat, nom_exemple)
     assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
+
+
+def test_releve_qui_leve_ne_change_pas_l_import(monkeypatch):
+    def casse(nom, echoue):
+        raise RuntimeError("relevé cassé")
+
+    monkeypatch.setattr(dependances, "_origine", casse)
+    with dependances.relever({}):
+        import json as module
+        with pytest.raises(ModuleNotFoundError):
+            import module_qui_n_existe_pas
+    assert module is json
 
 
 @pytest.mark.parametrize("corps", ["return Box(10, 10, 10)", "raise RuntimeError('cote negative')"])

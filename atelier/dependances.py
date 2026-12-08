@@ -21,10 +21,7 @@ def _origine(nom: str, echoue: bool) -> str | None:
     parent = nom.rpartition(".")[0]
     if not echoue or (parent and parent not in sys.modules):
         return None  # find_spec importerait le parent
-    try:
-        spec = importlib.util.find_spec(nom)
-    except Exception:  # le relevé ne doit jamais changer l'issue d'un import
-        return None
+    spec = importlib.util.find_spec(nom)
     return spec.origin if spec is not None and spec.has_location else None
 
 
@@ -71,17 +68,22 @@ def relever(empreintes: dict[str, str]):
         finally:
             occupe.oui = True
             try:
-                for nom in _noms(name, globals, fromlist, level):
-                    if nom in vus:
-                        continue
-                    fichier = _origine(nom, echoue)
-                    if fichier is None:
-                        continue
-                    vus.add(nom)
-                    if fichier not in empreintes and (somme := _empreinte(fichier)) is not None:
-                        empreintes[fichier] = somme
+                noter_les_fichiers(_noms(name, globals, fromlist, level), echoue)
+            except Exception:  # le relevé ne doit jamais changer ce que rend l'import
+                pass
             finally:
                 occupe.oui = False
+
+    def noter_les_fichiers(noms: list[str], echoue: bool) -> None:
+        for nom in noms:
+            if nom in vus:
+                continue
+            fichier = _origine(nom, echoue)
+            if fichier is None:
+                continue
+            vus.add(nom)
+            if fichier not in empreintes and (somme := _empreinte(fichier)) is not None:
+                empreintes[fichier] = somme
 
     builtins.__import__ = noter
     try:
