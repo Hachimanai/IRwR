@@ -19,6 +19,9 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # l'atelier, pour son module de relevé
+from atelier.dependances import relever
+
 VERSION_MIN = (4, 2, 0)  # wm.stl_export remplace l'ancien add-on STL
 # Plus grand côté d'un rendu brut, en pixels : au-dessus de la taille de la zone de dessin finale.
 RENDU_PX = 2000
@@ -196,16 +199,18 @@ def _rendre(objet, maillage, vues: dict, dossier: Path) -> tuple[list[float], di
     return list(centre), rendus
 
 
-def traiter(demande: dict) -> dict:
+def traiter(demande: dict, charges: set[str]) -> dict:
+    """Construit, mesure, rend et exporte ; note dans `charges` les fichiers importés par la scène."""
     if bpy.app.version < VERSION_MIN:
         return {"erreur_usage": f"Blender {bpy.app.version_string} trop ancien : {'.'.join(map(str, VERSION_MIN))} au moins"}
     _vider_la_scene()
     chemin = Path(demande["scene"])
     try:
-        construire = _charger(chemin)
-        if not callable(construire):
-            return {"erreur_usage": f"{chemin} doit exposer une fonction construire() qui rend un objet maillé"}
-        objet = construire()
+        with relever(charges):
+            construire = _charger(chemin)
+            if not callable(construire):
+                return {"erreur_usage": f"{chemin} doit exposer une fonction construire() qui rend un objet maillé"}
+            objet = construire()
     except Exception:
         return {"erreur": traceback.format_exc()}
     if not isinstance(objet, bpy.types.Object):
@@ -237,10 +242,12 @@ def traiter(demande: dict) -> dict:
 def main() -> None:
     demande_json = Path(sys.argv[sys.argv.index("--") + 1])
     demande = json.loads(demande_json.read_text(encoding="utf-8"))
+    charges = set()
     try:
-        reponse = traiter(demande)
+        reponse = traiter(demande, charges)
     except Exception:
         reponse = {"erreur": traceback.format_exc()}
+    reponse["dependances"] = sorted(charges)
     Path(demande["reponse"]).write_text(json.dumps(reponse), encoding="utf-8")
 
 

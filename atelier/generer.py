@@ -32,12 +32,15 @@ from questionary.prompts.common import InquirerControl
 
 from atelier import blender, imprimabilite
 from atelier.controles import AVERTISSEMENT, ECHEC, controler, controler_maillage
+from atelier.dependances import relever
 from atelier.rendu import VUES, composer, rendre
 
 RACINE = Path(__file__).resolve().parents[1]
 NOM = re.compile(r"[a-z][a-z0-9_]*")
 USAGE, ECHEC_PIECE, ANNULE = 2, 1, 130
 FICHIERS = ("piece.py", "scene.py")  # build123d, Blender
+# Dossiers du dépôt dont une pièce peut dépendre ; `atelier/` et `.venv/` restent hors du relevé.
+DOSSIERS_DEPENDANCES = ("pieces", "commun")
 
 # Forme de `out/<nom>.json` : la changer, c'est relever ce numéro (.claude/rules/contrat.md).
 VERSION_ETAT = 1
@@ -147,6 +150,24 @@ def _charger(chemin: Path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return getattr(module, "construire", None)
+
+
+def _empreinte(chemin: Path) -> str:
+    return hashlib.sha256(chemin.read_bytes()).hexdigest()
+
+
+def _noter_dependances(etat: dict, racine: Path, chemin: Path, charges) -> None:
+    """Ajoute aux empreintes les fichiers chargés sous `pieces/` et `commun/`, hors la source."""
+    racine, source = racine.resolve(), chemin.resolve()
+    dependances = {}
+    for fichier in map(Path, charges):
+        fichier = fichier.resolve()
+        if fichier == source or not fichier.is_relative_to(racine) or not fichier.is_file():
+            continue
+        relatif = fichier.relative_to(racine)
+        if relatif.parts[0] in DOSSIERS_DEPENDANCES:
+            dependances[relatif.as_posix()] = _empreinte(fichier)
+    etat["empreintes"].update(sorted(dependances.items()))
 
 
 def main(argv: list[str] | None = None, racine: Path = RACINE, sortie: Path | None = None) -> int:
@@ -308,9 +329,9 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
             sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
             try:
                 source = chemin.relative_to(racine).as_posix()
-                etat["empreintes"] = {source: hashlib.sha256(chemin.read_bytes()).hexdigest()}
+                etat["empreintes"] = {source: _empreinte(chemin)}
                 _ecrire_etat(base, nom, etat)
-                code = _generer(nom, chemin, base / nom, etat)
+                code = _generer(nom, chemin, racine, base / nom, etat)
             except KeyboardInterrupt:
                 print("generer : interrompu", file=sys.stderr)
                 etat["message"] = None
@@ -327,7 +348,7 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
     return code
 
 
-def _generer(nom: str, chemin: Path, dossier: Path, etat: dict) -> int:
+def _generer(nom: str, chemin: Path, racine: Path, dossier: Path, etat: dict) -> int:
     if chemin.name == "scene.py":
         try:
             executable = blender.executable()
@@ -340,8 +361,8 @@ def _generer(nom: str, chemin: Path, dossier: Path, etat: dict) -> int:
     dossier.mkdir(parents=True)
 
     if chemin.name == "scene.py":
-        return _generer_blender(nom, chemin, executable, dossier, etat)
-    return _generer_build123d(nom, chemin, dossier, etat)
+        return _generer_blender(nom, chemin, racine, executable, dossier, etat)
+    return _generer_build123d(nom, chemin, racine, dossier, etat)
 
 
 def _conclure(ecarts, ecrits: list[Path], exporter, etat: dict) -> int:
@@ -365,15 +386,19 @@ def _imprimabilite(mesures: dict) -> list:
     return ecarts
 
 
-def _generer_build123d(nom: str, chemin: Path, dossier: Path, etat: dict) -> int:
+def _generer_build123d(nom: str, chemin: Path, racine: Path, dossier: Path, etat: dict) -> int:
+    charges = set()
     try:
-        construire = _charger(chemin)
-        if not callable(construire):
-            return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part", etat)
-        piece = construire()
+        with relever(charges):
+            construire = _charger(chemin)
+            if not callable(construire):
+                return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part", etat)
+            piece = construire()
     except (Exception, SystemExit):  # sys.exit() dans une pièce est une erreur de la pièce
         traceback.print_exc()
         return _echec(etat, f"{chemin} a levé une exception")
+    finally:
+        _noter_dependances(etat, racine, chemin, charges)
 
     ecarts = controler(piece)
     ecrits = etat["fichiers"]
@@ -401,13 +426,14 @@ def _generer_build123d(nom: str, chemin: Path, dossier: Path, etat: dict) -> int
     return _conclure(ecarts, ecrits, exporter, etat)
 
 
-def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path, etat: dict) -> int:
+def _generer_blender(nom: str, chemin: Path, racine: Path, executable: str, dossier: Path, etat: dict) -> int:
     with tempfile.TemporaryDirectory(prefix="generer-") as travail:
         travail = Path(travail)
         try:
             reponse = blender.executer(executable, chemin, _directions(), travail)
         except blender.BlenderEchoue as erreur:
             return _echec(etat, str(erreur))
+        _noter_dependances(etat, racine, chemin, reponse.get("dependances", []))
         if "erreur_usage" in reponse:
             return _erreur(reponse["erreur_usage"], etat)
         if "erreur" in reponse:

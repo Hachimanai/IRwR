@@ -1,5 +1,6 @@
 """Filière Blender : aiguillage de `generer` avec un faux Blender, puis le vrai s'il est installé."""
 
+import hashlib
 import json
 import shutil
 import sys
@@ -104,6 +105,20 @@ def test_etat_d_un_run_blender_en_echec(depot, faux_blender, reponse, code, extr
     assert (etat["etat"], etat["code"]) == ({1: "ÉCHEC", 2: "erreur d'usage"}[code], code)
     assert extrait in etat["message"]
     assert extrait in (depot.racine / "out" / "vase.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("reponse", [{"mesures": CUBE}, {"erreur": "Traceback ...\nSyntaxError: jeux.py\n"}])
+def test_dependances_rendues_par_blender(depot, faux_blender, reponse):
+    commun = depot.commun()
+    tiers = depot.racine / ".venv" / "tiers.py"
+    tiers.parent.mkdir()
+    tiers.write_text("", encoding="utf-8")
+    scene = depot.racine / "pieces" / "vase" / "scene.py"
+    vus = [commun / "jeux.py", tiers, scene, depot.racine / "atelier" / "absent.py"]
+    depot.scene("vase", reponse | {"dependances": [str(f) for f in vus]})
+    depot.generer("vase")
+    sha = hashlib.sha256((commun / "jeux.py").read_bytes()).hexdigest()
+    assert list(depot.etat("vase")["empreintes"].items())[1:] == [("commun/jeux.py", sha)]
 
 
 def test_maillage_ouvert_rien_n_est_exporte(depot, faux_blender, capsys):
@@ -272,3 +287,35 @@ def test_reel_objet_masque_ou_en_miroir(depot, capsys, reglage):
     assert "8.00 cm³" in capsys.readouterr().out
     stl = (depot.racine / "out" / "cube" / "cube.stl").read_bytes()
     assert int.from_bytes(stl[80:84], "little") == 12
+
+
+SCENE_DEPENDANTE = textwrap.dedent("""
+    import sys
+    from pathlib import Path
+
+    import bpy
+
+    sys.path.append(str(Path(__file__).resolve().parents[2] / ".venv"))
+    import tiers
+    from commun.jeux import jeu
+
+    def construire():
+        bpy.ops.mesh.primitive_cube_add(size=20 + jeu("PLA", "libre") + tiers.ZERO, location=(0, 0, 10))
+        return bpy.context.object
+""")
+
+
+@REEL
+@pytest.mark.parametrize("casse", [False, True])
+def test_reel_dependances_d_une_scene(depot, capsys, casse):
+    commun = depot.commun(**({"jeux": "def jeu(materiau, ajustement)\n    return 0.3\n"} if casse else {}))
+    (depot.racine / ".venv").mkdir()
+    (depot.racine / ".venv" / "tiers.py").write_text("ZERO = 0\n", encoding="utf-8")
+    depot.scene("cube", source=SCENE_DEPENDANTE)
+    assert depot.generer("cube") == (1 if casse else 0), capsys.readouterr().err
+    etat = depot.etat("cube")
+    # Ni .venv, ni le Python de Blender, ni atelier/dependances.py : le dépôt seul.
+    assert list(etat["empreintes"]) == ["pieces/cube/scene.py", "commun/__init__.py", "commun/jeux.py"]
+    assert etat["empreintes"]["commun/jeux.py"] == hashlib.sha256((commun / "jeux.py").read_bytes()).hexdigest()
+    if casse:
+        assert "SyntaxError" in depot.log("cube")

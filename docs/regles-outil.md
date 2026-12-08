@@ -19,7 +19,8 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
 - Une mesure ou un rendu qui échoue se signale (« rendu impossible », « imprimabilité non
   mesurée ») ; il ne vaut jamais contrôle passé.
 - Code exécuté dans Blender (`atelier/blender_scene.py`) : seulement `bpy`, `bmesh`,
-  `mathutils` et la bibliothèque standard ; ni numpy, ni OCP, ni build123d. Une mesure faite
+  `mathutils` et la bibliothèque standard ; ni numpy, ni OCP, ni build123d. Un module de
+  l'atelier écrit en bibliothèque standard seule y est admis (`atelier/dependances.py`). Une mesure faite
   dans les deux filières garde les mêmes paramètres et le même résumé
   (`PARAMETRES`, `resumer`).
 - Un comportement visible de `generer` qui change met à jour `docs/generer.md`, et le

@@ -67,7 +67,7 @@ dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `versi
 | `code` | code de sortie : `null` en cours, puis 0, 1, 2 ou 130 |
 | `debut`, `fin` | ISO 8601 avec fuseau, à la seconde ; `fin` est `null` en cours |
 | `groupe` | groupe de processus du run (`os.getpgid(0)`), pour l'arrêter en entier |
-| `empreintes` | chemin relatif à la racine du dépôt → sha256 ; la source seule pour l'instant |
+| `empreintes` | chemin relatif à la racine du dépôt → sha256 : la source, puis ses dépendances triées (voir plus bas) ; « en cours » : la source seule |
 | `log` | le `.log`, relatif au dossier de l'état (`<nom>.log`) |
 | `message` | le message de `generer` sur un ÉCHEC ou une erreur d'usage, sans « generer : ÉCHEC — », sinon `null` |
 | `ecarts` | `[{niveau, message}]`, les écarts des contrôles |
@@ -80,6 +80,16 @@ Champs qui peuvent valoir `null`, et les seuls : `code`, `fin` et `vues` (en cou
 cours, erreur d'usage, interrompu, ÉCHEC par exception ou par Blender), ainsi qu'un élément de
 `dimensions` non fini. `empreintes`, `ecarts` et `fichiers` peuvent être vides. Deux exemples
 d'ÉCHEC : `echec.json` (contrôle) et `echec_exception.json`.
+
+Dépendances : les fichiers de `pieces/` et de `commun/` que la pièce importe pendant son
+chargement et `construire()`, directement ou par un autre module (`pieces/range_epice/kit.py`,
+`commun/jeux.py`, `commun/__init__.py`), dans les deux filières. Un import qui échoue (erreur de
+syntaxe dans `commun/jeux.py`) reste listé : c'est sa correction qui rendra la vue juste. Hors du
+relevé : `atelier/`, `.venv/`, le Python de Blender. Limites : un module chargé par
+`importlib.import_module` ou un fichier de données lu par la pièce (un `.3mf`) n'y figure pas ; un
+Blender qui plante sans réponse laisse la source seule. Le relevé est sûr dans un processus neuf,
+celui de `uv run generer` : appelé plusieurs fois dans un même processus, `main()` ne revoit pas
+les imports faits par les modules déjà chargés.
 
 `code` et `etat` vont ensemble : 0 donne `OK` ou `AVERTISSEMENT` (au moins un écart
 AVERTISSEMENT), 1 `ÉCHEC`, 2 `erreur d'usage`, 130 `interrompu`. Une exception inattendue

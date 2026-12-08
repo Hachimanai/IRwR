@@ -2,10 +2,14 @@
 
 import fcntl
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
 from atelier.generer import main
+
+COMMUN = Path(__file__).resolve().parents[1] / "commun"
 
 BOITE = """
 from build123d import Align, Box, BuildPart, Locations
@@ -39,6 +43,17 @@ class Depot:
         fichier = self.racine / "pieces" / nom / "scene.py"
         fichier.parent.mkdir(parents=True, exist_ok=True)
         fichier.write_text(source if source is not None else json.dumps(reponse), encoding="utf-8")
+
+    def commun(self, **modules):
+        """`racine/commun/`, copie du vrai (`atelier` en importe `imprimante`), plus `modules`
+        (nom → source). Seul un run lancé depuis `racine` l'importe à la place du vrai."""
+        dossier = self.racine / "commun"
+        dossier.mkdir(exist_ok=True)
+        for fichier in ("__init__.py", "imprimante.py", "jeux.py"):
+            shutil.copyfile(COMMUN / fichier, dossier / fichier)
+        for nom, source in modules.items():
+            (dossier / f"{nom}.py").write_text(source, encoding="utf-8")
+        return dossier
 
     def generer(self, *args, **options):
         return main(list(args), racine=self.racine, **options)

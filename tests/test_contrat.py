@@ -4,6 +4,7 @@ Les exemples de `tests/fixtures/contrat/` servent aussi au lecteur Rust de l'IDE
 doit produire la même forme.
 """
 
+import builtins
 import hashlib
 import json
 import os
@@ -294,6 +295,90 @@ def test_hors_du_fil_principal(depot):
     fil.start()
     fil.join(DELAI)
     assert codes == [0]
+
+
+# -- Dépendances : fichiers de pieces/ et commun/ importés par la pièce ------------------------
+
+
+def sha(fichier):
+    return hashlib.sha256(fichier.read_bytes()).hexdigest()
+
+
+def generer_a_part(depot, nom, **env):
+    """Un run dans un processus neuf (`sys.modules` vierge), lancé depuis le dépôt jetable : il
+    importe le `commun/` de ce dépôt, pas le vrai."""
+    environnement = {k: v for k, v in os.environ.items() if k not in ("SYNCHRO", "PYTHONPATH")} | env
+    fini = subprocess.run([sys.executable, "-c", LANCER, nom, str(depot.racine)], cwd=depot.racine,
+                          env=environnement, capture_output=True, text=True, timeout=DELAI)
+    return fini.returncode, depot.etat(nom)
+
+
+def test_dependances_de_commun_et_leurs_empreintes(depot):
+    commun = depot.commun()
+    tiers = depot.racine / ".venv" / "lib" / "site-packages"
+    tiers.mkdir(parents=True)
+    (tiers / "tiers.py").write_text("LARGEUR = 20\n", encoding="utf-8")
+    source = depot.ecrire("cale", """
+import tiers
+from build123d import Align, Box
+from commun.imprimante import VOLUME_BUSE_PRINCIPALE  # déjà en cache : atelier l'importe
+from commun.jeux import jeu
+
+def construire():
+    return Box(tiers.LARGEUR + jeu("PLA", "libre"), 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""")
+    code, etat = generer_a_part(depot, "cale", PYTHONPATH=str(tiers))
+    assert code == 0
+    # La source d'abord, puis pieces/** et commun/** triés ; ni .venv, ni build123d, ni atelier.
+    assert list(etat["empreintes"].items()) == [
+        ("pieces/cale/piece.py", sha(source)),
+        ("commun/__init__.py", sha(commun / "__init__.py")),
+        ("commun/imprimante.py", sha(commun / "imprimante.py")),
+        ("commun/jeux.py", sha(commun / "jeux.py")),
+    ]
+    assert etat["dimensions"][0] == 20.3
+    assert_comme_l_exemple(etat, "ok")
+
+
+def test_import_echoue_reste_dans_les_dependances(depot):
+    commun = depot.commun(jeux="def jeu(materiau, ajustement)\n    return 0.3\n")  # SyntaxError
+    kit = depot.racine / "pieces" / "outillage" / "kit.py"  # un module partagé, pas une pièce
+    kit.parent.mkdir(parents=True)
+    kit.write_text("from commun.jeux import jeu\n", encoding="utf-8")
+    depot.ecrire("cale", "from pieces.outillage.kit import jeu\n\ndef construire():\n    pass\n")
+    code, etat = generer_a_part(depot, "cale")
+    assert code == 1
+    assert_comme_l_exemple(etat, "echec_exception")
+    assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
+    assert etat["empreintes"]["pieces/outillage/kit.py"] == sha(kit)
+    assert "SyntaxError" in depot.log("cale")
+
+
+def test_releve_garde_pieces_et_commun_hors_la_source(tmp_path):
+    racine = tmp_path / "depot"
+    source = racine / "pieces" / "cale" / "piece.py"
+    gardes = [racine / "commun" / "jeux.py", racine / "pieces" / "outillage" / "kit.py"]
+    ecartes = [racine / ".venv" / "lib" / "site-packages" / "tiers.py", racine / "atelier" / "outil.py",
+               racine / "piece_seule.py", tmp_path / "ailleurs" / "commun" / "jeux.py"]
+    for fichier in [source, *gardes, *ecartes]:
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        fichier.write_text(fichier.name, encoding="utf-8")
+    etat = {"empreintes": {"pieces/cale/piece.py": "source"}}
+    absent = racine / "pieces" / "outillage" / "absent.py"
+    generer._noter_dependances(etat, racine, source, [str(f) for f in [source, absent, *gardes, *ecartes]])
+    assert etat["empreintes"] == {
+        "pieces/cale/piece.py": "source",
+        "commun/jeux.py": sha(gardes[0]),
+        "pieces/outillage/kit.py": sha(gardes[1]),
+    }
+
+
+@pytest.mark.parametrize("corps", ["return Box(10, 10, 10)", "raise RuntimeError('cote negative')"])
+def test_crochet_d_import_retire_apres_le_run(depot, corps):
+    avant = builtins.__import__
+    depot.ecrire("cale", f"from build123d import Box\n\ndef construire():\n    {corps}\n")
+    depot.generer("cale")
+    assert builtins.__import__ is avant
 
 
 # -- Sous-processus : verrou partagé, arrêt par signal -----------------------------------------

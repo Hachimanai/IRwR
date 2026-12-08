@@ -6,7 +6,8 @@
   "fin": "2026-12-08T16:30:04+01:00",
   "groupe": 48213,
   "empreintes": {
-    "pieces/exemple/piece.py": "9f2c4e0b5d1a7c3e8b6f4a2d0c9e7b5a3f1d8c6e4b2a0f9e7d5c3b1a8f6e4d2c"
+    "pieces/exemple/piece.py": "9f2c4e0b5d1a7c3e8b6f4a2d0c9e7b5a3f1d8c6e4b2a0f9e7d5c3b1a8f6e4d2c",
+    "commun/jeux.py": "dcb22d0a728e224ac2ac705c9bbd7a21ff9c4d8a05542b5cb268498ef1cad296"
   },
   "log": "exemple.log",
   "message": null,
