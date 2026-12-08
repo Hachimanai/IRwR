@@ -23,7 +23,7 @@ travail de pièce s'en passe.
 - **WebKitGTK 4.1** : `sudo pacman -S webkit2gtk-4.1`.
 - **Construire et ouvrir** : `sh ide/ide.sh` (construit, `cargo test`, puis l'appli) ;
   `sh ide/ide.sh --test` vérifie sans ouvrir (build, `cargo test`, `cargo fmt --check`,
-  `cargo clippy -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
+  `cargo clippy --all-targets -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
 
 ### Konsole sous l'appli (KWin)
 

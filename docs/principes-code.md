@@ -82,8 +82,8 @@ est en jeu. Les exemples viennent du code existant.
 - **JS** : des modules ES et des fonctions, sans classe ni état global superflu. L'écran
   affiche ce que lui envoie le cœur Rust et ne recalcule pas les règles du contrat.
 
-Le code de `ide/` n'existe pas encore : ces lignes Rust et JS sont des principes, pas une
-architecture. Les décisions d'architecture de l'IDE sont dans `docs/ide.md`.
+Ces lignes Rust et JS sont des principes, pas une architecture : les décisions d'architecture
+de l'IDE sont dans `docs/ide.md` et `ide/CLAUDE.md`.
 
 ## Pour une pièce
 
