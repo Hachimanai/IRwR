@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 /// sienne, avec son test.
 const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-atelier",
+    "allow-generer",
+    "allow-arreter",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];

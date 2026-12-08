@@ -2,32 +2,8 @@
 //! son état lu, de son verrou et de la demande de l'appli dans la file des runs.
 
 use crate::etat::{Ecart, Etat, EtatLu, NomEtat, Verrou, Vues};
+use crate::runs::Demande;
 use serde::Serialize;
-use std::collections::BTreeMap;
-
-/// Ce que l'appli attend d'un run de la pièce ; `runs` la pose et la retire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Demande {
-    /// Run voulu, pas encore lancé : derrière un autre run ou dans la file.
-    EnAttente,
-    /// Run lancé par l'appli.
-    Lance,
-    /// Run annulé pour être relancé sur la dernière version : jamais montré interrompu.
-    Relance,
-    /// Run arrêté par le bouton Arrêter, le sien ou celui d'un terminal.
-    Arrete,
-}
-
-/// La file des runs de l'appli, par pièce.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FileDesRuns(pub BTreeMap<String, Demande>);
-
-impl FileDesRuns {
-    pub fn demande(&self, nom: &str) -> Option<Demande> {
-        self.0.get(nom).copied()
-    }
-}
 
 /// État montré sur la ligne d'état et dans la liste (tableau 4A, plus l'erreur d'usage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -3,6 +3,7 @@
 pub mod affichage;
 pub mod etat;
 pub mod inventaire;
+pub mod runs;
 pub mod surveillance;
 
 use std::collections::BTreeSet;

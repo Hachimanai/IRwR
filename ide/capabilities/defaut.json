@@ -1,10 +1,12 @@
 {
   "identifier": "defaut",
-  "description": "Fenêtre principale : lecture de l'atelier et écoute de l'événement « affichage ».",
+  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer et Arrêter.",
   "local": true,
   "windows": ["main"],
   "permissions": [
     "allow-atelier",
+    "allow-generer",
+    "allow-arreter",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

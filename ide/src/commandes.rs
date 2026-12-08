@@ -1,16 +1,19 @@
-//! Colle Tauri de la lecture : la commande `atelier`, l'événement `affichage` poussé à chaque
-//! changement, et la portée du protocole asset, limitée à `<racine>/out/`.
+//! Colle Tauri : les commandes `atelier`, `generer` et `arreter`, l'événement `affichage` poussé à
+//! chaque changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
+//! surveillance et des runs.
 
-use ide::affichage::{Affichage, EtatAffiche, FileDesRuns, affichage};
+use ide::affichage::{Affichage, EtatAffiche, affichage};
 use ide::etat;
-use ide::inventaire::{Filiere, inventaire};
+use ide::inventaire::{Filiere, inventaire, nom_valide};
+use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 /// Relecture tant qu'un run est en vue : un verrou relâché sans événement se voit quand même.
@@ -24,6 +27,8 @@ pub struct PieceAffichee {
     pub nom: String,
     pub filiere: Filiere,
     pub affichage: Affichage,
+    /// Le dernier run voulu n'a pas pu partir (« uv introuvable ») ; effacé à la demande suivante.
+    pub lancement: Option<String>,
 }
 
 /// Tout ce que l'écran montre ; `sortie` est le chemin absolu de `out/`, base des fichiers
@@ -57,6 +62,7 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
             let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &piece.nom);
             PieceAffichee {
                 affichage: affichage(&lu, verrou, file.demande(&piece.nom)),
+                lancement: file.erreur(&piece.nom).map(str::to_owned),
                 nom: piece.nom,
                 filiere: piece.filiere,
             }
@@ -69,59 +75,206 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
     }
 }
 
-/// État de l'écran gardé par l'appli : la file des runs (remplie par `runs`) et le dernier
-/// `Atelier` envoyé.
+/// Le dernier `Atelier` envoyé à l'écran.
 pub struct Ecran {
     racine: PathBuf,
-    file: FileDesRuns,
     atelier: Atelier,
+}
+
+/// Ce que l'appli lance et où elle note ses runs ; les tests y mettent un faux `generer`.
+pub struct Reglage {
+    pub commande: Commande,
+    pub journal: Option<Journal>,
+}
+
+/// Le fil des runs : son réveil et le journal où il note chaque run terminé.
+pub struct Pilote {
+    reveil: Sender<()>,
+    journal: Option<Journal>,
+}
+
+impl Pilote {
+    fn reveiller(&self) {
+        let _ = self.reveil.send(());
+    }
+
+    fn noter(&self, fins: &[Fin]) {
+        for fin in fins {
+            if let Issue::Lancement(erreur) = &fin.issue {
+                eprintln!("ide : {} : {erreur}", fin.nom);
+            }
+            if let Some(journal) = &self.journal {
+                journal.ecrire(fin);
+            }
+        }
+    }
+}
+
+/// Refus d'une commande de l'écran, rendu à l'écran sous forme de texte.
+#[derive(Debug, PartialEq)]
+pub enum ErreurDeCommande {
+    NomInvalide(String),
+    PieceInconnue(String),
+    Arret(RefusDArret),
+}
+
+impl fmt::Display for ErreurDeCommande {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ErreurDeCommande::NomInvalide(nom) => write!(f, "nom de pièce invalide : {nom:?}"),
+            ErreurDeCommande::PieceInconnue(nom) => write!(f, "pièce inconnue : {nom}"),
+            ErreurDeCommande::Arret(refus) => write!(f, "rien à arrêter : {refus}"),
+        }
+    }
+}
+
+impl Serialize for ErreurDeCommande {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// Le nom venu de l'écran, validé par la règle de nom puis trouvé dans l'inventaire.
+fn verifier(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
+    if !nom_valide(nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom.to_owned()));
+    }
+    if !inventaire(racine).pieces.iter().any(|p| p.nom == nom) {
+        return Err(ErreurDeCommande::PieceInconnue(nom.to_owned()));
+    }
+    Ok(())
+}
+
+fn verrouiller<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// L'atelier tel qu'affiché : l'écran l'appelle à son chargement, puis suit l'événement.
 #[tauri::command]
 pub fn atelier(ecran: State<'_, Mutex<Ecran>>) -> Atelier {
-    ecran
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .atelier
-        .clone()
+    verrouiller(&ecran).atelier.clone()
 }
 
-/// Ouvre `out/` au protocole asset, lance la surveillance du dépôt puis pose l'écran : un
-/// changement survenu pendant la première lecture reste vu.
-pub fn preparer<R: Runtime>(app: &AppHandle<R>, racine: &Path) -> tauri::Result<()> {
+/// Générer : un run de la pièce, lancé par le fil des runs. Pendant un run de l'appli, rien de
+/// plus ; derrière un run d'un terminal, un seul en attente.
+#[tauri::command]
+pub fn generer(
+    runs: State<'_, Mutex<Runs>>,
+    pilote: State<'_, Pilote>,
+    nom: String,
+) -> Result<(), ErreurDeCommande> {
+    let mut runs = verrouiller(&runs);
+    verifier(runs.racine(), &nom)?;
+    runs.demander(&nom, Declencheur::Bouton, Instant::now());
+    drop(runs);
+    pilote.reveiller();
+    Ok(())
+}
+
+/// Arrêter : le run de l'appli, ou celui d'un terminal que la garde de D21 admet.
+#[tauri::command]
+pub fn arreter(
+    runs: State<'_, Mutex<Runs>>,
+    pilote: State<'_, Pilote>,
+    nom: String,
+) -> Result<(), ErreurDeCommande> {
+    let mut runs = verrouiller(&runs);
+    verifier(runs.racine(), &nom)?;
+    runs.arreter(&nom, Instant::now())
+        .map_err(ErreurDeCommande::Arret)?;
+    drop(runs);
+    pilote.reveiller();
+    Ok(())
+}
+
+/// Ouvre `out/` au protocole asset, lance la surveillance du dépôt, prend l'instantané des
+/// sources (ouvrir l'appli ne relance rien), puis pose l'écran : un changement survenu pendant la
+/// première lecture reste vu.
+pub fn preparer<R: Runtime>(
+    app: &AppHandle<R>,
+    racine: &Path,
+    reglage: Reglage,
+) -> tauri::Result<()> {
     app.asset_protocol_scope()
         .allow_directory(racine.join("out"), true)?;
     let surveillance = Surveillance::demarrer(racine);
-    let file = FileDesRuns::default();
+    let runs = Runs::new(racine, reglage.commande);
+    let atelier = photographier(racine, &runs.file());
+    app.manage(Mutex::new(runs));
     app.manage(Mutex::new(Ecran {
         racine: racine.to_path_buf(),
-        atelier: photographier(racine, &file),
-        file,
+        atelier,
     }));
-    let app = app.clone();
+    let (reveil, reception) = mpsc::channel();
+    app.manage(Pilote {
+        reveil,
+        journal: reglage.journal,
+    });
     let veille = surveillance
         .inspect_err(|erreur| {
             eprintln!("ide : surveillance impossible, relecture toutes les 2 s : {erreur}")
         })
         .ok();
+    let pour_veiller = app.clone();
     std::thread::Builder::new()
         .name("surveillance".to_owned())
-        .spawn(move || veiller(&app, veille))?;
+        .spawn(move || veiller(&pour_veiller, veille))?;
+    let pour_piloter = app.clone();
+    std::thread::Builder::new()
+        .name("runs".to_owned())
+        .spawn(move || piloter(&pour_piloter, &reception))?;
     Ok(())
 }
 
+/// À la fermeture de l'appli : ses runs s'arrêtent, chacun noté au journal.
+pub fn fermer<R: Runtime>(app: &AppHandle<R>) {
+    let (Some(runs), Some(pilote)) = (app.try_state::<Mutex<Runs>>(), app.try_state::<Pilote>())
+    else {
+        return;
+    };
+    let fins = verrouiller(&runs).fermer();
+    pilote.noter(&fins);
+}
+
+/// Fait avancer les runs à chaque réveil et à chaque échéance ; note les runs terminés et relit
+/// l'atelier quand la file a changé.
+fn piloter<R: Runtime>(app: &AppHandle<R>, reception: &Receiver<()>) {
+    let pilote = app.state::<Pilote>();
+    let runs = app.state::<Mutex<Runs>>();
+    let mut publiee = FileDesRuns::default();
+    loop {
+        let (fins, file, attente) = {
+            let mut runs = verrouiller(&runs);
+            let maintenant = Instant::now();
+            let fins = runs.avancer(maintenant);
+            (fins, runs.file(), runs.prochain_tour(maintenant))
+        };
+        pilote.noter(&fins);
+        if file != publiee || !fins.is_empty() {
+            rafraichir(app);
+            publiee = file;
+        }
+        let deconnecte = match attente {
+            Some(delai) => matches!(
+                reception.recv_timeout(delai),
+                Err(RecvTimeoutError::Disconnected)
+            ),
+            None => reception.recv().is_err(),
+        };
+        if deconnecte {
+            return;
+        }
+    }
+}
+
 /// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue ;
-/// sans surveillance, toutes les 2 s.
+/// sans surveillance, toutes les 2 s. Une source changée demande les runs qu'elle touche.
 fn veiller<R: Runtime>(
     app: &AppHandle<R>,
     mut veille: Option<(Surveillance, Receiver<BTreeSet<Cible>>)>,
 ) {
     loop {
-        let en_vue = app
-            .state::<Mutex<Ecran>>()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let en_vue = verrouiller(&app.state::<Mutex<Ecran>>())
             .atelier
             .run_en_vue();
         let cibles = match &veille {
@@ -144,15 +297,25 @@ fn veiller<R: Runtime>(
         {
             surveillance.suivre_les_dossiers();
         }
+        let sources =
+            veille.is_none() || cibles.contains(&Cible::Sources) || cibles.contains(&Cible::Tout);
+        if sources
+            && !verrouiller(&app.state::<Mutex<Runs>>())
+                .sources_changees(Instant::now())
+                .is_empty()
+        {
+            app.state::<Pilote>().reveiller();
+        }
         rafraichir(app);
     }
 }
 
 /// Relit l'atelier et pousse l'événement s'il a changé.
 pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
+    let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let etat = app.state::<Mutex<Ecran>>();
-    let mut ecran = etat.lock().unwrap_or_else(PoisonError::into_inner);
-    let nouveau = photographier(&ecran.racine, &ecran.file);
+    let mut ecran = verrouiller(&etat);
+    let nouveau = photographier(&ecran.racine, &file);
     if nouveau == ecran.atelier {
         return;
     }
@@ -187,6 +350,17 @@ mod tests {
         racine
     }
 
+    /// Réglage des tests : un `generer` introuvable, aucun journal ; rien ne se lance vraiment.
+    fn reglage(racine: &Path) -> Reglage {
+        Reglage {
+            commande: Commande {
+                programme: racine.join("nulle-part/uv"),
+                ..Commande::generer()
+            },
+            journal: None,
+        }
+    }
+
     fn etats(atelier: &Atelier) -> Vec<(&str, EtatAffiche)> {
         atelier
             .pieces
@@ -215,9 +389,17 @@ mod tests {
         assert_eq!(atelier.sortie, racine.join("out").to_string_lossy());
         assert!(!atelier.run_en_vue());
 
-        let file = FileDesRuns([("neuve".to_owned(), ide::affichage::Demande::Lance)].into());
+        let file = FileDesRuns {
+            demandes: [("neuve".to_owned(), ide::runs::Demande::Lance)].into(),
+            erreurs: [("neuve".to_owned(), "uv introuvable".to_owned())].into(),
+        };
         let atelier = photographier(&racine, &file);
         assert_eq!(atelier.pieces[1].affichage.etat, EtatAffiche::EnCours);
+        assert_eq!(
+            atelier.pieces[1].lancement.as_deref(),
+            Some("uv introuvable")
+        );
+        assert_eq!(atelier.pieces[0].lancement, None);
         assert!(atelier.run_en_vue());
         fs::remove_dir_all(racine).unwrap();
     }
@@ -236,7 +418,7 @@ mod tests {
         .unwrap();
         symlink(racine.join("pieces"), racine.join("out/pieces")).unwrap();
         let app = tauri::test::mock_app();
-        preparer(app.handle(), &racine).unwrap();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let portee = app.asset_protocol_scope();
         for permis in ["out/exemple/face.png", "out/exemple.json"] {
             assert!(portee.is_allowed(racine.join(permis)), "{permis}");
@@ -266,7 +448,7 @@ mod tests {
         let verrou = fs::File::open(racine.join("out/exemple.lock")).unwrap();
         verrou.lock().unwrap();
         let app = tauri::test::mock_app();
-        preparer(app.handle(), &racine).unwrap();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         assert_eq!(
             atelier(app.state()).pieces[0].affichage.etat,
             EtatAffiche::EnCours
@@ -286,7 +468,7 @@ mod tests {
     fn un_etat_ecrit_pousse_l_evenement() {
         let racine = depot("evenement");
         let app = tauri::test::mock_app();
-        preparer(app.handle(), &racine).unwrap();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let (envoi, reception) = std::sync::mpsc::channel();
         app.listen_any(EVENEMENT, move |evenement| {
             let _ = envoi.send(evenement.payload().to_owned());
@@ -310,6 +492,64 @@ mod tests {
             atelier(app.state()).pieces[0].affichage.etat,
             EtatAffiche::Perime
         );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn generer_et_arreter_refusent_un_nom_hors_de_l_inventaire() {
+        let racine = depot("refus");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        for (nom, refus) in [
+            ("../exemple", "nom de pièce invalide : \"../exemple\""),
+            ("Mauvais", "nom de pièce invalide : \"Mauvais\""),
+            ("absente", "pièce inconnue : absente"),
+        ] {
+            let obtenu = generer(app.state(), app.state(), nom.to_owned()).unwrap_err();
+            assert_eq!(obtenu.to_string(), refus);
+            assert_eq!(serde_json::to_value(&obtenu).unwrap(), refus);
+            let obtenu = arreter(app.state(), app.state(), nom.to_owned()).unwrap_err();
+            assert_eq!(obtenu.to_string(), refus);
+        }
+        assert_eq!(
+            arreter(app.state(), app.state(), "exemple".to_owned()),
+            Err(ErreurDeCommande::Arret(RefusDArret::RienEnCours))
+        );
+        assert_eq!(
+            atelier(app.state()).pieces[0].affichage.etat,
+            EtatAffiche::Jamais
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn uv_introuvable_arrive_avec_l_evenement() {
+        let racine = depot("uv-introuvable");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (envoi, reception) = std::sync::mpsc::channel();
+        app.listen_any(EVENEMENT, move |evenement| {
+            let _ = envoi.send(evenement.payload().to_owned());
+        });
+        generer(app.state(), app.state(), "exemple".to_owned()).unwrap();
+        let fin = Instant::now() + Duration::from_secs(10);
+        loop {
+            let reste = fin.saturating_duration_since(Instant::now());
+            let recu = reception.recv_timeout(reste).expect("événement attendu");
+            let recu: serde_json::Value = serde_json::from_str(&recu).unwrap();
+            let piece = &recu["pieces"][0];
+            if piece["lancement"].is_string() {
+                assert_eq!(
+                    piece["lancement"],
+                    "uv introuvable : l'installer, voir docs/postes.md"
+                );
+                assert_eq!(
+                    piece["affichage"]["etat"], "jamais",
+                    "rien ne reste en cours"
+                );
+                break;
+            }
+        }
         fs::remove_dir_all(racine).unwrap();
     }
 }

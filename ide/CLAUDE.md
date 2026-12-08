@@ -12,15 +12,15 @@ contredire ces règles.
 | Chemin | Rôle |
 | --- | --- |
 | `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`) |
-| `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` |
-| `src/commandes.rs` | commande `atelier`, événement `affichage`, portée du protocole asset, fil de surveillance |
+| `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; arrête les runs à la fermeture |
+| `src/commandes.rs` | commandes `atelier`, `generer` et `arreter`, événement `affichage`, portée du protocole asset, fils de surveillance et des runs |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
 | `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, modules ES |
 | `ui/three/`, `ui/fonts/` | copies de three.js et des polices ; version, licence et sha256 dans leur `SOURCES.md` |
 | `DESIGN.md` | seule source des jetons de design |
-| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) |
+| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) ; runs sur un faux `generer` et arrêt d'un vrai run Blender (`runs.rs`, sauté sans Blender) |
 | `ide.sh` | construit, teste et lance ; `--test` sans lancer |
 
 - **Racine du dépôt** : premier ancêtre du dossier courant qui contient `pieces/` et
@@ -83,8 +83,21 @@ contredire ces règles.
   - `generer` tourne dans son propre groupe de processus (`process_group(0)`) ;
   - l'arrêt envoie SIGTERM puis SIGKILL au groupe entier : tuer le seul PID laisse Blender
     rendre jusqu'à 600 s ;
-  - un seul run à la fois par pièce. Un enregistrement en plein run annule le run et le
-    relance, et les enregistrements rapprochés se regroupent.
+  - un seul run de l'appli à la fois, toutes pièces confondues ; les autres attendent dans
+    la file, dans l'ordre des demandes. Un enregistrement (source ou dépendance relevée) en
+    plein run annule le run et le relance après 1 s, qui regroupe les enregistrements
+    rapprochés ; Générer pendant un run de l'appli ne lance rien de plus ; derrière un run de
+    terminal, un seul run attend que le verrou se libère ;
+  - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
+    petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
+  - Arrêter un run de terminal (D21) : le groupe lu dans « en cours » n'est signalé que si le
+    verrou est tenu et que ce groupe n'est ni 0, ni 1, ni celui de l'appli ; la garde se relit
+    avant le SIGKILL ;
+  - `runs` reçoit la commande à lancer (`Commande`) : les tests lancent un faux `generer` ;
+  - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
+    `<app_log_dir>/runs.log`, hors du dépôt ; un lancement impossible (« uv introuvable »)
+    arrive à l'écran dans le champ `lancement` de la pièce ;
+  - à la fermeture de l'appli, ses runs s'arrêtent (SIGTERM, puis SIGKILL après 2 s).
 - **Surveillance** (`notify`) :
   - surveiller les dossiers `pieces/`, `commun/` et `out/`, pas les fichiers : une sauvegarde
     par fichier temporaire puis renommage échapperait à une surveillance de fichier ;

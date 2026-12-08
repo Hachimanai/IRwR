@@ -1,0 +1,994 @@
+//! Runs de `generer` lancés par l'appli : un à la fois, chacun dans son groupe de processus ;
+//! annulés et relancés à l'enregistrement d'une source ou d'une dépendance, arrêtés par SIGTERM
+//! puis SIGKILL. Arrête aussi un run lancé d'un terminal, sous la garde de D21.
+
+use crate::etat::{self, EtatLu, NomEtat, Verrou};
+use crate::inventaire::inventaire;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Attente qui regroupe les enregistrements rapprochés avant de lancer (D10).
+pub const ATTENTE: Duration = Duration::from_secs(1);
+/// Délai entre SIGTERM et SIGKILL au groupe d'un run arrêté (D10).
+pub const ESCALADE: Duration = Duration::from_secs(2);
+/// Cadence de suivi d'un run de l'appli : sa fin se voit à ce tour près.
+const SUIVI: Duration = Duration::from_millis(100);
+/// Cadence de sonde du verrou d'un run en attente derrière un autre : chaque sonde peut faire
+/// écrire « attente… » à un `generer` qui démarre.
+const SONDE: Duration = Duration::from_secs(2);
+/// Sources suivies dans `pieces/` et `commun/` : celles qu'une empreinte peut nommer.
+const DOSSIERS_SOURCES: [&str; 2] = ["pieces", "commun"];
+
+/// Ce que l'appli attend d'un run de la pièce : `affichage()` en tire l'état montré.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Demande {
+    /// Run voulu, pas encore lancé : derrière un autre run ou dans la file.
+    EnAttente,
+    /// Run lancé par l'appli, ou sur le point de l'être.
+    Lance,
+    /// Run annulé pour être relancé sur la dernière version : jamais montré interrompu.
+    Relance,
+    /// Run arrêté par le bouton Arrêter, le sien ou celui d'un terminal.
+    Arrete,
+}
+
+/// La file des runs de l'appli, par pièce, et l'échec du dernier lancement de chacune.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileDesRuns {
+    pub demandes: BTreeMap<String, Demande>,
+    pub erreurs: BTreeMap<String, String>,
+}
+
+impl FileDesRuns {
+    pub fn demande(&self, nom: &str) -> Option<Demande> {
+        self.demandes.get(nom).copied()
+    }
+
+    pub fn erreur(&self, nom: &str) -> Option<&str> {
+        self.erreurs.get(nom).map(String::as_str)
+    }
+}
+
+/// Ce qui a demandé un run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declencheur {
+    Bouton,
+    /// La source de la pièce a changé.
+    Enregistrement,
+    /// Un fichier relevé dans ses empreintes a changé (D15).
+    Dependance,
+}
+
+impl fmt::Display for Declencheur {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Declencheur::Bouton => "bouton",
+            Declencheur::Enregistrement => "enregistrement",
+            Declencheur::Dependance => "dépendance",
+        })
+    }
+}
+
+/// Le programme qui génère une pièce ; le nom de la pièce s'ajoute en dernier argument, et le
+/// run part du dossier du dépôt.
+#[derive(Clone, Debug)]
+pub struct Commande {
+    pub programme: PathBuf,
+    pub arguments: Vec<OsString>,
+}
+
+impl Commande {
+    /// `uv run generer <nom>`, lancé sans shell.
+    pub fn generer() -> Self {
+        Commande {
+            programme: PathBuf::from("uv"),
+            arguments: vec!["run".into(), "generer".into()],
+        }
+    }
+
+    /// Lance le run dans son propre groupe de processus. stdout se perd : `generer` le recopie
+    /// dans `out/<nom>.log` ; stderr rejoint celui de l'appli, pour les erreurs d'avant le verrou.
+    fn lancer(&self, racine: &Path, nom: &str) -> Result<Child, ErreurDeLancement> {
+        Command::new(&self.programme)
+            .args(&self.arguments)
+            .arg(nom)
+            .current_dir(racine)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .process_group(0)
+            .spawn()
+            .map_err(|erreur| {
+                let programme = self
+                    .programme
+                    .file_name()
+                    .unwrap_or(self.programme.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
+                if erreur.kind() == io::ErrorKind::NotFound {
+                    ErreurDeLancement::Introuvable(programme)
+                } else {
+                    ErreurDeLancement::Refus(programme, erreur.to_string())
+                }
+            })
+    }
+}
+
+/// Pourquoi un run n'a pas pu partir.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ErreurDeLancement {
+    Introuvable(String),
+    Refus(String, String),
+}
+
+impl fmt::Display for ErreurDeLancement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ErreurDeLancement::Introuvable(programme) => {
+                write!(
+                    f,
+                    "{programme} introuvable : l'installer, voir docs/postes.md"
+                )
+            }
+            ErreurDeLancement::Refus(programme, erreur) => {
+                write!(f, "{programme} ne se lance pas ({erreur})")
+            }
+        }
+    }
+}
+
+/// Comment un run s'est terminé.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Issue {
+    Code(i32),
+    Signal(i32),
+    Lancement(ErreurDeLancement),
+    /// Le statut du run n'a pas pu être lu.
+    Perdue(String),
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Issue::Code(code) => write!(f, "code {code}"),
+            Issue::Signal(signal) => write!(f, "signal {signal}"),
+            Issue::Lancement(erreur) => write!(f, "{erreur}"),
+            Issue::Perdue(erreur) => write!(f, "statut perdu ({erreur})"),
+        }
+    }
+}
+
+/// Un run terminé : une ligne du journal de l'appli.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fin {
+    pub nom: String,
+    pub declencheur: Declencheur,
+    pub debut: SystemTime,
+    pub duree: Duration,
+    pub issue: Issue,
+}
+
+impl fmt::Display for Fin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {} {:.1} s {}",
+            horodatage(self.debut),
+            self.nom,
+            self.declencheur,
+            self.duree.as_secs_f64(),
+            self.issue
+        )
+    }
+}
+
+/// `AAAA-MM-JJTHH:MM:SSZ`, en temps universel.
+pub fn horodatage(instant: SystemTime) -> String {
+    let secondes = instant
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let (jours, reste) = (secondes.div_euclid(86_400), secondes.rem_euclid(86_400));
+    // Date civile d'un nombre de jours depuis 1970 (algorithme de H. Hinnant).
+    let z = jours + 719_468;
+    let ere = z.div_euclid(146_097);
+    let jour_de_l_ere = z - ere * 146_097;
+    let annee_de_l_ere = (jour_de_l_ere - jour_de_l_ere / 1460 + jour_de_l_ere / 36_524
+        - jour_de_l_ere / 146_096)
+        / 365;
+    let jour_de_l_annee =
+        jour_de_l_ere - (365 * annee_de_l_ere + annee_de_l_ere / 4 - annee_de_l_ere / 100);
+    let mois_decale = (5 * jour_de_l_annee + 2) / 153;
+    let jour = jour_de_l_annee - (153 * mois_decale + 2) / 5 + 1;
+    let mois = if mois_decale < 10 {
+        mois_decale + 3
+    } else {
+        mois_decale - 9
+    };
+    let annee = annee_de_l_ere + ere * 400 + i64::from(mois <= 2);
+    format!(
+        "{annee:04}-{mois:02}-{jour:02}T{:02}:{:02}:{:02}Z",
+        reste / 3600,
+        reste % 3600 / 60,
+        reste % 60
+    )
+}
+
+/// Journal des runs de l'appli : une ligne par run, hors du dépôt.
+#[derive(Clone, Debug)]
+pub struct Journal(pub PathBuf);
+
+impl Journal {
+    pub fn ecrire(&self, fin: &Fin) {
+        let ecrit = self
+            .0
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| OpenOptions::new().create(true).append(true).open(&self.0))
+            .and_then(|mut fichier| writeln!(fichier, "{fin}"));
+        if let Err(erreur) = ecrit {
+            crate::tracer_une_fois(&self.0, &erreur);
+        }
+    }
+}
+
+/// Pourquoi Arrêter n'envoie aucun signal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusDArret {
+    /// Ni run de l'appli, ni run en cours vu à l'état.
+    RienEnCours,
+    /// L'état dit « en cours », mais le verrou est libre : le run est déjà fini.
+    VerrouLibre,
+    /// Le groupe lu ne peut pas être celui d'un run : 0, 1, négatif ou celui de l'appli.
+    GroupeInterdit(i64),
+}
+
+impl fmt::Display for RefusDArret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RefusDArret::RienEnCours => f.write_str("aucun run en cours"),
+            RefusDArret::VerrouLibre => f.write_str("le run est déjà fini (verrou libre)"),
+            RefusDArret::GroupeInterdit(groupe) => {
+                write!(f, "groupe de processus {groupe} refusé")
+            }
+        }
+    }
+}
+
+/// Garde de D21 : le groupe d'un run externe à signaler, seulement si l'état est « en cours »
+/// avec ce groupe, que le verrou est tenu, et que le groupe n'est ni 0, ni 1, ni celui de l'appli.
+pub fn groupe_a_signaler(
+    lu: &EtatLu,
+    verrou: Verrou,
+    groupe_de_l_appli: i32,
+) -> Result<i32, RefusDArret> {
+    let EtatLu::Lu { etat, .. } = lu else {
+        return Err(RefusDArret::RienEnCours);
+    };
+    if etat.etat != NomEtat::EnCours {
+        return Err(RefusDArret::RienEnCours);
+    }
+    if verrou != Verrou::Tenu {
+        return Err(RefusDArret::VerrouLibre);
+    }
+    i32::try_from(etat.groupe)
+        .ok()
+        .filter(|groupe| *groupe > 1 && *groupe != groupe_de_l_appli)
+        .ok_or(RefusDArret::GroupeInterdit(etat.groupe))
+}
+
+/// Envoie `signal` à tout le groupe ; jamais à 0 ni à 1, qui viseraient l'appli ou tout le
+/// système. Le groupe d'un run de l'appli est le PID de son chef, pas encore récolté.
+fn signaler(groupe: i32, signal: i32) {
+    if groupe > 1 {
+        // SAFETY : killpg ne touche aucune mémoire ; le groupe est vérifié plus haut.
+        unsafe { libc::killpg(groupe, signal) };
+    }
+}
+
+/// Vrai quand le chef du run est sorti, sans le récolter : tant qu'il ne l'est pas, son numéro
+/// de groupe ne peut pas être repris par un autre processus.
+fn chef_sorti(enfant: &Child) -> bool {
+    // SAFETY : siginfo_t est une structure C sans invariant ; tout à zéro est une valeur valide.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY : `info` est une structure valide à remplir ; WNOWAIT laisse l'enfant à récolter.
+    let retour = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            enfant.id(),
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    // SAFETY : rempli par waitid ; si_pid reste à 0 tant que l'enfant tourne.
+    retour != 0 || unsafe { info.si_pid() } != 0
+}
+
+struct RunDeLAppli {
+    enfant: Child,
+    declencheur: Declencheur,
+    debut: SystemTime,
+    lance_a: Instant,
+    /// Envoi du SIGTERM, puis du SIGKILL.
+    sigterm: Option<Instant>,
+    sigkill: bool,
+}
+
+impl RunDeLAppli {
+    fn groupe(&self) -> i32 {
+        i32::try_from(self.enfant.id()).unwrap_or(0)
+    }
+
+    fn terminer(&mut self, maintenant: Instant) {
+        if self.sigterm.is_none() {
+            signaler(self.groupe(), libc::SIGTERM);
+            self.sigterm = Some(maintenant);
+        }
+    }
+}
+
+/// Run voulu, pas encore lancé.
+struct Voulu {
+    declencheur: Declencheur,
+    echeance: Instant,
+    /// Remplace un run annulé : montré « en cours », jamais « interrompu » (8A).
+    relance: bool,
+}
+
+/// Ce qui retient un run voulu.
+#[derive(Clone, Copy)]
+enum Blocage {
+    /// Un autre run de l'appli tourne : un seul à la fois.
+    File,
+    /// Verrou tenu par un run externe à cette sonde ; la suivante attend `SONDE`.
+    Verrou(Instant),
+}
+
+/// Ce que l'appli suit d'une pièce.
+#[derive(Default)]
+struct Suivi {
+    run: Option<RunDeLAppli>,
+    voulu: Option<Voulu>,
+    /// Arrêter demandé sur le run de l'appli.
+    arrete: bool,
+    /// Arrêt d'un run externe : son groupe et l'heure du SIGKILL.
+    externe: Option<(i32, Instant)>,
+    /// Pourquoi le run voulu attend, une fois son échéance passée.
+    bloque: Option<Blocage>,
+    erreur: Option<String>,
+}
+
+impl Suivi {
+    fn demande(&self) -> Option<Demande> {
+        if self.externe.is_some() || (self.run.is_some() && self.arrete) {
+            return Some(Demande::Arrete);
+        }
+        match (&self.run, &self.voulu) {
+            (_, Some(voulu)) if voulu.relance => Some(Demande::Relance),
+            (Some(_), _) => Some(Demande::Lance),
+            (None, Some(_)) if self.bloque.is_some() => Some(Demande::EnAttente),
+            (None, Some(_)) => Some(Demande::Lance),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Les runs de l'appli et ce qu'elle sait des sources, pour relancer à l'enregistrement.
+pub struct Runs {
+    racine: PathBuf,
+    sortie: PathBuf,
+    commande: Commande,
+    groupe_de_l_appli: i32,
+    pieces: BTreeMap<String, Suivi>,
+    /// Empreinte de chaque `.py` de `pieces/` et `commun/` au dernier regard.
+    sources: BTreeMap<String, String>,
+    /// Fichiers relevés au dernier état final de chaque pièce : un état « en cours » ne porte que
+    /// la source.
+    dependances: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Runs {
+    /// Prend l'instantané des sources : ouvrir l'appli ne relance rien.
+    pub fn new(racine: &Path, commande: Commande) -> Self {
+        let mut runs = Runs {
+            racine: racine.to_path_buf(),
+            sortie: racine.join("out"),
+            commande,
+            // SAFETY : getpgrp ne peut pas échouer et ne touche aucune mémoire.
+            groupe_de_l_appli: unsafe { libc::getpgrp() },
+            pieces: BTreeMap::new(),
+            sources: empreintes_des_sources(racine),
+            dependances: BTreeMap::new(),
+        };
+        runs.relire_les_dependances();
+        runs
+    }
+
+    pub fn racine(&self) -> &Path {
+        &self.racine
+    }
+
+    /// Demande un run. Un bouton pendant un run de l'appli ne lance rien de plus ; un
+    /// enregistrement annule ce run et le relance après l'attente, qui regroupe les suivants.
+    pub fn demander(&mut self, nom: &str, declencheur: Declencheur, maintenant: Instant) {
+        let echeance = match declencheur {
+            Declencheur::Bouton => maintenant,
+            Declencheur::Enregistrement | Declencheur::Dependance => maintenant + ATTENTE,
+        };
+        let suivi = self.pieces.entry(nom.to_owned()).or_default();
+        suivi.erreur = None;
+        suivi.bloque = None;
+        let relance = match &mut suivi.run {
+            Some(run) if run.sigterm.is_none() && declencheur == Declencheur::Bouton => return,
+            Some(_) => true,
+            None => suivi.voulu.as_ref().is_some_and(|v| v.relance),
+        };
+        suivi.arrete = false;
+        // Relance posée avant le signal : l'écran ne voit jamais ce run interrompu (8A).
+        suivi.voulu = Some(Voulu {
+            declencheur,
+            echeance,
+            relance,
+        });
+        if let Some(run) = &mut suivi.run {
+            run.terminer(maintenant);
+        }
+    }
+
+    /// Arrêter : retire le run voulu, termine celui de l'appli, sinon signale le run externe
+    /// que la garde de D21 admet.
+    pub fn arreter(&mut self, nom: &str, maintenant: Instant) -> Result<(), RefusDArret> {
+        let suivi = self.pieces.entry(nom.to_owned()).or_default();
+        let retire = suivi.voulu.take().is_some();
+        if let Some(run) = &mut suivi.run {
+            suivi.arrete = true;
+            run.terminer(maintenant);
+            return Ok(());
+        }
+        if suivi.externe.is_some() {
+            return Ok(());
+        }
+        match groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli) {
+            Ok(groupe) => {
+                signaler(groupe, libc::SIGTERM);
+                suivi.externe = Some((groupe, maintenant + ESCALADE));
+                Ok(())
+            }
+            Err(_) if retire => Ok(()),
+            Err(refus) => Err(refus),
+        }
+    }
+
+    /// Fait avancer les runs : récolte ceux qui ont fini, escalade au SIGKILL, puis lance le
+    /// prochain run voulu, un seul à la fois. Rend les runs terminés.
+    pub fn avancer(&mut self, maintenant: Instant) -> Vec<Fin> {
+        let mut fins = Vec::new();
+        for (nom, suivi) in &mut self.pieces {
+            if let Some(run) = &mut suivi.run {
+                if chef_sorti(&run.enfant) {
+                    // Le groupe se vide avant que son numéro se libère : aucun petit-fils ne reste.
+                    signaler(run.groupe(), libc::SIGKILL);
+                    let issue = match run.enfant.wait() {
+                        Ok(statut) => statut
+                            .code()
+                            .map(Issue::Code)
+                            .or(statut.signal().map(Issue::Signal))
+                            .unwrap_or(Issue::Perdue(statut.to_string())),
+                        Err(erreur) => Issue::Perdue(erreur.to_string()),
+                    };
+                    fins.push(Fin {
+                        nom: nom.clone(),
+                        declencheur: run.declencheur,
+                        debut: run.debut,
+                        duree: maintenant.saturating_duration_since(run.lance_a),
+                        issue,
+                    });
+                    suivi.run = None;
+                    suivi.arrete = false;
+                } else if !run.sigkill
+                    && run
+                        .sigterm
+                        .is_some_and(|envoi| maintenant >= envoi + ESCALADE)
+                {
+                    signaler(run.groupe(), libc::SIGKILL);
+                    run.sigkill = true;
+                }
+            }
+            if let Some((groupe, sigkill)) = suivi.externe
+                && maintenant >= sigkill
+            {
+                // Garde relue : le verrou relâché ou un autre run, et le SIGKILL ne part pas.
+                if groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli)
+                    == Ok(groupe)
+                {
+                    signaler(groupe, libc::SIGKILL);
+                }
+                suivi.externe = None;
+            }
+        }
+        self.lancer_le_suivant(maintenant, &mut fins);
+        fins
+    }
+
+    fn lancer_le_suivant(&mut self, maintenant: Instant, fins: &mut Vec<Fin>) {
+        let occupe = self.pieces.values().any(|s| s.run.is_some());
+        let mut prets: Vec<(Instant, String)> = self
+            .pieces
+            .iter()
+            .filter(|(_, s)| s.externe.is_none())
+            .filter_map(|(nom, s)| Some((s.voulu.as_ref()?.echeance, nom.clone())))
+            .filter(|(echeance, _)| *echeance <= maintenant)
+            .collect();
+        prets.sort();
+        for (_, nom) in prets {
+            let Some(suivi) = self.pieces.get_mut(&nom) else {
+                continue;
+            };
+            if occupe {
+                suivi.bloque = Some(Blocage::File);
+                continue;
+            }
+            if let Some(Blocage::Verrou(sonde)) = suivi.bloque
+                && maintenant < sonde + SONDE
+            {
+                continue;
+            }
+            if etat::sonder_verrou(&self.sortie.join(format!("{nom}.lock"))) == Verrou::Tenu {
+                suivi.bloque = Some(Blocage::Verrou(maintenant));
+                continue;
+            }
+            let Some(voulu) = suivi.voulu.take() else {
+                continue;
+            };
+            suivi.bloque = None;
+            match self.commande.lancer(&self.racine, &nom) {
+                Ok(enfant) => {
+                    suivi.run = Some(RunDeLAppli {
+                        enfant,
+                        declencheur: voulu.declencheur,
+                        debut: SystemTime::now(),
+                        lance_a: maintenant,
+                        sigterm: None,
+                        sigkill: false,
+                    });
+                    return;
+                }
+                Err(erreur) => {
+                    suivi.erreur = Some(erreur.to_string());
+                    fins.push(Fin {
+                        nom,
+                        declencheur: voulu.declencheur,
+                        debut: SystemTime::now(),
+                        duree: Duration::ZERO,
+                        issue: Issue::Lancement(erreur),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Délai jusqu'au prochain `avancer` utile ; `None` : rien à faire avant une demande.
+    pub fn prochain_tour(&self, maintenant: Instant) -> Option<Duration> {
+        if self.pieces.values().any(|s| s.run.is_some()) {
+            return Some(SUIVI);
+        }
+        self.pieces
+            .values()
+            .flat_map(|s| {
+                let voulu = s.voulu.as_ref().map(|v| match s.bloque {
+                    Some(Blocage::Verrou(sonde)) => v.echeance.max(sonde + SONDE),
+                    Some(Blocage::File) | None => v.echeance,
+                });
+                voulu
+                    .into_iter()
+                    .chain(s.externe.map(|(_, sigkill)| sigkill))
+            })
+            .min()
+            .map(|echeance| echeance.saturating_duration_since(maintenant))
+    }
+
+    /// Vrai tant qu'un run de l'appli tourne ou qu'un arrêt attend son SIGKILL.
+    pub fn actif(&self) -> bool {
+        self.pieces
+            .values()
+            .any(|s| s.run.is_some() || s.externe.is_some())
+    }
+
+    /// Ce que l'appli attend de chaque pièce, pour `affichage()`.
+    pub fn file(&self) -> FileDesRuns {
+        let mut file = FileDesRuns::default();
+        for (nom, suivi) in &self.pieces {
+            if let Some(demande) = suivi.demande() {
+                file.demandes.insert(nom.clone(), demande);
+            }
+            if let Some(erreur) = &suivi.erreur {
+                file.erreurs.insert(nom.clone(), erreur.clone());
+            }
+        }
+        file
+    }
+
+    /// Relit les sources après un événement de `pieces/` ou `commun/` ; demande un run pour
+    /// chaque pièce dont la source ou une dépendance a changé. Rend leurs noms.
+    pub fn sources_changees(&mut self, maintenant: Instant) -> Vec<String> {
+        let nouvelles = empreintes_des_sources(&self.racine);
+        let changees: BTreeSet<String> = self
+            .sources
+            .keys()
+            .chain(nouvelles.keys())
+            .filter(|chemin| self.sources.get(*chemin) != nouvelles.get(*chemin))
+            .cloned()
+            .collect();
+        self.sources = nouvelles;
+        self.relire_les_dependances();
+        if changees.is_empty() {
+            return Vec::new();
+        }
+        let mut demandees = Vec::new();
+        for piece in inventaire(&self.racine).pieces {
+            let dossier = format!("pieces/{}/", piece.nom);
+            let source = ["piece.py", "scene.py"]
+                .iter()
+                .any(|fichier| changees.contains(&format!("{dossier}{fichier}")));
+            let dependance = self
+                .dependances
+                .get(&piece.nom)
+                .is_some_and(|fichiers| !fichiers.is_disjoint(&changees));
+            let declencheur = match (source, dependance) {
+                (true, _) => Declencheur::Enregistrement,
+                (false, true) => Declencheur::Dependance,
+                (false, false) => continue,
+            };
+            self.demander(&piece.nom, declencheur, maintenant);
+            demandees.push(piece.nom);
+        }
+        demandees
+    }
+
+    /// Garde les fichiers relevés par le dernier état final de chaque pièce.
+    fn relire_les_dependances(&mut self) {
+        for piece in inventaire(&self.racine).pieces {
+            if let EtatLu::Lu { etat, .. } = etat::lire(&self.racine, &self.sortie, &piece.nom)
+                && etat.etat != NomEtat::EnCours
+            {
+                self.dependances
+                    .insert(piece.nom, etat.empreintes.into_keys().collect());
+            }
+        }
+    }
+
+    /// À la fermeture de l'appli : retire les runs voulus, termine ceux de l'appli et attend leur
+    /// fin, SIGKILL compris. Rend les runs terminés.
+    pub fn fermer(&mut self) -> Vec<Fin> {
+        let debut = Instant::now();
+        for suivi in self.pieces.values_mut() {
+            suivi.voulu = None;
+            if let Some(run) = &mut suivi.run {
+                suivi.arrete = true;
+                run.terminer(debut);
+            }
+        }
+        let mut fins = Vec::new();
+        while self.actif() {
+            fins.extend(self.avancer(Instant::now()));
+            if self.actif() {
+                std::thread::sleep(SUIVI);
+            }
+        }
+        fins
+    }
+}
+
+/// Le groupe du run externe de `nom` que la garde de D21 admet. L'état se relit après la sonde :
+/// un run fini puis remplacé entre les deux lectures ne fait pas signaler l'ancien groupe.
+fn groupe_externe(
+    racine: &Path,
+    sortie: &Path,
+    nom: &str,
+    groupe_de_l_appli: i32,
+) -> Result<i32, RefusDArret> {
+    let avant = etat::lire(racine, sortie, nom);
+    let verrou = etat::sonder_verrou(&sortie.join(format!("{nom}.lock")));
+    let groupe = groupe_a_signaler(&avant, verrou, groupe_de_l_appli)?;
+    match groupe_a_signaler(&etat::lire(racine, sortie, nom), verrou, groupe_de_l_appli) {
+        Ok(relu) if relu == groupe => Ok(groupe),
+        Ok(_) | Err(_) => Err(RefusDArret::RienEnCours),
+    }
+}
+
+/// Empreinte de chaque `.py` de `pieces/` et `commun/`, hors `__pycache__` et fichiers cachés ;
+/// chemins relatifs à la racine, comme les clés de `empreintes`.
+fn empreintes_des_sources(racine: &Path) -> BTreeMap<String, String> {
+    let mut sources = BTreeMap::new();
+    let mut a_lire: Vec<PathBuf> = DOSSIERS_SOURCES.iter().map(|d| racine.join(d)).collect();
+    while let Some(dossier) = a_lire.pop() {
+        let Ok(entrees) = fs::read_dir(&dossier) else {
+            continue;
+        };
+        for entree in entrees.flatten() {
+            let nom = entree.file_name().to_string_lossy().into_owned();
+            if nom.starts_with('.') || nom == "__pycache__" {
+                continue;
+            }
+            let chemin = entree.path();
+            let Ok(genre) = entree.file_type() else {
+                continue;
+            };
+            if genre.is_dir() {
+                a_lire.push(chemin);
+            } else if nom.ends_with(".py")
+                && let Ok(octets) = fs::read(&chemin)
+                && let Ok(relatif) = chemin.strip_prefix(racine)
+            {
+                sources.insert(
+                    relatif.to_string_lossy().into_owned(),
+                    etat::empreinte(&octets),
+                );
+            }
+        }
+    }
+    sources
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::etat::{Etat, analyser};
+    use crate::tests::{dossier_jetable, fixtures};
+
+    fn etat(exemple: &str) -> Etat {
+        let texte = fs::read(fixtures().join("etats").join(exemple)).unwrap();
+        analyser(&texte, "exemple").unwrap()
+    }
+
+    fn lu(mut etat: Etat, groupe: i64) -> EtatLu {
+        etat.groupe = groupe;
+        EtatLu::Lu {
+            etat: Box::new(etat),
+            perimes: Vec::new(),
+        }
+    }
+
+    #[rustfmt::skip] // une ligne par cas
+    #[test]
+    fn la_garde_de_d21_ne_laisse_passer_qu_un_run_en_cours_au_verrou_tenu() {
+        let appli = 4242;
+        let en_cours = || etat("en_cours.json");
+        assert_eq!(
+            groupe_a_signaler(&lu(en_cours(), 5000), Verrou::Tenu, appli),
+            Ok(5000)
+        );
+        for (cas, lu_, verrou, refus) in [
+            ("verrou libre", lu(en_cours(), 5000), Verrou::Libre, RefusDArret::VerrouLibre),
+            ("état final", lu(etat("ok.json"), 5000), Verrou::Tenu, RefusDArret::RienEnCours),
+            ("interrompu", lu(etat("interrompu.json"), 5000), Verrou::Tenu, RefusDArret::RienEnCours),
+            ("absent", EtatLu::Absent, Verrou::Tenu, RefusDArret::RienEnCours),
+            ("groupe de l'appli", lu(en_cours(), 4242), Verrou::Tenu, RefusDArret::GroupeInterdit(4242)),
+            ("groupe 0", lu(en_cours(), 0), Verrou::Tenu, RefusDArret::GroupeInterdit(0)),
+            ("groupe 1", lu(en_cours(), 1), Verrou::Tenu, RefusDArret::GroupeInterdit(1)),
+            ("négatif", lu(en_cours(), -7), Verrou::Tenu, RefusDArret::GroupeInterdit(-7)),
+            ("hors pid_t", lu(en_cours(), i64::MAX), Verrou::Tenu, RefusDArret::GroupeInterdit(i64::MAX)),
+        ] {
+            assert_eq!(groupe_a_signaler(&lu_, verrou, appli), Err(refus), "{cas}");
+        }
+    }
+
+    #[test]
+    fn l_horodatage_est_en_temps_universel() {
+        for (secondes, attendu) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_868_800, "2000-03-01T00:00:00Z"),
+            (1_735_689_599, "2024-12-31T23:59:59Z"),
+            (1_796_761_378, "2026-12-08T20:22:58Z"),
+        ] {
+            let instant = UNIX_EPOCH + Duration::from_secs(secondes);
+            assert_eq!(horodatage(instant), attendu);
+        }
+    }
+
+    #[test]
+    fn une_ligne_de_journal_par_run() {
+        let dossier = dossier_jetable("journal");
+        let journal = Journal(dossier.join("logs/runs.log"));
+        let fin = |nom: &str, declencheur, issue| Fin {
+            nom: nom.to_owned(),
+            declencheur,
+            debut: UNIX_EPOCH + Duration::from_secs(951_868_800),
+            duree: Duration::from_millis(3_250),
+            issue,
+        };
+        journal.ecrire(&fin("gachette", Declencheur::Bouton, Issue::Code(0)));
+        journal.ecrire(&fin("vase", Declencheur::Dependance, Issue::Signal(9)));
+        journal.ecrire(&fin(
+            "kit",
+            Declencheur::Enregistrement,
+            Issue::Lancement(ErreurDeLancement::Introuvable("uv".to_owned())),
+        ));
+        assert_eq!(
+            fs::read_to_string(&journal.0).unwrap(),
+            "2000-03-01T00:00:00Z gachette bouton 3.2 s code 0\n\
+             2000-03-01T00:00:00Z vase dépendance 3.2 s signal 9\n\
+             2000-03-01T00:00:00Z kit enregistrement 3.2 s \
+             uv introuvable : l'installer, voir docs/postes.md\n"
+        );
+        fs::remove_dir_all(dossier).unwrap();
+    }
+
+    #[test]
+    fn uv_introuvable_ne_laisse_aucun_run_en_cours() {
+        let racine = dossier_jetable("uv-introuvable");
+        let commande = Commande {
+            programme: racine.join("nulle-part/uv"),
+            ..Commande::generer()
+        };
+        let mut runs = Runs::new(&racine, commande);
+        let maintenant = Instant::now();
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        let fins = runs.avancer(maintenant);
+        let attendu = "uv introuvable : l'installer, voir docs/postes.md";
+        assert_eq!(fins.len(), 1);
+        assert_eq!(fins[0].issue.to_string(), attendu);
+        assert_eq!(runs.file().demande("exemple"), None, "plus rien en cours");
+        assert_eq!(runs.file().erreur("exemple"), Some(attendu));
+        assert!(!runs.actif());
+        assert_eq!(runs.prochain_tour(maintenant), None);
+        runs.demander("exemple", Declencheur::Enregistrement, maintenant);
+        assert_eq!(
+            runs.file().erreur("exemple"),
+            None,
+            "une demande efface l'erreur"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Dépôt à trois pièces : `a` et `b` relèvent `commun/jeux.py`, `c` ne relève rien, et `d`
+    /// est « en cours », sans dépendance lue.
+    fn depot_a_dependances(nom: &str) -> PathBuf {
+        let racine = dossier_jetable(nom);
+        fs::create_dir_all(racine.join("commun")).unwrap();
+        fs::create_dir_all(racine.join("out")).unwrap();
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.2\n").unwrap();
+        for piece in ["a", "b", "c", "d"] {
+            fs::create_dir_all(racine.join("pieces").join(piece)).unwrap();
+            fs::write(racine.join("pieces").join(piece).join("piece.py"), piece).unwrap();
+            let mut etat = etat(if piece == "d" {
+                "en_cours.json"
+            } else {
+                "ok.json"
+            });
+            etat.log = format!("{piece}.log");
+            etat.fichiers.clear();
+            etat.empreintes = [format!("pieces/{piece}/piece.py")]
+                .into_iter()
+                .chain((piece == "a" || piece == "b").then(|| "commun/jeux.py".to_owned()))
+                .map(|chemin| (chemin, "0".repeat(64)))
+                .collect();
+            fs::write(
+                racine.join("out").join(format!("{piece}.json")),
+                serde_json::to_string(&etat).unwrap(),
+            )
+            .unwrap();
+        }
+        racine
+    }
+
+    #[test]
+    fn un_changement_de_dependance_met_en_file_les_pieces_concernees_et_elles_seules() {
+        let racine = depot_a_dependances("dependantes");
+        let mut runs = Runs::new(&racine, Commande::generer());
+        let maintenant = Instant::now();
+        assert!(
+            runs.sources_changees(maintenant).is_empty(),
+            "rien relancé à l'ouverture"
+        );
+        assert_eq!(runs.file(), FileDesRuns::default());
+
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.3\n").unwrap();
+        assert_eq!(runs.sources_changees(maintenant), ["a", "b"]);
+        let file = runs.file();
+        assert_eq!(file.demandes.keys().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(file.demande("a"), Some(Demande::Lance));
+        assert_eq!(
+            runs.prochain_tour(maintenant),
+            Some(ATTENTE),
+            "attente courte"
+        );
+        assert!(
+            runs.sources_changees(maintenant).is_empty(),
+            "rien de plus sans changement"
+        );
+
+        // Un fichier qui naît et la source d'une pièce : seule celle-ci.
+        fs::write(racine.join("commun/neuf.py"), "").unwrap();
+        fs::write(racine.join("pieces/c/piece.py"), "c2").unwrap();
+        fs::write(racine.join("pieces/c/NOTES.md"), "pas une source").unwrap();
+        assert_eq!(runs.sources_changees(maintenant), ["c"]);
+
+        // `d` est « en cours » : ses dépendances viennent de son dernier état final.
+        fs::write(racine.join("pieces/d/piece.py"), "d2").unwrap();
+        assert_eq!(runs.sources_changees(maintenant), ["d"]);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn les_dependances_d_un_run_en_cours_restent_celles_du_dernier_etat_final() {
+        let racine = depot_a_dependances("dependances-gardees");
+        let mut runs = Runs::new(&racine, Commande::generer());
+        // `a` repart : son état « en cours » ne porte que la source.
+        let mut en_cours = etat("en_cours.json");
+        en_cours.log = "a.log".to_owned();
+        en_cours.empreintes = [("pieces/a/piece.py".to_owned(), "0".repeat(64))].into();
+        fs::write(
+            racine.join("out/a.json"),
+            serde_json::to_string(&en_cours).unwrap(),
+        )
+        .unwrap();
+        fs::write(racine.join("pieces/b/piece.py"), "b2").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), ["b"]);
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.4\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), ["a", "b"]);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[rustfmt::skip] // une ligne par cas
+    #[test]
+    fn la_demande_suit_le_suivi_de_la_piece() {
+        let maintenant = Instant::now();
+        let voulu = |relance| {
+            Some(Voulu {
+                declencheur: Declencheur::Enregistrement,
+                echeance: maintenant,
+                relance,
+            })
+        };
+        let cas = [
+            (Suivi::default(), None),
+            (Suivi { voulu: voulu(false), ..Suivi::default() }, Some(Demande::Lance)),
+            (
+                Suivi { voulu: voulu(false), bloque: Some(Blocage::File), ..Suivi::default() },
+                Some(Demande::EnAttente),
+            ),
+            (
+                Suivi { voulu: voulu(true), bloque: Some(Blocage::Verrou(maintenant)), ..Suivi::default() },
+                Some(Demande::Relance),
+            ),
+            (
+                Suivi { externe: Some((5000, maintenant)), ..Suivi::default() },
+                Some(Demande::Arrete),
+            ),
+        ];
+        for (suivi, attendue) in cas {
+            assert_eq!(suivi.demande(), attendue);
+        }
+    }
+
+    #[test]
+    fn la_demande_garde_sa_forme_serialisee() {
+        let formes: Vec<String> = [
+            Demande::EnAttente,
+            Demande::Lance,
+            Demande::Relance,
+            Demande::Arrete,
+        ]
+        .iter()
+        .map(|d| serde_json::to_string(d).unwrap())
+        .collect();
+        assert_eq!(
+            formes,
+            [
+                r#""en_attente""#,
+                r#""lance""#,
+                r#""relance""#,
+                r#""arrete""#
+            ]
+        );
+    }
+}

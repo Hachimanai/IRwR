@@ -1,9 +1,11 @@
-//! Colle Tauri : trouve le dépôt, ouvre la fenêtre et trace le chargement de l'écran.
+//! Colle Tauri : trouve le dépôt, ouvre la fenêtre, trace le chargement de l'écran et arrête
+//! les runs de l'appli à sa fermeture.
 
 mod commandes;
 
-use tauri::Manager;
+use ide::runs::{Commande, Journal};
 use tauri::webview::PageLoadEvent;
+use tauri::{Manager, RunEvent};
 
 /// Vrai pour une adresse de l'écran embarqué : la fenêtre ne navigue nulle part ailleurs.
 fn adresse_de_l_ecran(url: &tauri::Url) -> bool {
@@ -33,8 +35,22 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(garde)
-        .invoke_handler(tauri::generate_handler![commandes::atelier])
-        .setup(move |app| Ok(commandes::preparer(app.handle(), &racine)?))
+        .invoke_handler(tauri::generate_handler![
+            commandes::atelier,
+            commandes::generer,
+            commandes::arreter
+        ])
+        .setup(move |app| {
+            let reglage = commandes::Reglage {
+                commande: Commande::generer(),
+                journal: app
+                    .path()
+                    .app_log_dir()
+                    .ok()
+                    .map(|dossier| Journal(dossier.join("runs.log"))),
+            };
+            Ok(commandes::preparer(app.handle(), &racine, reglage)?)
+        })
         .on_page_load(|webview, charge| {
             if !matches!(charge.event(), PageLoadEvent::Finished) {
                 return;
@@ -53,6 +69,11 @@ fn main() {
             };
             eprintln!("ide : page chargée {url} ({source})");
         })
-        .run(tauri::generate_context!())
-        .expect("démarrage de Tauri");
+        .build(tauri::generate_context!())
+        .expect("démarrage de Tauri")
+        .run(|app, evenement| {
+            if let RunEvent::Exit = evenement {
+                commandes::fermer(app);
+            }
+        });
 }
