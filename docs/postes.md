@@ -11,3 +11,30 @@ Ensuite `git pull` avant de travailler ; relancer `sh init.sh` dès que `pyproje
 
 `uv sync --locked` refuse un `uv.lock` qui ne correspond plus à `pyproject.toml` : après un
 changement de dépendance, `uv lock` puis committer les deux fichiers ensemble.
+
+## IDE de l'atelier (facultatif)
+
+L'appli de `ide/` demande cargo et WebKitGTK 4.1 ; `init.sh` les signale sans échouer, et le
+travail de pièce s'en passe.
+
+- **Rust** : `sudo pacman -S rustup`, puis `rustup default stable`. La version exacte est
+  fixée par `ide/rust-toolchain.toml` (avec rustfmt et clippy) : rustup la télécharge au
+  premier `cargo` lancé dans `ide/`.
+- **WebKitGTK 4.1** : `sudo pacman -S webkit2gtk-4.1`.
+- **Construire et ouvrir** : `sh ide/ide.sh` (construit, `cargo test`, puis l'appli) ;
+  `sh ide/ide.sh --test` vérifie sans ouvrir (build, `cargo test`, `cargo fmt --check`,
+  `cargo clippy -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
+
+### Konsole sous l'appli (KWin)
+
+Au jalon 1, la conversation avec Claude reste dans Konsole, rangée sous la fenêtre de l'appli
+par une règle de fenêtre KWin, posée une fois par poste :
+
+1. Paramètres système → Gestion des fenêtres → Règles de fenêtre → Ajouter.
+2. Konsole ouverte, « Détecter les propriétés de la fenêtre », puis cliquer dans Konsole : le
+   détecteur remplit la classe de fenêtre. Garder le titre de la fenêtre en critère si la règle
+   ne doit viser que la Konsole de l'atelier.
+3. Ajouter les propriétés « Position » et « Taille », en « Appliquer initialement » : toute la
+   largeur de l'écran, la bande du bas.
+4. Faire de même pour la fenêtre de l'appli (titre « Établi »), sur la bande du haut ; sa
+   taille minimale est de 1100 × 480.

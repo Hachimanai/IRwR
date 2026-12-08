@@ -1,7 +1,7 @@
 #!/bin/sh
 # Remet l'atelier en état sur ce poste : outils, environnement Python, les deux filières de bout
 # en bout, puis la suite de tests. Idempotent, sans sudo. Échoue si uv ou Blender manque ;
-# Bambu Studio est seulement signalé.
+# Bambu Studio, cargo et WebKitGTK 4.1 (pour ide/) sont seulement signalés.
 # Usage : sh init.sh
 set -eu
 
@@ -35,6 +35,21 @@ else
     else
         echo "init : Blender $version trouvé"
     fi
+fi
+
+# Facultatifs : l'IDE de l'atelier (ide/) seul en a besoin ; le travail de pièce s'en passe.
+cargo=${CARGO:-cargo}
+if command -v "$cargo" >/dev/null 2>&1; then
+    echo "init : cargo trouvé ($("$cargo" --version 2>/dev/null || echo "version illisible"))"
+else
+    echo "init : cargo introuvable (facultatif) : à installer pour l'IDE de l'atelier (ide/),"
+    echo "  sudo pacman -S rustup && rustup default stable    (voir docs/postes.md)"
+fi
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists webkit2gtk-4.1; then
+    echo "init : WebKitGTK 4.1 trouvé ($(pkg-config --modversion webkit2gtk-4.1))"
+else
+    echo "init : WebKitGTK 4.1 introuvable (facultatif) : à installer pour l'IDE de l'atelier (ide/),"
+    echo "  sudo pacman -S webkit2gtk-4.1    (voir docs/postes.md)"
 fi
 
 if [ "$manque" -ne 0 ]; then
