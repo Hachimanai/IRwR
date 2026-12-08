@@ -91,6 +91,38 @@ def test_succes_exporte_stl_et_blend_avec_les_vues(depot, faux_blender, capsys):
         assert image.convert("L").getextrema()[0] < 100
 
 
+def lire_etat(depot):
+    return json.loads((depot.racine / "out" / "vase.json").read_text(encoding="utf-8"))
+
+
+def test_etat_d_un_run_blender(depot, faux_blender):
+    depot.scene("vase", {"mesures": CUBE, "rendre": True})
+    assert depot.generer("vase") == 0
+    etat = lire_etat(depot)
+    assert (etat["etat"], etat["code"]) == ("OK", 0)
+    assert etat["dimensions"] == [10.0, 10.0, 10.0] and etat["volume"] == 1000.0
+    assert sorted(etat["fichiers"]) == sorted([f"vase/{png}" for png in PNG] + ["vase/vase.stl", "vase/vase.blend"])
+    assert list(etat["empreintes"]) == ["pieces/vase/scene.py"]
+    assert etat["vues"].keys() == VUES.keys()
+
+
+@pytest.mark.parametrize(
+    ("reponse", "code", "extrait"),
+    [
+        ({"planter": True}, 1, "sans réponse (code 139)"),
+        ({"erreur": "Traceback ...\nValueError: rayon negatif\n"}, 1, "a levé une exception"),
+        ({"erreur_usage": "scene.py doit exposer une fonction construire()"}, 2, "construire()"),
+    ],
+)
+def test_etat_d_un_run_blender_en_echec(depot, faux_blender, reponse, code, extrait):
+    depot.scene("vase", reponse)
+    assert depot.generer("vase") == code
+    etat = lire_etat(depot)
+    assert (etat["etat"], etat["code"]) == ({1: "ÉCHEC", 2: "erreur d'usage"}[code], code)
+    assert extrait in etat["message"]
+    assert extrait in (depot.racine / "out" / "vase.log").read_text(encoding="utf-8")
+
+
 def test_maillage_ouvert_rien_n_est_exporte(depot, faux_blender, capsys):
     depot.scene("vase", {"mesures": CUBE | {"aretes_non_manifold": 4}, "rendre": True})
     assert depot.generer("vase") == 1
@@ -141,13 +173,21 @@ def test_blender_bloque(depot, faux_blender, tmp_path):
         blender.executer(str(faux_blender), depot.racine / "pieces" / "vase" / "scene.py", {}, travail, delai=1)
 
 
+def assert_erreur_d_usage_sans_dossier(depot, extrait):
+    """Blender se contrôle sous verrou : l'état dit l'erreur d'usage, et `out/<nom>/` n'est pas vidé."""
+    etat = json.loads((depot.racine / "out" / "vase.json").read_text(encoding="utf-8"))
+    assert (etat["etat"], etat["code"]) == ("erreur d'usage", 2)
+    assert extrait in etat["message"]
+    assert not (depot.racine / "out" / "vase").exists()
+
+
 def test_blender_introuvable(depot, monkeypatch, capsys):
     monkeypatch.delenv("BLENDER", raising=False)
     monkeypatch.setattr(shutil, "which", lambda nom: None)
     depot.scene("vase", {"mesures": CUBE})
     assert depot.generer("vase") == 2
     assert "pacman -S blender" in capsys.readouterr().err
-    assert not (depot.racine / "out").exists()
+    assert_erreur_d_usage_sans_dossier(depot, "pacman -S blender")
 
 
 @pytest.mark.parametrize("valeur", ["/nexiste/pas", "/etc/passwd"])
@@ -156,7 +196,7 @@ def test_variable_blender_invalide(depot, monkeypatch, capsys, valeur):
     depot.scene("vase", {"mesures": CUBE})
     assert depot.generer("vase") == 2
     assert f"BLENDER={valeur}" in capsys.readouterr().err
-    assert not (depot.racine / "out").exists()
+    assert_erreur_d_usage_sans_dossier(depot, f"BLENDER={valeur}")
 
 
 def test_deux_filieres_dans_un_dossier(depot, faux_blender, capsys):

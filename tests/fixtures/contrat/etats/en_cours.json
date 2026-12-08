@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "etat": "en cours",
+  "code": null,
+  "debut": "2026-12-08T16:30:00+01:00",
+  "fin": null,
+  "groupe": 48213,
+  "empreintes": {
+    "pieces/exemple/piece.py": "9f2c4e0b5d1a7c3e8b6f4a2d0c9e7b5a3f1d8c6e4b2a0f9e7d5c3b1a8f6e4d2c"
+  },
+  "log": "exemple.log",
+  "message": null,
+  "ecarts": [],
+  "dimensions": null,
+  "volume": null,
+  "fichiers": [],
+  "vues": null
+}

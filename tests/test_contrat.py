@@ -1,0 +1,424 @@
+"""Contrat de `generer` avec l'IDE : verrou, état `out/<nom>.json` (version 1), `.log`, arrêt.
+
+Les exemples de `tests/fixtures/contrat/` sont lus aussi par `cargo test` (ide/) : un vrai run
+doit produire la même forme.
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from atelier import generer
+from atelier.generer import NOM, main
+from atelier.rendu import VUES
+
+DEPOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).with_name("fixtures") / "contrat"
+DELAI = 120  # secondes : un run bloqué fait échouer le test au lieu de le pendre
+
+BOITE = """
+from build123d import Align, Box, BuildPart, Locations
+
+def construire():
+    with BuildPart() as p:
+        with Locations({position}):
+            Box({x}, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return p.part
+"""
+
+# Pièce qui annonce le verrou pris par la FIFO `pret`, puis attend que le test ouvre `suite`.
+# Sans SYNCHRO dans l'environnement, elle se construit sans attendre.
+SYNCHRONISEE = """
+import os
+from build123d import Align, Box
+
+def construire():
+    print("construire commence", flush=True)
+    synchro = os.environ.get("SYNCHRO")
+    if synchro:
+        open(os.path.join(synchro, "pret"), "w").close()
+        open(os.path.join(synchro, "suite")).read()
+    return Box(20, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+"""
+
+# Un run en sous-processus, sur un dépôt jetable : la CLI ne prend ni racine ni sortie.
+LANCER = "import sys; from pathlib import Path; from atelier.generer import main; sys.exit(main([sys.argv[1]], racine=Path(sys.argv[2])))"
+
+
+class Depot:
+    def __init__(self, racine):
+        self.racine = racine
+        self.out = racine / "out"
+
+    def ecrire(self, nom, source):
+        fichier = self.racine / "pieces" / nom / "piece.py"
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        fichier.write_text(source, encoding="utf-8")
+        return fichier
+
+    def boite(self, nom, x=20, position="(0, 0, 0)"):
+        return self.ecrire(nom, BOITE.format(x=x, position=position))
+
+    def generer(self, nom, **options):
+        return main([nom], racine=self.racine, **options)
+
+    def etat(self, nom, base=None):
+        return json.loads(((base or self.out) / f"{nom}.json").read_text(encoding="utf-8"))
+
+    def log(self, nom):
+        return (self.out / f"{nom}.log").read_text(encoding="utf-8")
+
+    def verrou_libre(self, nom):
+        with open(self.out / f"{nom}.lock", "a") as verrou:
+            try:
+                fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+
+
+@pytest.fixture
+def depot(tmp_path):
+    return Depot(tmp_path)
+
+
+def genre(valeur):
+    if isinstance(valeur, bool):
+        return "booléen"
+    if isinstance(valeur, (int, float)):
+        return "nombre"
+    return type(valeur).__name__
+
+
+def meme_forme(a, b) -> bool:
+    """Mêmes clés à chaque niveau, mêmes types JSON ; une liste vide va avec toute liste."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(meme_forme(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return all(meme_forme(x, y) for x in a for y in b)
+    return genre(a) == genre(b)
+
+
+def exemple(nom):
+    return json.loads((FIXTURES / "etats" / f"{nom}.json").read_text(encoding="utf-8"))
+
+
+def empreintes_valides(empreintes) -> bool:
+    """`empreintes` : chemin relatif à la racine du dépôt → sha256 en hexadécimal."""
+    return bool(empreintes) and all(
+        isinstance(chemin, str) and not chemin.startswith("/") and len(somme) == 64 and int(somme, 16) >= 0
+        for chemin, somme in empreintes.items()
+    )
+
+
+def assert_comme_l_exemple(etat, nom_exemple):
+    attendu = exemple(nom_exemple)
+    assert (etat["version"], etat["etat"], etat["code"]) == (attendu["version"], attendu["etat"], attendu["code"])
+    # Les clés d'`empreintes` sont des chemins, pas des champs : elles se vérifient à part.
+    assert empreintes_valides(etat["empreintes"]) and empreintes_valides(attendu["empreintes"])
+    reel, modele = {**etat, "empreintes": {}}, {**attendu, "empreintes": {}}
+    assert meme_forme(reel, modele), f"forme différente de {nom_exemple}.json :\n{json.dumps(etat, indent=1)}"
+
+
+# -- Exemples de tests/fixtures/contrat/ ------------------------------------------------------
+
+
+def test_un_exemple_par_etat():
+    etats = {exemple(f.stem)["etat"] for f in (FIXTURES / "etats").glob("*.json")}
+    assert etats == {"en cours", "OK", "AVERTISSEMENT", "ÉCHEC", "interrompu", "erreur d'usage"}
+
+
+def test_exemples_de_meme_forme_entre_eux():
+    exemples = [exemple(f.stem) for f in sorted((FIXTURES / "etats").glob("*.json"))]
+    assert all(e["version"] == generer.VERSION_ETAT for e in exemples)
+    assert all(e.keys() == exemples[0].keys() for e in exemples)
+
+
+def test_noms_valides_et_invalides():
+    noms = json.loads((FIXTURES / "noms.json").read_text(encoding="utf-8"))
+    assert noms["valides"] and noms["invalides"]
+    for nom in noms["valides"]:
+        assert NOM.fullmatch(nom), nom
+    for nom in noms["invalides"]:
+        assert not NOM.fullmatch(nom), nom
+
+
+def test_ok_comme_l_exemple(depot):
+    depot.boite("alpha")
+    assert depot.generer("alpha") == 0
+    assert_comme_l_exemple(depot.etat("alpha"), "ok")
+
+
+def test_avertissement_comme_l_exemple(depot):
+    depot.boite("haute", position="(0, 0, 5)")
+    assert depot.generer("haute") == 0
+    etat = depot.etat("haute")
+    assert_comme_l_exemple(etat, "avertissement")
+    assert any(e["niveau"] == "AVERTISSEMENT" for e in etat["ecarts"])
+
+
+def test_echec_comme_l_exemple(depot):
+    depot.boite("geante", x=300)
+    assert depot.generer("geante") == 1
+    etat = depot.etat("geante")
+    assert_comme_l_exemple(etat, "echec")
+    assert etat["message"] == "rien n'est exporté"
+    assert sorted(etat["fichiers"]) == sorted(f"geante/{vue}.png" for vue in VUES)
+
+
+def test_erreur_d_usage_sous_verrou_comme_l_exemple(depot):
+    depot.ecrire("vide", "def construir():\n    pass\n")
+    assert depot.generer("vide") == 2
+    etat = depot.etat("vide")
+    assert_comme_l_exemple(etat, "erreur_usage")
+    assert "construire()" in etat["message"]
+
+
+def test_interrompu_comme_l_exemple(depot):
+    depot.ecrire("coupee", "def construire():\n    raise KeyboardInterrupt\n")
+    assert depot.generer("coupee") == 130
+    assert_comme_l_exemple(depot.etat("coupee"), "interrompu")
+    assert "interrompu" in depot.log("coupee")
+
+
+def test_en_cours_comme_l_exemple(depot):
+    copie = depot.racine / "copie.json"
+    depot.ecrire("lente", f"""
+import shutil
+from build123d import Box, Align
+
+def construire():
+    shutil.copyfile({str(depot.out / "lente.json")!r}, {str(copie)!r})
+    return Box(10, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""")
+    assert depot.generer("lente") == 0
+    etat = json.loads(copie.read_text(encoding="utf-8"))
+    assert_comme_l_exemple(etat, "en_cours")
+    assert etat["groupe"] == os.getpgid(0)
+    assert etat["code"] is None and etat["fin"] is None
+
+
+# -- Champs de l'état --------------------------------------------------------------------------
+
+
+def test_etat_final_ok(depot):
+    source = depot.boite("alpha")
+    assert depot.generer("alpha") == 0
+    etat = depot.etat("alpha")
+    assert etat["empreintes"] == {"pieces/alpha/piece.py": hashlib.sha256(source.read_bytes()).hexdigest()}
+    assert etat["dimensions"] == [20.0, 10.0, 10.0] and etat["volume"] == 2000.0
+    assert {"alpha/alpha.step", "alpha/alpha.stl", "alpha/face.png"} <= set(etat["fichiers"])
+    assert all((depot.out / f).is_file() for f in etat["fichiers"])
+    assert etat["log"] == "alpha.log" and etat["groupe"] == os.getpgid(0)
+    assert etat["debut"] <= etat["fin"]
+    assert not (depot.out / "alpha.json.tmp").exists()
+    assert depot.verrou_libre("alpha")
+
+
+def test_vues_tirees_de_vues(depot):
+    depot.boite("alpha")
+    depot.generer("alpha")
+    assert depot.etat("alpha")["vues"] == {vue: [list(d), list(h)] for vue, (d, h, _) in VUES.items()}
+
+
+def test_exception_dans_un_export(depot, monkeypatch):
+    def export_casse(piece, chemin):
+        raise OSError("disque plein")
+
+    monkeypatch.setattr(generer, "export_stl", export_casse)
+    depot.boite("alpha")
+    assert depot.generer("alpha") == 1
+    etat = depot.etat("alpha")
+    assert (etat["etat"], etat["code"]) == ("ÉCHEC", 1)
+    assert "OSError" in etat["message"] and "disque plein" in etat["message"]
+    assert "disque plein" in depot.log("alpha")
+    assert depot.verrou_libre("alpha")
+
+
+def test_system_exit_dans_construire(depot):
+    depot.ecrire("sortie", "import sys\n\ndef construire():\n    sys.exit(3)\n")
+    assert depot.generer("sortie") == 1
+    etat = depot.etat("sortie")
+    assert (etat["etat"], etat["code"]) == ("ÉCHEC", 1)
+    assert "SystemExit" in depot.log("sortie")
+
+
+def test_trace_d_un_echec_dans_le_log(depot, capsys):
+    depot.ecrire("casse", "def construire():\n    raise RuntimeError('cote negative')\n")
+    assert depot.generer("casse") == 1
+    log = depot.log("casse")
+    assert "Traceback" in log and "cote negative" in log and "ÉCHEC" in log
+    assert log == capsys.readouterr().err  # rien sur stdout : le .log est la sortie entière
+
+
+def test_log_recopie_stdout_et_stderr(depot, capsys):
+    depot.boite("geante", x=300)
+    depot.generer("geante")
+    sortie = capsys.readouterr()
+    log = depot.log("geante")
+    assert "geante : 300.00 × 10.00 × 10.00 mm" in sortie.out and "geante : 300.00 × 10.00 × 10.00 mm" in log
+    assert "rien n'est exporté" in sortie.err and "rien n'est exporté" in log
+
+
+def test_log_remplace_a_chaque_run(depot):
+    depot.ecrire("casse", "def construire():\n    raise RuntimeError('premier')\n")
+    depot.generer("casse")
+    depot.boite("casse")
+    depot.generer("casse")
+    assert "premier" not in depot.log("casse")
+
+
+def test_verrou_etat_et_log_suivent_sortie(depot, tmp_path):
+    depot.boite("alpha")
+    ailleurs = tmp_path / "ailleurs"
+    assert depot.generer("alpha", sortie=ailleurs) == 0
+    assert {p.name for p in ailleurs.iterdir()} == {"alpha", "alpha.json", "alpha.lock", "alpha.log"}
+    assert depot.etat("alpha", base=ailleurs)["etat"] == "OK"
+    assert not depot.out.exists()
+
+
+def test_gestionnaires_de_signaux_restaures(depot):
+    avant = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    depot.boite("alpha")
+    depot.generer("alpha")
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == avant
+
+
+def test_hors_du_fil_principal(depot):
+    depot.boite("alpha")
+    codes = []
+    fil = threading.Thread(target=lambda: codes.append(depot.generer("alpha")))
+    fil.start()
+    fil.join(DELAI)
+    assert codes == [0]
+
+
+# -- Sous-processus : verrou partagé, arrêt par signal -----------------------------------------
+
+
+def fifos(dossier):
+    dossier.mkdir()
+    for nom in ("pret", "suite"):
+        os.mkfifo(dossier / nom)
+    return dossier
+
+
+def attendre_pret(synchro, processus):
+    """Rend la main quand le run tient le verrou et attend dans construire()."""
+    fd = os.open(synchro / "pret", os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        prets = select.select([fd], [], [], DELAI)[0]
+    finally:
+        os.close(fd)
+    assert prets, f"le run n'est jamais entré dans construire() (code {processus.poll()})"
+
+
+def liberer(synchro):
+    fd = os.open(synchro / "suite", os.O_WRONLY | os.O_NONBLOCK)  # ENXIO si le run ne l'attend plus
+    os.close(fd)
+
+
+def lire_jusqu_a(flux, motif, processus):
+    lu, fin = b"", time.monotonic() + DELAI
+    while motif.encode() not in lu:
+        assert time.monotonic() < fin and select.select([flux], [], [], fin - time.monotonic())[0], lu.decode()
+        morceau = os.read(flux.fileno(), 4096)
+        assert morceau, f"{lu.decode()} (code {processus.poll()})"
+        lu += morceau
+    return lu.decode()
+
+
+def lancer(depot, nom, synchro=None, uv=False):
+    environnement = dict(os.environ)
+    environnement.pop("SYNCHRO", None)
+    if synchro:
+        environnement["SYNCHRO"] = str(synchro)
+    commande = ["uv", "run", "--no-sync", "python"] if uv else [sys.executable]
+    return subprocess.Popen([*commande, "-c", LANCER, nom, str(depot.racine)], cwd=DEPOT, env=environnement,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+
+
+def test_deux_runs_simultanes_le_second_attend(depot, tmp_path):
+    depot.ecrire("piece", SYNCHRONISEE)
+    synchro = fifos(tmp_path / "synchro")
+    premier = lancer(depot, "piece", synchro)
+    try:
+        attendre_pret(synchro, premier)
+        second = lancer(depot, "piece")
+        try:
+            assert "generer : piece est déjà en cours de génération, attente…" in lire_jusqu_a(second.stderr, "attente", second)
+            # Le second attend sans toucher à l'état ni au .log du premier.
+            etat = depot.etat("piece")
+            assert (etat["etat"], etat["groupe"]) == ("en cours", premier.pid)
+            assert "construire commence" in depot.log("piece")
+            assert second.poll() is None
+            liberer(synchro)
+            assert premier.wait(DELAI) == 0
+            assert second.wait(DELAI) == 0
+        finally:
+            second.kill()
+            second.communicate()
+    finally:
+        premier.kill()
+        premier.communicate()
+    etat = depot.etat("piece")
+    assert (etat["etat"], etat["groupe"]) == ("OK", second.pid)
+    assert depot.verrou_libre("piece")
+
+
+@pytest.mark.parametrize("signe", [signal.SIGTERM, signal.SIGINT])
+def test_signal_au_groupe_d_un_vrai_uv_run(depot, tmp_path, signe):
+    # `uv run` relaie au processus le signal qu'il reçoit de son groupe : python le voit deux fois.
+    depot.ecrire("piece", SYNCHRONISEE)
+    synchro = fifos(tmp_path / "synchro")
+    run = lancer(depot, "piece", synchro, uv=True)
+    try:
+        attendre_pret(synchro, run)
+        en_cours = depot.etat("piece")
+        assert (en_cours["etat"], en_cours["groupe"]) == ("en cours", os.getpgid(run.pid))
+        os.killpg(run.pid, signe)
+        assert run.wait(DELAI) == 130, run.communicate()
+    finally:
+        run.kill()
+        _, erreur = run.communicate()
+    etat = depot.etat("piece")
+    assert (etat["etat"], etat["code"]) == ("interrompu", 130)
+    assert_comme_l_exemple(etat, "interrompu")
+    assert_comme_l_exemple(en_cours, "en_cours")
+    assert "Traceback" not in erreur.decode()
+    assert not (depot.out / "piece.json.tmp").exists()
+    assert depot.verrou_libre("piece")
+
+
+def test_signal_pendant_l_attente_du_verrou_ne_touche_a_rien(depot, tmp_path):
+    depot.ecrire("piece", SYNCHRONISEE)
+    synchro = fifos(tmp_path / "synchro")
+    premier = lancer(depot, "piece", synchro)
+    try:
+        attendre_pret(synchro, premier)
+        second = lancer(depot, "piece")
+        try:
+            lire_jusqu_a(second.stderr, "attente", second)
+            os.killpg(second.pid, signal.SIGTERM)
+            assert second.wait(DELAI) == 130
+        finally:
+            second.kill()
+            second.communicate()
+        assert depot.etat("piece")["etat"] == "en cours"
+        assert "construire commence" in depot.log("piece")
+        liberer(synchro)
+        assert premier.wait(DELAI) == 0
+    finally:
+        premier.kill()
+        premier.communicate()
+    assert depot.etat("piece")["etat"] == "OK"

@@ -1,0 +1,4 @@
+{
+  "valides": ["a", "gachette", "eprouvette_jeux", "p2", "range_epice_4x5", "a_", "x0_1"],
+  "invalides": ["", "1abc", "_abc", "Majuscule", "a-b", "a b", "a.b", "../x", "a/b", "é", "pieceé", "x\u001b[31mrouge", "a\n", " a"]
+}

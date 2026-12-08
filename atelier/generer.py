@@ -3,15 +3,25 @@
 Deux filières, selon le fichier du dossier `pieces/<nom>/` : `piece.py` (build123d, export STEP
 et STL) ou `scene.py` (Blender, export STL et .blend). Sans nom : menu de sélection dans un
 terminal, liste des pièces sinon.
+
+Contrat avec l'IDE (`docs/generer.md`) : verrou `out/<nom>.lock`, état `out/<nom>.json`,
+sortie recopiée dans `out/<nom>.log`.
 """
 
+import fcntl
+import hashlib
 import importlib.util
+import json
+import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import termios
+import threading
 import traceback
+from datetime import datetime
 from pathlib import Path
 
 import questionary
@@ -20,13 +30,18 @@ from prompt_toolkit.keys import Keys
 from questionary.prompts.common import InquirerControl
 
 from atelier import blender, imprimabilite
-from atelier.controles import ECHEC, controler, controler_maillage
+from atelier.controles import AVERTISSEMENT, ECHEC, controler, controler_maillage
 from atelier.rendu import VUES, composer, rendre
 
 RACINE = Path(__file__).resolve().parents[1]
 NOM = re.compile(r"[a-z][a-z0-9_]*")
 USAGE, ECHEC_PIECE, ANNULE = 2, 1, 130
 FICHIERS = ("piece.py", "scene.py")  # build123d, Blender
+
+# Forme de `out/<nom>.json` : la changer, c'est relever ce numéro (.claude/rules/contrat.md).
+VERSION_ETAT = 1
+EN_COURS, OK, INTERROMPU, ERREUR_USAGE = "en cours", "OK", "interrompu", "erreur d'usage"
+ETAT_FINAL = {ECHEC_PIECE: ECHEC, USAGE: ERREUR_USAGE, ANNULE: INTERROMPU}
 
 
 def inventaire(racine: Path) -> tuple[list[str], list[str]]:
@@ -113,9 +128,17 @@ def _choisir(disponibles: list[str]) -> str | None:
     return choix
 
 
-def _erreur(message: str) -> int:
+def _erreur(message: str, etat: dict | None = None) -> int:
     print(f"generer : {message}", file=sys.stderr)
+    if etat is not None:
+        etat["message"] = message
     return USAGE
+
+
+def _echec(etat: dict, message: str) -> int:
+    print(f"generer : {ECHEC} — {message}", file=sys.stderr)
+    etat["message"] = message
+    return ECHEC_PIECE
 
 
 def _charger(chemin: Path):
@@ -150,25 +173,159 @@ def main(argv: list[str] | None = None, racine: Path = RACINE, sortie: Path | No
     if len(sources) > 1:
         return _erreur(f"pieces/{nom} a piece.py et scene.py : une pièce = une filière, en garder un")
     chemin = sources[0]
+    precedents = _intercepter_les_signaux()
+    try:
+        return _sous_verrou(nom, chemin, racine, sortie or racine / "out")
+    except KeyboardInterrupt:  # Ctrl+C ou SIGTERM, y compris pendant l'attente du verrou
+        return ANNULE
+    finally:
+        _restaurer_les_signaux(precedents)
+
+
+def _arreter(_signal, _cadre) -> None:
+    """Premier SIGTERM ou SIGINT : le run s'interrompt comme sur Ctrl+C, les suivants sont ignorés."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
+def _intercepter_les_signaux() -> dict:
+    """SIGTERM suit le chemin de Ctrl+C. Un seul signal sert : `uv run` relaie au processus le
+    signal déjà reçu de son groupe, et le second couperait l'écriture de l'état final.
+
+    Fil principal seulement : `signal.signal` lève ailleurs, et `main()` tourne aussi dans pytest.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    precedents = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    precedents = {s: avant for s, avant in precedents.items() if avant is not signal.SIG_IGN}
+    for s in precedents:
+        signal.signal(s, _arreter)
+    return precedents
+
+
+def _restaurer_les_signaux(precedents: dict) -> None:
+    """Remet les gestionnaires d'avant. Après un signal, ils restent ignorés jusqu'à la sortie :
+    le relais de `uv run` peut arriver une fois le run conclu."""
+    for s, avant in precedents.items():
+        if signal.getsignal(s) is _arreter:
+            signal.signal(s, avant)
+
+
+def _sous_verrou(nom: str, chemin: Path, racine: Path, base: Path) -> int:
+    """Un run à la fois par pièce : le verrou `base/<nom>.lock` se relâche à la fermeture."""
+    base.mkdir(parents=True, exist_ok=True)
+    with open(base / f"{nom}.lock", "a") as verrou:  # en écriture : sa fermeture se voit (inotify)
+        try:
+            fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"generer : {nom} est déjà en cours de génération, attente…", file=sys.stderr, flush=True)
+            fcntl.flock(verrou, fcntl.LOCK_EX)
+        return _run(nom, chemin, racine, base)
+
+
+class _Copie:
+    """Flux de sortie recopié dans le `.log` du run ; le reste passe au flux d'origine."""
+
+    def __init__(self, flux, log):
+        self._flux, self._log = flux, log
+
+    def write(self, texte: str) -> int:
+        self._log.write(texte)
+        return self._flux.write(texte)
+
+    def flush(self) -> None:
+        self._log.flush()
+        self._flux.flush()
+
+    def __getattr__(self, attribut):
+        return getattr(self._flux, attribut)
+
+
+def _maintenant() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _directions() -> dict:
+    """Direction de la caméra et haut de l'image de chaque vue, en listes JSON."""
+    return {vue: [list(direction), list(haut)] for vue, (direction, haut, _) in VUES.items()}
+
+
+def _ecrire_etat(base: Path, nom: str, etat: dict) -> None:
+    """Écrit `base/<nom>.json` d'un coup (fichier temporaire puis renommage) : un lecteur ne voit
+    jamais un fichier à moitié écrit."""
+    document = {**etat, "fichiers": [f.relative_to(base).as_posix() for f in etat["fichiers"]]}
+    temporaire = base / f"{nom}.json.tmp"
+    temporaire.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporaire, base / f"{nom}.json")
+
+
+def _nom_etat(code: int, ecarts: list[dict]) -> str:
+    if code == 0:
+        return AVERTISSEMENT if any(e["niveau"] == AVERTISSEMENT for e in ecarts) else OK
+    return ETAT_FINAL[code]
+
+
+def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
+    """Le run sous verrou : état « en cours », sortie recopiée, puis état final sur tous les chemins."""
+    source = chemin.relative_to(racine).as_posix()
+    etat = {
+        "version": VERSION_ETAT,
+        "etat": EN_COURS,
+        "code": None,
+        "debut": _maintenant(),
+        "fin": None,
+        "groupe": os.getpgid(0),
+        "empreintes": {source: hashlib.sha256(chemin.read_bytes()).hexdigest()},
+        "log": f"{nom}.log",
+        "message": None,
+        "ecarts": [],
+        "dimensions": None,
+        "volume": None,
+        "fichiers": [],
+        "vues": None,
+    }
+    code = ECHEC_PIECE
+    # Ouvert après le verrou : un run en attente ne tronque pas le `.log` du run en cours.
+    with open(base / etat["log"], "w", encoding="utf-8", buffering=1) as log:
+        flux = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
+        try:
+            _ecrire_etat(base, nom, etat)
+            code = _generer(nom, chemin, base / nom, etat)
+        except KeyboardInterrupt:
+            print("generer : interrompu", file=sys.stderr)
+            code = ANNULE
+        except BaseException as erreur:  # SystemExit compris : l'état dit toujours le vrai code
+            traceback.print_exc()
+            code = _echec(etat, f"erreur inattendue ({type(erreur).__name__} : {erreur})")
+        finally:
+            sys.stdout, sys.stderr = flux
+    etat.update(etat=_nom_etat(code, etat["ecarts"]), code=code, fin=_maintenant(), vues=_directions())
+    _ecrire_etat(base, nom, etat)
+    return code
+
+
+def _generer(nom: str, chemin: Path, dossier: Path, etat: dict) -> int:
     if chemin.name == "scene.py":
         try:
             executable = blender.executable()
         except blender.BlenderIntrouvable as erreur:
-            return _erreur(str(erreur))
+            return _erreur(str(erreur), etat)
 
     # Vidé d'abord : après un échec, aucun export d'un run précédent ne doit rester.
-    dossier = (sortie or racine / "out") / nom
     if dossier.exists():
         shutil.rmtree(dossier)
     dossier.mkdir(parents=True)
 
     if chemin.name == "scene.py":
-        return _generer_blender(nom, chemin, executable, dossier)
-    return _generer_build123d(nom, chemin, dossier)
+        return _generer_blender(nom, chemin, executable, dossier, etat)
+    return _generer_build123d(nom, chemin, dossier, etat)
 
 
-def _conclure(ecarts, ecrits: list[Path], exporter) -> int:
+def _conclure(ecarts, ecrits: list[Path], exporter, etat: dict) -> int:
     """Affiche les écarts ; exporte si aucun n'est un ÉCHEC. Commun aux deux filières."""
+    etat["ecarts"] = [{"niveau": e.niveau, "message": e.message} for e in ecarts]
     echec = any(e.niveau == ECHEC for e in ecarts)
     for ecart in ecarts:
         print(f"  {ecart.niveau} : {ecart.message}")
@@ -177,8 +334,7 @@ def _conclure(ecarts, ecrits: list[Path], exporter) -> int:
     for fichier in ecrits:
         print(f"  écrit : {fichier}")
     if echec:
-        print(f"generer : {ECHEC} — rien n'est exporté", file=sys.stderr)
-        return ECHEC_PIECE
+        return _echec(etat, "rien n'est exporté")
     return 0
 
 
@@ -188,25 +344,26 @@ def _imprimabilite(mesures: dict) -> list:
     return ecarts
 
 
-def _generer_build123d(nom: str, chemin: Path, dossier: Path) -> int:
+def _generer_build123d(nom: str, chemin: Path, dossier: Path, etat: dict) -> int:
     try:
         construire = _charger(chemin)
         if not callable(construire):
-            return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part")
+            return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part", etat)
         piece = construire()
-    except Exception:
+    except (Exception, SystemExit):  # sys.exit() dans une pièce est une erreur de la pièce
         traceback.print_exc()
-        print(f"generer : {ECHEC} — {chemin} a levé une exception", file=sys.stderr)
-        return ECHEC_PIECE
+        return _echec(etat, f"{chemin} a levé une exception")
 
     ecarts = controler(piece)
-    ecrits = []
+    ecrits = etat["fichiers"]
     if isinstance(piece, Shape):
         try:
             ecrits += rendre(piece, dossier)
         except Exception as erreur:
             print(f"generer : rendu impossible ({type(erreur).__name__} : {erreur})", file=sys.stderr)
         boite = piece.bounding_box()
+        etat["dimensions"] = [round(boite.size.X, 3), round(boite.size.Y, 3), round(boite.size.Z, 3)]
+        etat["volume"] = round(piece.volume, 3)
         print(f"{nom} : {boite.size.X:.2f} × {boite.size.Y:.2f} × {boite.size.Z:.2f} mm, {piece.volume / 1000:.2f} cm³")
     if isinstance(piece, Part) and piece.solids():
         try:
@@ -220,28 +377,25 @@ def _generer_build123d(nom: str, chemin: Path, dossier: Path) -> int:
         export_stl(piece, stl)
         return [step, stl]
 
-    return _conclure(ecarts, ecrits, exporter)
+    return _conclure(ecarts, ecrits, exporter, etat)
 
 
-def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path) -> int:
-    vues = {vue: [direction, haut] for vue, (direction, haut, _) in VUES.items()}
+def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path, etat: dict) -> int:
     with tempfile.TemporaryDirectory(prefix="generer-") as travail:
         travail = Path(travail)
         try:
-            reponse = blender.executer(executable, chemin, vues, travail)
+            reponse = blender.executer(executable, chemin, _directions(), travail)
         except blender.BlenderEchoue as erreur:
-            print(f"generer : {ECHEC} — {erreur}", file=sys.stderr)
-            return ECHEC_PIECE
+            return _echec(etat, str(erreur))
         if "erreur_usage" in reponse:
-            return _erreur(reponse["erreur_usage"])
+            return _erreur(reponse["erreur_usage"], etat)
         if "erreur" in reponse:
             print(reponse["erreur"], end="", file=sys.stderr)
-            print(f"generer : {ECHEC} — {chemin} a levé une exception", file=sys.stderr)
-            return ECHEC_PIECE
+            return _echec(etat, f"{chemin} a levé une exception")
 
         mesures = reponse["mesures"]
         ecarts = controler_maillage(mesures)
-        ecrits = []
+        ecrits = etat["fichiers"]
         if "erreur_imprimabilite" in reponse:
             print(f"generer : imprimabilité non mesurée ({reponse['erreur_imprimabilite']})", file=sys.stderr)
         if "erreur_rendu" in reponse:
@@ -254,6 +408,8 @@ def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path) -> 
                 print(f"generer : rendu impossible ({vue} : {type(erreur).__name__} : {erreur})", file=sys.stderr)
         if mesures.get("type") == "MESH" and mesures["faces"]:
             taille = [b - a for a, b in zip(mesures["boite_min"], mesures["boite_max"])]
+            etat["dimensions"] = [round(t, 3) for t in taille]
+            etat["volume"] = round(mesures["volume"], 3)
             print(f"{nom} : {taille[0]:.2f} × {taille[1]:.2f} × {taille[2]:.2f} mm, "
                   f"{mesures['volume'] / 1000:.2f} cm³ (maillage Blender)")
         if "imprimabilite" in mesures:
@@ -265,7 +421,7 @@ def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path) -> 
             shutil.copyfile(travail / "piece.blend", blend)
             return [stl, blend]
 
-        return _conclure(ecarts, ecrits, exporter)
+        return _conclure(ecarts, ecrits, exporter, etat)
 
 
 if __name__ == "__main__":

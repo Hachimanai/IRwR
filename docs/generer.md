@@ -13,10 +13,68 @@ au nom non conforme est écarté et signalé.
 0 pièce exportée (ou liste affichée), 1 la pièce échoue (contrôle en ÉCHEC ou exception dans
 `construire()`, Blender planté ou bloqué plus de 600 s), 2 erreur d'usage (nom inconnu ou
 invalide, `construire()` absent, `piece.py` et `scene.py` dans le même dossier, Blender
-introuvable ou `BLENDER` invalide), 130 menu quitté sans choix (annulation, collage).
+introuvable ou `BLENDER` invalide), 130 menu quitté sans choix (annulation, collage) ou run
+interrompu (Ctrl+C, SIGTERM).
 
 `out/<nom>/` est vidé à chaque run : après un échec il ne contient que les PNG, jamais un
 export d'une version précédente.
+
+Ctrl+C et SIGTERM arrêtent un run de la même façon : « generer : interrompu » sur stderr,
+état « interrompu », code 130. Seul le premier signal compte : `uv run` relaie au processus le
+signal qu'il a reçu de son groupe, et les suivants sont ignorés jusqu'à la sortie.
+
+## Verrou, état et trace : le contrat avec l'IDE
+
+Une fois le nom résolu (pièce connue, une seule filière), `generer` écrit trois fichiers à côté
+du dossier de la pièce, dans `out/` (ou dans le dossier `sortie` de `main()`, celui des tests) :
+
+```
+out/<nom>.lock   verrou flock, ouvert en écriture, jamais supprimé
+out/<nom>.log    stdout et stderr du run, remplacé à chaque run
+out/<nom>.json   état du run : « en cours » au début, puis l'état final
+```
+
+Ordre d'un run : verrou pris, `.log` ouvert, état « en cours », contrôle de Blender, génération,
+`.log` fermé, état final, verrou relâché. Un nom invalide ou inconnu, deux arguments ou deux
+filières sortent avant : code 2, aucun de ces fichiers.
+
+- **Un run à la fois par pièce.** Si le verrou est tenu, le second run écrit « generer : <nom>
+  est déjà en cours de génération, attente… » sur stderr et attend. Il ne touche ni à l'état ni
+  au `.log` du premier : le `.log` ne s'ouvre qu'une fois le verrou pris. Arrêté pendant
+  l'attente, il sort en 130 sans rien écrire.
+- **Lire l'état.** `out/<nom>.json` s'écrit d'un coup (fichier temporaire puis renommage) : on
+  ne lit jamais un fichier à moitié écrit. Un `kill -9` laisse « en cours » sur disque et le
+  verrou libre : « en cours » avec un verrou libre veut dire run interrompu. Un lecteur sonde le
+  verrou sans le prendre longtemps (`flock` non bloquant).
+- **Limite du `.log`.** Seul ce qui passe par `sys.stdout` et `sys.stderr` de Python y est
+  recopié. Ce qu'écrit directement le code C (OCCT, sous build123d) va au terminal seulement.
+  La sortie de Blender, elle, est captée et résumée par `generer` en cas d'échec.
+
+### `out/<nom>.json`, version 1
+
+Les mêmes champs dans tous les états, `null` quand ils n'ont pas de valeur. Un exemple par état
+dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `version`
+(`.claude/rules/contrat.md`).
+
+| Champ | Contenu |
+| --- | --- |
+| `version` | `1` |
+| `etat` | `en cours`, `OK`, `AVERTISSEMENT`, `ÉCHEC`, `erreur d'usage`, `interrompu` |
+| `code` | code de sortie : `null` en cours, puis 0, 1, 2 ou 130 |
+| `debut`, `fin` | ISO 8601 avec fuseau, à la seconde ; `fin` est `null` en cours |
+| `groupe` | groupe de processus du run (`os.getpgid(0)`), pour l'arrêter en entier |
+| `empreintes` | chemin relatif à la racine du dépôt → sha256 ; la source seule pour l'instant |
+| `log` | le `.log`, relatif au dossier de l'état (`<nom>.log`) |
+| `message` | le message de `generer` sur un ÉCHEC ou une erreur d'usage, sans « generer : ÉCHEC — », sinon `null` |
+| `ecarts` | `[{niveau, message}]`, les écarts des contrôles |
+| `dimensions`, `volume` | `[x, y, z]` en mm et volume en mm³, `null` sans pièce mesurée |
+| `fichiers` | PNG et exports écrits, relatifs au dossier de l'état (`<nom>/face.png`) |
+| `vues` | `{vue: [direction, haut]}` tiré de `VUES` (`atelier/rendu.py`) ; `null` en cours |
+
+`code` et `etat` vont ensemble : 0 donne `OK` ou `AVERTISSEMENT` (au moins un écart
+AVERTISSEMENT), 1 `ÉCHEC`, 2 `erreur d'usage`, 130 `interrompu`. Une exception inattendue
+sous verrou, `sys.exit()` dans `construire()` compris, donne `ÉCHEC`, code 1, avec sa trace dans
+le `.log`.
 
 ## Lire les vues PNG
 
