@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": false,
+    "chrono": null,
+    "detail": "version 2 inconnue",
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "illisible",
+    "externe": false,
+    "fin": null,
+    "log": null,
+    "message": null,
+    "mot": "état illisible",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "?",
+    "volume": null,
+    "vue_3d": "nette",
+    "vues": null,
+    "vues_png": "nette"
+  },
+  "cas": "version_inconnue",
+  "entree": {
+    "demande": null,
+    "etat": "etats/ok.json, version 2",
+    "perimes": [],
+    "verrou": "libre"
+  }
+}

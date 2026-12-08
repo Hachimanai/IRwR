@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": false,
+    "chrono": null,
+    "detail": "JSON invalide (EOF while parsing a string at line 6 column 13)",
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "illisible",
+    "externe": false,
+    "fin": null,
+    "log": null,
+    "message": null,
+    "mot": "état illisible",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "?",
+    "volume": null,
+    "vue_3d": "nette",
+    "vues": null,
+    "vues_png": "nette"
+  },
+  "cas": "illisible",
+  "entree": {
+    "demande": null,
+    "etat": "etats/ok.json tronqué",
+    "perimes": [],
+    "verrou": "libre"
+  }
+}

@@ -6,12 +6,20 @@ use std::path::{Path, PathBuf};
 
 /// Permissions qu'une capability peut accorder ; un lot qui expose une commande y ajoute la
 /// sienne, avec son test.
-const PERMISSIONS_ADMISES: &[&str] = &[];
+const PERMISSIONS_ADMISES: &[&str] = &[
+    "allow-atelier",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+];
 
 /// Sources qu'une directive de la CSP peut nommer : aucune origine distante. `ipc:` est le
 /// protocole local de l'IPC de Tauri ; sans lui, chaque `invoke` passe par le repli `postMessage`.
 const SOURCES_ADMISES: &[&str] = &["'self'", "'none'", "ipc:"];
 
+/// Protocole asset (PNG et STL de `out/`) : `asset:` sous Linux, `http://asset.localhost`
+/// ailleurs ; admis dans ces seules directives.
+const SOURCES_ASSET: &[&str] = &["asset:", "http://asset.localhost"];
+const DIRECTIVES_ASSET: &[&str] = &["img-src", "connect-src"];
 /// Clés admises dans `tauri.conf.json` : une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`,
 /// capabilities en ligne…) passe par ce test, avec la sienne.
 const CLES_RACINE: &[&str] = &[
@@ -24,7 +32,8 @@ const CLES_RACINE: &[&str] = &[
 ];
 const CLES_BUILD: &[&str] = &["frontendDist"];
 const CLES_APP: &[&str] = &["withGlobalTauri", "windows", "security"];
-const CLES_SECURITE: &[&str] = &["csp", "freezePrototype"];
+const CLES_SECURITE: &[&str] = &["csp", "freezePrototype", "assetProtocol"];
+const CLES_ASSET: &[&str] = &["enable", "scope"];
 const CLES_FENETRE: &[&str] = &["label", "title", "width", "height", "minWidth", "minHeight"];
 const CLES_BUNDLE: &[&str] = &["active", "icon"];
 
@@ -77,6 +86,7 @@ fn la_configuration_ne_porte_que_des_cles_relues() {
         (&conf["app"]["windows"][0], CLES_FENETRE),
         (&conf["app"], CLES_APP),
         (&conf["app"]["security"], CLES_SECURITE),
+        (&conf["app"]["security"]["assetProtocol"], CLES_ASSET),
     ] {
         for cle in cles(bloc) {
             assert!(admises.contains(&cle.as_str()), "clé non relue : {cle}");
@@ -108,13 +118,26 @@ fn la_csp_ne_nomme_que_le_dossier_servi() {
     }
     for mots in directives {
         for source in &mots[1..] {
+            let asset = SOURCES_ASSET.contains(source) && DIRECTIVES_ASSET.contains(&mots[0]);
             assert!(
-                SOURCES_ADMISES.contains(source),
+                SOURCES_ADMISES.contains(source) || asset,
                 "{} admet {source}, hors de 'self'",
                 mots[0]
             );
         }
     }
+}
+
+#[test]
+fn le_protocole_asset_part_sans_portee() {
+    let conf = json("tauri.conf.json");
+    let asset = &conf["app"]["security"]["assetProtocol"];
+    assert_eq!(asset["enable"], true);
+    assert_eq!(
+        asset["scope"],
+        serde_json::json!([]),
+        "la portée se pose au démarrage, limitée à <racine>/out/ (commandes.rs)"
+    );
 }
 
 /// Noms de la liste `COMMANDES` de `build.rs`.

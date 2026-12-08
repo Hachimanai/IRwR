@@ -21,7 +21,9 @@ l'appli lit de travers, en silence.
 
 Côté Python, `generer` écrit `out/<nom>.lock`, `out/<nom>.json` (version 1) et `out/<nom>.log`,
 décrits dans `docs/generer.md` ; `tests/fixtures/contrat/` porte les exemples d'état et les noms
-de pièce. Le lecteur Rust (`ide/`) reste à écrire.
+de pièce. Le lecteur Rust est `ide/src/etat.rs` (règle de nom : `ide/src/inventaire.rs`) ; il lit
+les mêmes exemples, et `tests/fixtures/contrat/affichage/` garde les sorties de référence
+d'`affichage()`.
 
 ## Règles
 

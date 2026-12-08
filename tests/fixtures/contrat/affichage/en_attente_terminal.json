@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": true,
+    "chrono": null,
+    "detail": "terminal",
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "en attente",
+    "externe": true,
+    "fin": null,
+    "log": "exemple.log",
+    "message": null,
+    "mot": "en attente",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "…",
+    "volume": null,
+    "vue_3d": "en cours",
+    "vues": null,
+    "vues_png": "en cours"
+  },
+  "cas": "en_attente_terminal",
+  "entree": {
+    "demande": "enattente",
+    "etat": "etats/en_cours.json",
+    "perimes": [],
+    "verrou": "tenu"
+  }
+}

@@ -1,0 +1,175 @@
+{
+  "affichage": {
+    "arreter": false,
+    "chrono": null,
+    "detail": "1 écart",
+    "dimensions": [
+      300.0,
+      10.0,
+      10.0
+    ],
+    "ecarts": [
+      {
+        "message": "300 × 10 × 10 mm dépasse le volume de la X2D (256 × 256 × 260 mm)",
+        "niveau": "ÉCHEC"
+      }
+    ],
+    "etat": "ÉCHEC",
+    "externe": false,
+    "fin": "2026-12-08T16:30:04+01:00",
+    "log": "exemple.log",
+    "message": "rien n'est exporté",
+    "mot": "ÉCHEC",
+    "perimes": [
+      "pieces/exemple/piece.py"
+    ],
+    "pngs": [
+      "exemple/iso_avant_droite.png",
+      "exemple/iso_avant_gauche.png",
+      "exemple/iso_arriere_droite.png",
+      "exemple/iso_arriere_gauche.png",
+      "exemple/dessus.png",
+      "exemple/dessous.png",
+      "exemple/face.png",
+      "exemple/arriere.png",
+      "exemple/droite.png",
+      "exemple/gauche.png"
+    ],
+    "stl": null,
+    "symbole": "✗",
+    "volume": 30000.0,
+    "vue_3d": "dernier réussi",
+    "vues": {
+      "arriere": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "dessous": [
+        [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "dessus": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "droite": [
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "face": [
+        [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "gauche": [
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_arriere_droite": [
+        [
+          1.0,
+          1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_arriere_gauche": [
+        [
+          -1.0,
+          1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_avant_droite": [
+        [
+          1.0,
+          -1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_avant_gauche": [
+        [
+          -1.0,
+          -1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "vues_png": "périmé"
+  },
+  "cas": "echec_perime",
+  "entree": {
+    "demande": null,
+    "etat": "etats/echec.json",
+    "perimes": [
+      "pieces/exemple/piece.py"
+    ],
+    "verrou": "libre"
+  }
+}

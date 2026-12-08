@@ -1,7 +1,11 @@
 {
   "identifier": "defaut",
-  "description": "Fenêtre principale : aucune permission tant qu'aucune commande n'est exposée.",
+  "description": "Fenêtre principale : lecture de l'atelier et écoute de l'événement « affichage ».",
   "local": true,
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "allow-atelier",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

@@ -1,0 +1,151 @@
+{
+  "affichage": {
+    "arreter": true,
+    "chrono": null,
+    "detail": null,
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "en cours",
+    "externe": false,
+    "fin": "2026-12-08T16:30:04+01:00",
+    "log": "exemple.log",
+    "message": null,
+    "mot": "en cours",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "↻",
+    "volume": null,
+    "vue_3d": "en cours",
+    "vues": {
+      "arriere": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "dessous": [
+        [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "dessus": [
+        [
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "droite": [
+        [
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "face": [
+        [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "gauche": [
+        [
+          -1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_arriere_droite": [
+        [
+          1.0,
+          1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_arriere_gauche": [
+        [
+          -1.0,
+          1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_avant_droite": [
+        [
+          1.0,
+          -1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "iso_avant_gauche": [
+        [
+          -1.0,
+          -1.3,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "vues_png": "en cours"
+  },
+  "cas": "remplace",
+  "entree": {
+    "demande": "relance",
+    "etat": "etats/interrompu.json",
+    "perimes": [],
+    "verrou": "libre"
+  }
+}

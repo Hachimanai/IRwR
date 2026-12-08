@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": false,
+    "chrono": null,
+    "detail": null,
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "interrompu",
+    "externe": false,
+    "fin": null,
+    "log": "exemple.log",
+    "message": null,
+    "mot": "interrompu",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "■",
+    "volume": null,
+    "vue_3d": "périmé",
+    "vues": null,
+    "vues_png": "nette"
+  },
+  "cas": "arrete",
+  "entree": {
+    "demande": "arrete",
+    "etat": "etats/en_cours.json",
+    "perimes": [],
+    "verrou": "tenu"
+  }
+}

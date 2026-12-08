@@ -1,5 +1,10 @@
 //! Cœur de l'IDE de l'atelier : modules purs, testés sans le runtime Tauri.
 
+pub mod affichage;
+pub mod etat;
+pub mod inventaire;
+pub mod surveillance;
+
 use std::path::{Path, PathBuf};
 
 /// Racine du dépôt : premier ancêtre de `depart` (lui compris) qui contient `pieces/` et
@@ -14,12 +19,17 @@ pub fn racine_du_depot(depart: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
 
+    /// Cas communs à pytest et cargo test.
+    pub(crate) fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/contrat")
+    }
+
     /// Dossier jetable propre à un test, vidé à sa création.
-    fn dossier_jetable(nom: &str) -> PathBuf {
+    pub(crate) fn dossier_jetable(nom: &str) -> PathBuf {
         let dossier = std::env::temp_dir().join(format!("ide-{}-{nom}", std::process::id()));
         let _ = fs::remove_dir_all(&dossier);
         fs::create_dir_all(&dossier).unwrap();

@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": false,
+    "chrono": null,
+    "detail": null,
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "jamais",
+    "externe": false,
+    "fin": null,
+    "log": null,
+    "message": null,
+    "mot": "jamais généré",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "○",
+    "volume": null,
+    "vue_3d": "vide",
+    "vues": null,
+    "vues_png": "vide"
+  },
+  "cas": "jamais",
+  "entree": {
+    "demande": null,
+    "etat": "absent",
+    "perimes": [],
+    "verrou": "libre"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "affichage": {
+    "arreter": true,
+    "chrono": null,
+    "detail": null,
+    "dimensions": null,
+    "ecarts": [],
+    "etat": "en cours",
+    "externe": false,
+    "fin": null,
+    "log": "exemple.log",
+    "message": null,
+    "mot": "en cours",
+    "perimes": [],
+    "pngs": null,
+    "stl": null,
+    "symbole": "↻",
+    "volume": null,
+    "vue_3d": "en cours",
+    "vues": null,
+    "vues_png": "en cours"
+  },
+  "cas": "remplace_pendant_l_arret",
+  "entree": {
+    "demande": "relance",
+    "etat": "etats/en_cours.json",
+    "perimes": [],
+    "verrou": "tenu"
+  }
+}

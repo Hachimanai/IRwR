@@ -1,5 +1,7 @@
 //! Colle Tauri : trouve le dépôt, ouvre la fenêtre et trace le chargement de l'écran.
 
+mod commandes;
+
 use tauri::Manager;
 use tauri::webview::PageLoadEvent;
 
@@ -31,6 +33,8 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(garde)
+        .invoke_handler(tauri::generate_handler![commandes::atelier])
+        .setup(move |app| Ok(commandes::preparer(app.handle(), &racine)?))
         .on_page_load(|webview, charge| {
             if !matches!(charge.event(), PageLoadEvent::Finished) {
                 return;
