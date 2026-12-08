@@ -59,9 +59,12 @@ contredire ces règles.
     une commande, c'est aussi supprimer ce fichier, que l'ACL connaît sinon encore.
 - **Navigation** : la fenêtre ne quitte pas `tauri://localhost` (garde `on_navigation` de
   `main.rs`, qui trace « navigation refusée »).
-- **Configuration** : `tests/configuration.rs` liste les clés relues de `tauri.conf.json` ; une
-  clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`, capabilities en ligne) l'y ajoute, avec son
-  test.
+- **CSP** : `'self'` partout, plus `ipc:` dans `connect-src`, le protocole local de l'IPC de
+  Tauri, qui ne l'ajoute pas de lui-même ; sans lui, chaque fenêtre essuie un échec puis passe
+  par le repli `postMessage` (mesuré dans la fenêtre réelle).
+- **Configuration** : `tests/configuration.rs` liste les clés relues de `tauri.conf.json`, de la
+  racine à la fenêtre ; une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`, `url` de
+  fenêtre, capabilities en ligne) l'y ajoute, avec son test.
 - **Écran** : le JS ne parle à Rust que par `ui/pont.js`, seul module qui touche
   `window.__TAURI__`. Aucun script, style ni gestionnaire d'événement en ligne dans le HTML :
   la CSP les refuse. Couleurs, polices et tailles de texte : seulement les variables de

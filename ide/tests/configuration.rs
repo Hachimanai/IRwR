@@ -8,14 +8,25 @@ use std::path::{Path, PathBuf};
 /// sienne, avec son test.
 const PERMISSIONS_ADMISES: &[&str] = &[];
 
-/// Sources qu'une directive de la CSP peut nommer : aucune origine distante.
-const SOURCES_ADMISES: &[&str] = &["'self'", "'none'"];
+/// Sources qu'une directive de la CSP peut nommer : aucune origine distante. `ipc:` est le
+/// protocole local de l'IPC de Tauri ; sans lui, chaque `invoke` passe par le repli `postMessage`.
+const SOURCES_ADMISES: &[&str] = &["'self'", "'none'", "ipc:"];
 
 /// Clés admises dans `tauri.conf.json` : une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`,
 /// capabilities en ligne…) passe par ce test, avec la sienne.
+const CLES_RACINE: &[&str] = &[
+    "productName",
+    "version",
+    "identifier",
+    "build",
+    "app",
+    "bundle",
+];
 const CLES_BUILD: &[&str] = &["frontendDist"];
 const CLES_APP: &[&str] = &["withGlobalTauri", "windows", "security"];
 const CLES_SECURITE: &[&str] = &["csp", "freezePrototype"];
+const CLES_FENETRE: &[&str] = &["label", "title", "width", "height", "minWidth", "minHeight"];
+const CLES_BUNDLE: &[&str] = &["active", "icon"];
 
 /// Dossiers de `ui/` copiés tels quels, hors de ces garde-fous (`SOURCES.md`).
 const COPIES: &[&str] = &["three", "fonts"];
@@ -60,7 +71,10 @@ fn cles(objet: &serde_json::Value) -> Vec<String> {
 fn la_configuration_ne_porte_que_des_cles_relues() {
     let conf = json("tauri.conf.json");
     for (bloc, admises) in [
+        (&conf, CLES_RACINE),
         (&conf["build"], CLES_BUILD),
+        (&conf["bundle"], CLES_BUNDLE),
+        (&conf["app"]["windows"][0], CLES_FENETRE),
         (&conf["app"], CLES_APP),
         (&conf["app"]["security"], CLES_SECURITE),
     ] {
