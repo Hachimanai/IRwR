@@ -48,7 +48,11 @@ filières sortent avant : code 2, aucun de ces fichiers.
   verrou sans le prendre longtemps (`flock` non bloquant).
 - **Limite du `.log`.** Seul ce qui passe par `sys.stdout` et `sys.stderr` de Python y est
   recopié. Ce qu'écrit directement le code C (OCCT, sous build123d) va au terminal seulement.
-  La sortie de Blender, elle, est captée et résumée par `generer` en cas d'échec.
+  La sortie de Blender, elle, est captée et résumée par `generer` en cas d'échec. Un terminal
+  fermé en cours de route (tuyau cassé) n'arrête pas le run : le `.log` et l'état s'écrivent.
+- **Arrêt.** Un signal agit au retour de l'appel C en cours : un long calcul OCCT retarde
+  l'arrêt. Un signal reçu pendant l'écriture de l'état final laisse « en cours » et le verrou
+  libre, donc « interrompu » à la lecture, comme un `kill -9`.
 
 ### `out/<nom>.json`, version 1
 

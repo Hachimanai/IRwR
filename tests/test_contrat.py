@@ -1,6 +1,6 @@
 """Contrat de `generer` avec l'IDE : verrou, état `out/<nom>.json` (version 1), `.log`, arrêt.
 
-Les exemples de `tests/fixtures/contrat/` sont lus aussi par `cargo test` (ide/) : un vrai run
+Les exemples de `tests/fixtures/contrat/` servent aussi au lecteur Rust de l'IDE : un vrai run
 doit produire la même forme.
 """
 
@@ -36,18 +36,19 @@ def construire():
     return p.part
 """
 
-# Pièce qui annonce le verrou pris par la FIFO `pret`, puis attend que le test ouvre `suite`.
-# Sans SYNCHRO dans l'environnement, elle se construit sans attendre.
+# Pièce qui annonce le verrou pris par la FIFO `pret`, puis attend que le test ouvre et ferme
+# `suite`, déjà ouverte en lecture. Sans SYNCHRO dans l'environnement, elle n'attend pas.
 SYNCHRONISEE = """
-import os
+import os, select
 from build123d import Align, Box
 
 def construire():
     print("construire commence", flush=True)
     synchro = os.environ.get("SYNCHRO")
     if synchro:
+        suite = os.open(os.path.join(synchro, "suite"), os.O_RDONLY | os.O_NONBLOCK)
         open(os.path.join(synchro, "pret"), "w").close()
-        open(os.path.join(synchro, "suite")).read()
+        select.select([suite], [], [])
     return Box(20, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
 """
 
@@ -142,6 +143,8 @@ def test_exemples_de_meme_forme_entre_eux():
     exemples = [exemple(f.stem) for f in sorted((FIXTURES / "etats").glob("*.json"))]
     assert all(e["version"] == generer.VERSION_ETAT for e in exemples)
     assert all(e.keys() == exemples[0].keys() for e in exemples)
+    directions = {vue: [list(d), list(h)] for vue, (d, h, _) in VUES.items()}
+    assert all(e["vues"] == (None if e["etat"] == "en cours" else directions) for e in exemples)
 
 
 def test_noms_valides_et_invalides():
@@ -261,6 +264,25 @@ def test_trace_d_un_echec_dans_le_log(depot, capsys):
     assert log == capsys.readouterr().err  # rien sur stdout : le .log est la sortie entière
 
 
+class TerminalFerme:
+    def write(self, texte):
+        raise BrokenPipeError
+
+    def flush(self):
+        raise BrokenPipeError
+
+
+def test_terminal_ferme_l_etat_final_s_ecrit(depot, monkeypatch):
+    monkeypatch.setattr(generer.sys, "stdout", TerminalFerme())
+    monkeypatch.setattr(generer.sys, "stderr", TerminalFerme())
+    depot.ecrire("casse", "def construire():\n    raise RuntimeError('cote negative')\n")
+    assert depot.generer("casse") == 1
+    etat = depot.etat("casse")
+    assert (etat["etat"], etat["code"]) == ("ÉCHEC", 1)
+    assert "cote negative" in depot.log("casse")
+    assert depot.verrou_libre("casse")
+
+
 def test_log_recopie_stdout_et_stderr(depot, capsys):
     depot.boite("geante", x=300)
     depot.generer("geante")
@@ -338,6 +360,15 @@ def lire_jusqu_a(flux, motif, processus):
     return lu.decode()
 
 
+def arreter(processus):
+    """Tue tout le groupe du run (`uv` et son python) s'il vit encore, puis rend ses sorties."""
+    try:
+        os.killpg(processus.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return processus.communicate(timeout=DELAI)
+
+
 def lancer(depot, nom, synchro=None, uv=False):
     environnement = dict(os.environ)
     environnement.pop("SYNCHRO", None)
@@ -366,11 +397,9 @@ def test_deux_runs_simultanes_le_second_attend(depot, tmp_path):
             assert premier.wait(DELAI) == 0
             assert second.wait(DELAI) == 0
         finally:
-            second.kill()
-            second.communicate()
+            arreter(second)
     finally:
-        premier.kill()
-        premier.communicate()
+        arreter(premier)
     etat = depot.etat("piece")
     assert (etat["etat"], etat["groupe"]) == ("OK", second.pid)
     assert depot.verrou_libre("piece")
@@ -387,10 +416,9 @@ def test_signal_au_groupe_d_un_vrai_uv_run(depot, tmp_path, signe):
         en_cours = depot.etat("piece")
         assert (en_cours["etat"], en_cours["groupe"]) == ("en cours", os.getpgid(run.pid))
         os.killpg(run.pid, signe)
-        assert run.wait(DELAI) == 130, run.communicate()
+        assert run.wait(DELAI) == 130
     finally:
-        run.kill()
-        _, erreur = run.communicate()
+        _, erreur = arreter(run)
     etat = depot.etat("piece")
     assert (etat["etat"], etat["code"]) == ("interrompu", 130)
     assert_comme_l_exemple(etat, "interrompu")
@@ -412,13 +440,11 @@ def test_signal_pendant_l_attente_du_verrou_ne_touche_a_rien(depot, tmp_path):
             os.killpg(second.pid, signal.SIGTERM)
             assert second.wait(DELAI) == 130
         finally:
-            second.kill()
-            second.communicate()
+            arreter(second)
         assert depot.etat("piece")["etat"] == "en cours"
         assert "construire commence" in depot.log("piece")
         liberer(synchro)
         assert premier.wait(DELAI) == 0
     finally:
-        premier.kill()
-        premier.communicate()
+        arreter(premier)
     assert depot.etat("piece")["etat"] == "OK"

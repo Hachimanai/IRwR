@@ -174,8 +174,8 @@ def test_blender_bloque(depot, faux_blender, tmp_path):
 
 
 def assert_erreur_d_usage_sans_dossier(depot, extrait):
-    """Blender se contrôle sous verrou : l'état dit l'erreur d'usage, et `out/<nom>/` n'est pas vidé."""
-    etat = json.loads((depot.racine / "out" / "vase.json").read_text(encoding="utf-8"))
+    """Blender se contrôle sous verrou : l'état dit l'erreur d'usage, et `out/<nom>/` n'est pas créé."""
+    etat = lire_etat(depot)
     assert (etat["etat"], etat["code"]) == ("erreur d'usage", 2)
     assert extrait in etat["message"]
     assert not (depot.racine / "out" / "vase").exists()

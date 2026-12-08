@@ -4,6 +4,7 @@ paths:
   - "atelier/blender_scene.py"
   - "atelier/controles.py"
   - "tests/test_generer.py"
+  - "tests/test_contrat.py"
   - "tests/fixtures/contrat/**"
   - "docs/generer.md"
   - "ide/src/**/*.rs"
@@ -13,12 +14,14 @@ paths:
 
 `generer` (Python) et l'appli de `ide/` (Rust) partagent des règles recopiées dans les deux
 langages : la règle de nom de pièce (`NOM`, `FICHIERS` dans `atelier/generer.py`), les noms
-d'état (`ECHEC`, `AVERTISSEMENT` dans `atelier/controles.py`), la grammaire d'une cote
+d'état (`ECHEC`, `AVERTISSEMENT` dans `atelier/controles.py` ; `EN_COURS`, `OK`, `INTERROMPU`,
+`ERREUR_USAGE` dans `atelier/generer.py`), la grammaire d'une cote
 littérale, et la forme de `out/<nom>.json`. Une dérive ne casse aucun test d'un seul côté :
 l'appli lit de travers, en silence.
 
-Mis en place par les tâches T2 à T6 du plan de l'IDE. Tant qu'elles ne sont pas livrées,
-`out/<nom>.json`, `out/<nom>.lock`, `out/<nom>.log` et `tests/fixtures/contrat/` n'existent pas.
+Côté Python, `generer` écrit `out/<nom>.lock`, `out/<nom>.json` (version 1) et `out/<nom>.log`,
+décrits dans `docs/generer.md` ; `tests/fixtures/contrat/` porte les exemples d'état et les noms
+de pièce. Le lecteur Rust (`ide/`) reste à écrire.
 
 ## Règles
 
@@ -33,7 +36,7 @@ Mis en place par les tâches T2 à T6 du plan de l'IDE. Tant qu'elles ne sont pa
   d'état d'exemple) va dans `tests/fixtures/contrat/`, jamais dans les tests d'un seul
   langage : `pytest` et `cargo test` lisent les mêmes cas.
 - Un fichier d'état d'exemple par état possible : en cours, OK, AVERTISSEMENT, ÉCHEC, erreur
-  d'usage. `pytest` vérifie qu'un vrai run de `generer` produit la même forme.
+  d'usage, interrompu. `pytest` vérifie qu'un vrai run de `generer` produit la même forme.
 
 ## Vérifier
 

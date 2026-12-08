@@ -39,10 +39,13 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
   visé, pas dans les coordonnées de la pièce ; les vues depuis -Z, +Y et -X sont en miroir.
   Les droites reviennent en BSPLINE : détecter une droite par longueur vraie contre corde
   (`GCPnts_AbscissaPoint`), jamais par échantillonnage grossier.
-- **`out/<nom>/` vidé à chaque run** : deux runs simultanés sur la même pièce se marchent
-  dessus. Tout lecteur externe passe par le verrou et le fichier d'état.
-- **Blender lancé par `generer`** : tuer `generer` par son seul PID laisse Blender tourner
-  jusqu'à 600 s ; un superviseur signale tout le groupe de processus.
+- **`out/<nom>/` vidé à chaque run** : le verrou `out/<nom>.lock` sérialise les runs d'une
+  pièce, mais un lecteur externe voit le dossier vide en plein run. Il passe par le verrou et
+  le fichier d'état.
+- **Blender lancé par `generer`** : un SIGKILL à `generer` seul laisse Blender tourner jusqu'à
+  600 s ; un superviseur signale tout le groupe de processus (champ `groupe` de l'état).
+- **Signaux** : SIGTERM et SIGINT ne servent qu'une fois (`uv run` les relaie en double), et
+  agissent au retour de l'appel C en cours : un long calcul OCCT retarde l'arrêt.
 
 ## Tests
 

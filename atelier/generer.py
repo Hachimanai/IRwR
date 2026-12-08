@@ -190,11 +190,8 @@ def _arreter(_signal, _cadre) -> None:
 
 
 def _intercepter_les_signaux() -> dict:
-    """SIGTERM suit le chemin de Ctrl+C. Un seul signal sert : `uv run` relaie au processus le
-    signal déjà reçu de son groupe, et le second couperait l'écriture de l'état final.
-
-    Fil principal seulement : `signal.signal` lève ailleurs, et `main()` tourne aussi dans pytest.
-    """
+    """SIGTERM suit le chemin de Ctrl+C, un seul signal servant : `uv run` relaie le signal de son
+    groupe. Fil principal seulement, `main()` tournant aussi dans pytest."""
     if threading.current_thread() is not threading.main_thread():
         return {}
     precedents = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
@@ -225,18 +222,30 @@ def _sous_verrou(nom: str, chemin: Path, racine: Path, base: Path) -> int:
 
 
 class _Copie:
-    """Flux de sortie recopié dans le `.log` du run ; le reste passe au flux d'origine."""
+    """Flux de sortie recopié dans le `.log` du run. Un terminal fermé n'arrête pas le run : le
+    `.log` garde tout."""
 
     def __init__(self, flux, log):
         self._flux, self._log = flux, log
 
     def write(self, texte: str) -> int:
         self._log.write(texte)
-        return self._flux.write(texte)
+        try:
+            self._flux.write(texte)
+        except OSError:
+            pass
+        return len(texte)
+
+    def writelines(self, lignes) -> None:
+        for ligne in lignes:
+            self.write(ligne)
 
     def flush(self) -> None:
         self._log.flush()
-        self._flux.flush()
+        try:
+            self._flux.flush()
+        except OSError:
+            pass
 
     def __getattr__(self, attribut):
         return getattr(self._flux, attribut)
@@ -268,7 +277,6 @@ def _nom_etat(code: int, ecarts: list[dict]) -> str:
 
 def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
     """Le run sous verrou : état « en cours », sortie recopiée, puis état final sur tous les chemins."""
-    source = chemin.relative_to(racine).as_posix()
     etat = {
         "version": VERSION_ETAT,
         "etat": EN_COURS,
@@ -276,7 +284,7 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
         "debut": _maintenant(),
         "fin": None,
         "groupe": os.getpgid(0),
-        "empreintes": {source: hashlib.sha256(chemin.read_bytes()).hexdigest()},
+        "empreintes": {},
         "log": f"{nom}.log",
         "message": None,
         "ecarts": [],
@@ -286,23 +294,29 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
         "vues": None,
     }
     code = ECHEC_PIECE
-    # Ouvert après le verrou : un run en attente ne tronque pas le `.log` du run en cours.
-    with open(base / etat["log"], "w", encoding="utf-8", buffering=1) as log:
-        flux = sys.stdout, sys.stderr
-        sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
-        try:
-            _ecrire_etat(base, nom, etat)
-            code = _generer(nom, chemin, base / nom, etat)
-        except KeyboardInterrupt:
-            print("generer : interrompu", file=sys.stderr)
-            code = ANNULE
-        except BaseException as erreur:  # SystemExit compris : l'état dit toujours le vrai code
-            traceback.print_exc()
-            code = _echec(etat, f"erreur inattendue ({type(erreur).__name__} : {erreur})")
-        finally:
-            sys.stdout, sys.stderr = flux
-    etat.update(etat=_nom_etat(code, etat["ecarts"]), code=code, fin=_maintenant(), vues=_directions())
-    _ecrire_etat(base, nom, etat)
+    try:
+        # Ouvert après le verrou : un run en attente ne tronque pas le `.log` du run en cours.
+        with open(base / etat["log"], "w", encoding="utf-8", errors="backslashreplace", buffering=1) as log:
+            flux = sys.stdout, sys.stderr
+            sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
+            try:
+                source = chemin.relative_to(racine).as_posix()
+                etat["empreintes"] = {source: hashlib.sha256(chemin.read_bytes()).hexdigest()}
+                _ecrire_etat(base, nom, etat)
+                code = _generer(nom, chemin, base / nom, etat)
+            except KeyboardInterrupt:
+                print("generer : interrompu", file=sys.stderr)
+                etat["message"] = None
+                code = ANNULE
+            except BaseException as erreur:  # SystemExit compris : l'état dit toujours le vrai code
+                traceback.print_exc()
+                code = _echec(etat, f"erreur inattendue ({type(erreur).__name__} : {erreur})")
+            finally:
+                sys.stdout, sys.stderr = flux
+    finally:
+        # Un signal reçu pendant cette écriture laisse « en cours » : verrou libre, lu « interrompu ».
+        etat.update(etat=_nom_etat(code, etat["ecarts"]), code=code, fin=_maintenant(), vues=_directions())
+        _ecrire_etat(base, nom, etat)
     return code
 
 
