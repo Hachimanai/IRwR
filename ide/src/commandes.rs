@@ -268,7 +268,8 @@ fn piloter<R: Runtime>(app: &AppHandle<R>, reception: &Receiver<()>) {
 }
 
 /// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue ;
-/// sans surveillance, toutes les 2 s. Une source changée demande les runs qu'elle touche.
+/// sans surveillance, toutes les 2 s. Une source changée demande les runs qu'elle touche ; un
+/// état écrit met à jour les dépendances relevées de sa pièce.
 fn veiller<R: Runtime>(
     app: &AppHandle<R>,
     mut veille: Option<(Surveillance, Receiver<BTreeSet<Cible>>)>,
@@ -297,6 +298,20 @@ fn veiller<R: Runtime>(
         {
             surveillance.suivre_les_dossiers();
         }
+        let etats: Vec<&str> = cibles
+            .iter()
+            .filter_map(|cible| match cible {
+                Cible::Etat(nom) => Some(nom.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !etats.is_empty() {
+            let runs = app.state::<Mutex<Runs>>();
+            let mut runs = verrouiller(&runs);
+            for nom in etats {
+                runs.relire_l_etat(nom);
+            }
+        }
         let sources =
             veille.is_none() || cibles.contains(&Cible::Sources) || cibles.contains(&Cible::Tout);
         if sources
@@ -310,17 +325,17 @@ fn veiller<R: Runtime>(
     }
 }
 
-/// Relit l'atelier et pousse l'événement s'il a changé.
+/// Relit l'atelier et pousse l'événement s'il a changé. L'écran reste verrouillé de la lecture de la file à l'envoi : deux fils ne publient pas un
+/// atelier plus ancien après un plus récent. Ordre des verrous : `Ecran`, puis `Runs`.
 pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
-    let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let etat = app.state::<Mutex<Ecran>>();
     let mut ecran = verrouiller(&etat);
+    let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let nouveau = photographier(&ecran.racine, &file);
     if nouveau == ecran.atelier {
         return;
     }
     ecran.atelier = nouveau.clone();
-    drop(ecran);
     if let Err(erreur) = app.emit(EVENEMENT, nouveau) {
         eprintln!("ide : événement {EVENEMENT} non envoyé : {erreur}");
     }

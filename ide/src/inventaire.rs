@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 /// Fichier source de chaque filière, dans l'ordre de `FICHIERS`.
-const FICHIERS: [(&str, Filiere); 2] = [
+pub(crate) const FICHIERS: [(&str, Filiere); 2] = [
     ("piece.py", Filiere::Build123d),
     ("scene.py", Filiere::Blender),
 ];

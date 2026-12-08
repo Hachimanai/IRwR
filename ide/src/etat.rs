@@ -31,7 +31,7 @@ const CHAMPS: [&str; 14] = [
 ];
 
 /// Dossiers du dépôt dont une empreinte peut nommer un fichier (`DOSSIERS_DEPENDANCES`).
-const DOSSIERS_EMPREINTES: [&str; 2] = ["pieces", "commun"];
+pub(crate) const DOSSIERS_EMPREINTES: [&str; 2] = ["pieces", "commun"];
 
 /// Noms d'état écrits par `generer` (`atelier/generer.py`, `atelier/controles.py`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

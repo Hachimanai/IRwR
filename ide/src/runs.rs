@@ -2,8 +2,8 @@
 //! annulés et relancés à l'enregistrement d'une source ou d'une dépendance, arrêtés par SIGTERM
 //! puis SIGKILL. Arrête aussi un run lancé d'un terminal, sous la garde de D21.
 
-use crate::etat::{self, EtatLu, NomEtat, Verrou};
-use crate::inventaire::inventaire;
+use crate::etat::{self, DOSSIERS_EMPREINTES, EtatLu, NomEtat, Verrou};
+use crate::inventaire::{FICHIERS, inventaire};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -24,8 +24,6 @@ const SUIVI: Duration = Duration::from_millis(100);
 /// Cadence de sonde du verrou d'un run en attente derrière un autre : chaque sonde peut faire
 /// écrire « attente… » à un `generer` qui démarre.
 const SONDE: Duration = Duration::from_secs(2);
-/// Sources suivies dans `pieces/` et `commun/` : celles qu'une empreinte peut nommer.
-const DOSSIERS_SOURCES: [&str; 2] = ["pieces", "commun"];
 
 /// Ce que l'appli attend d'un run de la pièce : `affichage()` en tire l'état montré.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -235,7 +233,7 @@ impl Journal {
             .and_then(|()| OpenOptions::new().create(true).append(true).open(&self.0))
             .and_then(|mut fichier| writeln!(fichier, "{fin}"));
         if let Err(erreur) = ecrit {
-            crate::tracer_une_fois(&self.0, &erreur);
+            eprintln!("ide : journal {} non écrit : {erreur}", self.0.display());
         }
     }
 }
@@ -288,9 +286,16 @@ pub fn groupe_a_signaler(
 /// Envoie `signal` à tout le groupe ; jamais à 0 ni à 1, qui viseraient l'appli ou tout le
 /// système. Le groupe d'un run de l'appli est le PID de son chef, pas encore récolté.
 fn signaler(groupe: i32, signal: i32) {
-    if groupe > 1 {
-        // SAFETY : killpg ne touche aucune mémoire ; le groupe est vérifié plus haut.
-        unsafe { libc::killpg(groupe, signal) };
+    if groupe <= 1 {
+        return;
+    }
+    // SAFETY : killpg ne touche aucune mémoire ; le groupe est vérifié plus haut.
+    if unsafe { libc::killpg(groupe, signal) } != 0 {
+        let erreur = io::Error::last_os_error();
+        // Un groupe déjà vide n'a plus rien à arrêter.
+        if erreur.raw_os_error() != Some(libc::ESRCH) {
+            eprintln!("ide : signal {signal} au groupe {groupe} non envoyé : {erreur}");
+        }
     }
 }
 
@@ -371,7 +376,9 @@ impl Suivi {
         if self.externe.is_some() || (self.run.is_some() && self.arrete) {
             return Some(Demande::Arrete);
         }
+        let derriere_un_terminal = matches!(self.bloque, Some(Blocage::Verrou(_)));
         match (&self.run, &self.voulu) {
+            (None, Some(_)) if derriere_un_terminal => Some(Demande::EnAttente),
             (_, Some(voulu)) if voulu.relance => Some(Demande::Relance),
             (Some(_), _) => Some(Demande::Lance),
             (None, Some(_)) if self.bloque.is_some() => Some(Demande::EnAttente),
@@ -425,7 +432,10 @@ impl Runs {
         };
         let suivi = self.pieces.entry(nom.to_owned()).or_default();
         suivi.erreur = None;
-        suivi.bloque = None;
+        // Derrière un terminal, la demande reste en attente jusqu'à la prochaine sonde.
+        if matches!(suivi.bloque, Some(Blocage::File)) {
+            suivi.bloque = None;
+        }
         let relance = match &mut suivi.run {
             Some(run) if run.sigterm.is_none() && declencheur == Declencheur::Bouton => return,
             Some(_) => true,
@@ -484,6 +494,12 @@ impl Runs {
                             .unwrap_or(Issue::Perdue(statut.to_string())),
                         Err(erreur) => Issue::Perdue(erreur.to_string()),
                     };
+                    // Sorti sans état (usage, uv), sans qu'on l'arrête : l'écran doit le dire.
+                    if run.sigterm.is_none() && !etat_de_ce_run(&self.sortie, nom, run.groupe()) {
+                        suivi.erreur = Some(format!(
+                            "generer s'est arrêté ({issue}) sans écrire son état : voir la sortie de l'appli"
+                        ));
+                    }
                     fins.push(Fin {
                         nom: nom.clone(),
                         declencheur: run.declencheur,
@@ -514,12 +530,16 @@ impl Runs {
                 suivi.externe = None;
             }
         }
+        // L'état final est écrit avant la fin du run : ses dépendances se relisent.
+        for fin in &fins {
+            self.relire_l_etat(&fin.nom);
+        }
         self.lancer_le_suivant(maintenant, &mut fins);
         fins
     }
 
     fn lancer_le_suivant(&mut self, maintenant: Instant, fins: &mut Vec<Fin>) {
-        let occupe = self.pieces.values().any(|s| s.run.is_some());
+        let mut occupe = self.pieces.values().any(|s| s.run.is_some());
         let mut prets: Vec<(Instant, String)> = self
             .pieces
             .iter()
@@ -559,7 +579,7 @@ impl Runs {
                         sigterm: None,
                         sigkill: false,
                     });
-                    return;
+                    occupe = true;
                 }
                 Err(erreur) => {
                     suivi.erreur = Some(erreur.to_string());
@@ -583,10 +603,15 @@ impl Runs {
         self.pieces
             .values()
             .flat_map(|s| {
-                let voulu = s.voulu.as_ref().map(|v| match s.bloque {
-                    Some(Blocage::Verrou(sonde)) => v.echeance.max(sonde + SONDE),
-                    Some(Blocage::File) | None => v.echeance,
-                });
+                // Pendant l'arrêt d'un run externe, seul le SIGKILL compte : le run voulu attend.
+                let voulu =
+                    s.voulu
+                        .as_ref()
+                        .filter(|_| s.externe.is_none())
+                        .map(|v| match s.bloque {
+                            Some(Blocage::Verrou(sonde)) => v.echeance.max(sonde + SONDE),
+                            Some(Blocage::File) | None => v.echeance,
+                        });
                 voulu
                     .into_iter()
                     .chain(s.externe.map(|(_, sigkill)| sigkill))
@@ -635,9 +660,9 @@ impl Runs {
         let mut demandees = Vec::new();
         for piece in inventaire(&self.racine).pieces {
             let dossier = format!("pieces/{}/", piece.nom);
-            let source = ["piece.py", "scene.py"]
+            let source = FICHIERS
                 .iter()
-                .any(|fichier| changees.contains(&format!("{dossier}{fichier}")));
+                .any(|(fichier, _)| changees.contains(&format!("{dossier}{fichier}")));
             let dependance = self
                 .dependances
                 .get(&piece.nom)
@@ -653,14 +678,33 @@ impl Runs {
         demandees
     }
 
-    /// Garde les fichiers relevés par le dernier état final de chaque pièce.
     fn relire_les_dependances(&mut self) {
         for piece in inventaire(&self.racine).pieces {
-            if let EtatLu::Lu { etat, .. } = etat::lire(&self.racine, &self.sortie, &piece.nom)
-                && etat.etat != NomEtat::EnCours
-            {
+            self.relire_l_etat(&piece.nom);
+        }
+    }
+
+    /// Garde les fichiers relevés par l'état de `nom`, à appeler à chaque état écrit. Un run
+    /// complet les remplace ; un run en échec ou arrêté a pu s'arrêter avant ses imports : ce
+    /// qu'il relève s'ajoute ; « en cours » ne porte que la source et ne change rien.
+    pub fn relire_l_etat(&mut self, nom: &str) {
+        let Ok(texte) = fs::read(self.sortie.join(format!("{nom}.json"))) else {
+            return;
+        };
+        let Ok(etat) = etat::analyser(&texte, nom) else {
+            return;
+        };
+        let fichiers = etat.empreintes.into_keys();
+        match etat.etat {
+            NomEtat::EnCours => {}
+            NomEtat::Ok | NomEtat::Avertissement => {
+                self.dependances.insert(nom.to_owned(), fichiers.collect());
+            }
+            NomEtat::Echec | NomEtat::ErreurUsage | NomEtat::Interrompu => {
                 self.dependances
-                    .insert(piece.nom, etat.empreintes.into_keys().collect());
+                    .entry(nom.to_owned())
+                    .or_default()
+                    .extend(fichiers);
             }
         }
     }
@@ -687,6 +731,14 @@ impl Runs {
     }
 }
 
+/// Vrai si `out/<nom>.json` a été écrit par le run de ce groupe.
+fn etat_de_ce_run(sortie: &Path, nom: &str, groupe: i32) -> bool {
+    fs::read(sortie.join(format!("{nom}.json")))
+        .ok()
+        .and_then(|texte| etat::analyser(&texte, nom).ok())
+        .is_some_and(|etat| etat.groupe == i64::from(groupe))
+}
+
 /// Le groupe du run externe de `nom` que la garde de D21 admet. L'état se relit après la sonde :
 /// un run fini puis remplacé entre les deux lectures ne fait pas signaler l'ancien groupe.
 fn groupe_externe(
@@ -708,10 +760,16 @@ fn groupe_externe(
 /// chemins relatifs à la racine, comme les clés de `empreintes`.
 fn empreintes_des_sources(racine: &Path) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
-    let mut a_lire: Vec<PathBuf> = DOSSIERS_SOURCES.iter().map(|d| racine.join(d)).collect();
+    let mut a_lire: Vec<PathBuf> = DOSSIERS_EMPREINTES.iter().map(|d| racine.join(d)).collect();
     while let Some(dossier) = a_lire.pop() {
-        let Ok(entrees) = fs::read_dir(&dossier) else {
-            continue;
+        let entrees = match fs::read_dir(&dossier) {
+            Ok(entrees) => entrees,
+            Err(erreur) => {
+                if erreur.kind() != io::ErrorKind::NotFound {
+                    crate::tracer_une_fois(&dossier, &erreur);
+                }
+                continue;
+            }
         };
         for entree in entrees.flatten() {
             let nom = entree.file_name().to_string_lossy().into_owned();
@@ -725,13 +783,21 @@ fn empreintes_des_sources(racine: &Path) -> BTreeMap<String, String> {
             if genre.is_dir() {
                 a_lire.push(chemin);
             } else if nom.ends_with(".py")
-                && let Ok(octets) = fs::read(&chemin)
                 && let Ok(relatif) = chemin.strip_prefix(racine)
             {
-                sources.insert(
-                    relatif.to_string_lossy().into_owned(),
-                    etat::empreinte(&octets),
-                );
+                match fs::read(&chemin) {
+                    Ok(octets) => {
+                        sources.insert(
+                            relatif.to_string_lossy().into_owned(),
+                            etat::empreinte(&octets),
+                        );
+                    }
+                    Err(erreur) => {
+                        if erreur.kind() != io::ErrorKind::NotFound {
+                            crate::tracer_une_fois(&chemin, &erreur);
+                        }
+                    }
+                }
             }
         }
     }
@@ -938,6 +1004,103 @@ mod tests {
         fs::remove_dir_all(racine).unwrap();
     }
 
+    /// Écrit l'état `exemple` adapté à la pièce `nom`, avec ces empreintes.
+    fn poser(racine: &Path, nom: &str, exemple: &str, empreintes: &[&str]) {
+        let mut etat = etat(exemple);
+        etat.log = format!("{nom}.log");
+        etat.fichiers.clear();
+        etat.empreintes = empreintes
+            .iter()
+            .map(|chemin| ((*chemin).to_owned(), "0".repeat(64)))
+            .collect();
+        fs::write(
+            racine.join("out").join(format!("{nom}.json")),
+            serde_json::to_string(&etat).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn un_run_arrete_ou_en_echec_garde_les_dependances_connues() {
+        let racine = depot_a_dependances("dependances-interrompu");
+        let mut runs = Runs::new(&racine, Commande::generer());
+        // Arrêté avant ses imports : l'état ne relève que la source.
+        for exemple in ["interrompu.json", "echec.json"] {
+            poser(&racine, "a", exemple, &["pieces/a/piece.py"]);
+            runs.relire_l_etat("a");
+        }
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.5\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), ["a", "b"]);
+        // Un run complet remplace ce qui était relevé.
+        poser(&racine, "a", "ok.json", &["pieces/a/piece.py"]);
+        runs.relire_l_etat("a");
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.6\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), ["b"]);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn les_dependances_d_un_run_fini_valent_pour_le_run_suivant() {
+        let racine = depot_a_dependances("dependances-apres-run");
+        fs::create_dir_all(racine.join("pieces/neuve")).unwrap();
+        fs::write(racine.join("pieces/neuve/piece.py"), "n").unwrap();
+        let mut runs = Runs::new(&racine, Commande::generer());
+        // Jamais générée à l'ouverture, puis un run fini qui relève `commun/jeux.py`.
+        poser(
+            &racine,
+            "neuve",
+            "ok.json",
+            &["pieces/neuve/piece.py", "commun/jeux.py"],
+        );
+        runs.relire_l_etat("neuve");
+        // Le run suivant est « en cours », avec la seule source.
+        poser(
+            &racine,
+            "neuve",
+            "en_cours.json",
+            &["pieces/neuve/piece.py"],
+        );
+        runs.relire_l_etat("neuve");
+        fs::write(racine.join("commun/jeux.py"), "JEU = 0.7\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), ["a", "b", "neuve"]);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn arreter_un_run_voulu_le_retire_sans_rien_signaler() {
+        let racine = dossier_jetable("arret-voulu");
+        let mut runs = Runs::new(&racine, Commande::generer());
+        let maintenant = Instant::now();
+        runs.demander("exemple", Declencheur::Enregistrement, maintenant);
+        assert_eq!(runs.file().demande("exemple"), Some(Demande::Lance));
+        assert_eq!(runs.arreter("exemple", maintenant), Ok(()));
+        assert_eq!(runs.file(), FileDesRuns::default());
+        assert!(!runs.actif());
+        assert_eq!(runs.prochain_tour(maintenant), None, "rien ne part");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn pendant_l_arret_d_un_run_externe_le_run_voulu_n_emballe_pas_la_boucle() {
+        let racine = dossier_jetable("sans-boucle");
+        let mut runs = Runs::new(&racine, Commande::generer());
+        let maintenant = Instant::now();
+        runs.pieces.insert(
+            "exemple".to_owned(),
+            Suivi {
+                externe: Some((5000, maintenant + ESCALADE)),
+                ..Suivi::default()
+            },
+        );
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        assert_eq!(
+            runs.prochain_tour(maintenant),
+            Some(ESCALADE),
+            "seul le SIGKILL compte"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
     #[rustfmt::skip] // une ligne par cas
     #[test]
     fn la_demande_suit_le_suivi_de_la_piece() {
@@ -957,8 +1120,12 @@ mod tests {
                 Some(Demande::EnAttente),
             ),
             (
-                Suivi { voulu: voulu(true), bloque: Some(Blocage::Verrou(maintenant)), ..Suivi::default() },
+                Suivi { voulu: voulu(true), bloque: Some(Blocage::File), ..Suivi::default() },
                 Some(Demande::Relance),
+            ),
+            (
+                Suivi { voulu: voulu(true), bloque: Some(Blocage::Verrou(maintenant)), ..Suivi::default() },
+                Some(Demande::EnAttente),
             ),
             (
                 Suivi { externe: Some((5000, maintenant)), ..Suivi::default() },

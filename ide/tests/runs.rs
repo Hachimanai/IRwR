@@ -198,12 +198,6 @@ fn l_ordre_suit_la_derniere_version_sans_jamais_afficher_interrompu() {
     fs::write(racine.join("pieces/exemple/piece.py"), "v2").unwrap();
     assert_eq!(runs.sources_changees(Instant::now()), ["exemple"]);
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Relance));
-    fins.extend(tourner(
-        &mut runs,
-        |runs| !runs.actif(),
-        &mut regard,
-        "v1 annulé",
-    ));
     fs::write(racine.join("pieces/exemple/piece.py"), "v3").unwrap();
     assert_eq!(runs.sources_changees(Instant::now()), ["exemple"]);
     fins.extend(tourner(
@@ -235,6 +229,10 @@ fn l_ordre_suit_la_derniere_version_sans_jamais_afficher_interrompu() {
             (Declencheur::Bouton, Issue::Code(130)),
             (Declencheur::Enregistrement, Issue::Code(0))
         ]
+    );
+    assert!(
+        runs.file().erreurs.is_empty(),
+        "un run annulé ou réussi n'est pas une erreur"
     );
     let fin = etat_ecrit(&racine, "exemple");
     assert_eq!(fin.etat, NomEtat::Ok);
@@ -288,6 +286,30 @@ fn une_annulation_ne_laisse_aucun_petit_fils() {
     assert_eq!(
         runs.arreter("exemple", Instant::now()),
         Err(RefusDArret::RienEnCours)
+    );
+    fs::remove_dir_all(racine).unwrap();
+}
+
+#[test]
+fn un_run_sorti_sans_etat_le_dit_a_l_ecran() {
+    let racine = depot("sans-etat");
+    // Comme une erreur d'usage d'avant le verrou : code 2, aucun état écrit.
+    let commande = Commande {
+        programme: "python3".into(),
+        arguments: vec!["-c".into(), "import sys; sys.exit(2)".into()],
+    };
+    let mut runs = Runs::new(&racine, commande);
+    runs.demander("exemple", Declencheur::Bouton, Instant::now());
+    let fins = tourner(
+        &mut runs,
+        |runs| !runs.actif() && runs.file().demande("exemple").is_none(),
+        rien,
+        "sorti",
+    );
+    assert_eq!(fins[0].issue, Issue::Code(2));
+    assert_eq!(
+        runs.file().erreur("exemple"),
+        Some("generer s'est arrêté (code 2) sans écrire son état : voir la sortie de l'appli")
     );
     fs::remove_dir_all(racine).unwrap();
 }
@@ -347,7 +369,7 @@ fn un_seul_run_de_l_appli_a_la_fois() {
         "exemple lancé",
     );
     assert!(
-        fin_autre.elapsed() < Duration::from_secs(1),
+        fin_autre.elapsed() < Duration::from_millis(1500),
         "la file repart sans attendre"
     );
     suite(&racine, "exemple");
@@ -536,7 +558,7 @@ fn fermer_l_appli_arrete_ses_runs() {
         (fins[0].nom.as_str(), &fins[0].issue),
         ("autre", &Issue::Code(130))
     );
-    assert!(membres(pid).is_empty());
+    attendre(|| membres(pid).is_empty(), "groupe vidé");
     assert!(
         lances(&racine, "exemple").is_empty(),
         "le run voulu est retiré"

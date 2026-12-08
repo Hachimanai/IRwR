@@ -4,12 +4,60 @@
 mod commandes;
 
 use ide::runs::{Commande, Journal};
+use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent};
 
 /// Vrai pour une adresse de l'écran embarqué : la fenêtre ne navigue nulle part ailleurs.
 fn adresse_de_l_ecran(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" && url.host_str() == Some("localhost")
+}
+
+/// Signaux qui ferment l'appli : Ctrl+C, `kill`, terminal fermé.
+const FERMETURE: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+
+/// Bout d'écriture du tube que réveille le gestionnaire de signal.
+static TUBE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn sur_signal(signal: libc::c_int) {
+    let octet = u8::try_from(signal).unwrap_or(0);
+    // SAFETY : write est permis dans un gestionnaire de signal ; le tube reste ouvert.
+    unsafe { libc::write(TUBE.load(Ordering::Relaxed), (&raw const octet).cast(), 1) };
+}
+
+/// Un signal de fermeture ferme l'appli comme sa fenêtre : ses runs s'arrêtent. Un gestionnaire,
+/// pas un masque : un run lancé hériterait du masque et n'entendrait plus SIGTERM.
+fn fermer_sur_signal(app: AppHandle) {
+    let mut tube = [0; 2];
+    // SAFETY : `tube` a la place des deux descripteurs ; fermés à l'exec d'un run.
+    if unsafe { libc::pipe2(tube.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        eprintln!(
+            "ide : signaux de fermeture non suivis : {}",
+            std::io::Error::last_os_error()
+        );
+        return;
+    }
+    TUBE.store(tube[1], Ordering::Relaxed);
+    let lecture = tube[0];
+    let lance = std::thread::Builder::new()
+        .name("signaux".to_owned())
+        .spawn(move || {
+            let mut octet = 0u8;
+            // SAFETY : lit un octet dans `octet`, depuis le tube ouvert plus haut.
+            if unsafe { libc::read(lecture, (&raw mut octet).cast(), 1) } == 1 {
+                eprintln!("ide : signal {octet} reçu, fermeture");
+                app.exit(0);
+            }
+        });
+    if let Err(erreur) = lance {
+        eprintln!("ide : signaux de fermeture non suivis : {erreur}");
+        return;
+    }
+    for signal in FERMETURE {
+        let gestionnaire = sur_signal as extern "C" fn(libc::c_int);
+        // SAFETY : le gestionnaire n'appelle que write, sûr dans un gestionnaire de signal.
+        unsafe { libc::signal(signal, gestionnaire as libc::sighandler_t) };
+    }
 }
 
 fn main() {
@@ -33,7 +81,7 @@ fn main() {
         })
         .build();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(garde)
         .invoke_handler(tauri::generate_handler![
             commandes::atelier,
@@ -70,10 +118,11 @@ fn main() {
             eprintln!("ide : page chargée {url} ({source})");
         })
         .build(tauri::generate_context!())
-        .expect("démarrage de Tauri")
-        .run(|app, evenement| {
-            if let RunEvent::Exit = evenement {
-                commandes::fermer(app);
-            }
-        });
+        .expect("démarrage de Tauri");
+    fermer_sur_signal(app.handle().clone());
+    app.run(|app, evenement| {
+        if let RunEvent::Exit = evenement {
+            commandes::fermer(app);
+        }
+    });
 }
