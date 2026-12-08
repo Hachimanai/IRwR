@@ -208,6 +208,19 @@ pub fn lire(racine: &Path, sortie: &Path, nom: &str) -> EtatLu {
     }
 }
 
+/// L'état et le verrou d'une pièce. « en cours » au verrou libre se relit une fois : un run
+/// qui finit entre les deux lectures a écrit son état final avant de relâcher le verrou.
+pub fn lire_avec_verrou(racine: &Path, sortie: &Path, nom: &str) -> (EtatLu, Verrou) {
+    let verrou = || sonder_verrou(&sortie.join(format!("{nom}.lock")));
+    let lu = lire(racine, sortie, nom);
+    let libre = verrou() == Verrou::Libre;
+    let en_cours = matches!(&lu, EtatLu::Lu { etat, .. } if etat.etat == NomEtat::EnCours);
+    if en_cours && libre {
+        return (lire(racine, sortie, nom), verrou());
+    }
+    (lu, if libre { Verrou::Libre } else { Verrou::Tenu })
+}
+
 /// Fichiers des empreintes dont le contenu actuel diffère, ou qui ont disparu.
 pub fn perimes(etat: &Etat, racine: &Path) -> Vec<String> {
     etat.empreintes
@@ -489,6 +502,26 @@ mod tests {
             panic!("état attendu");
         };
         assert_eq!(perimes, ["commun/jeux.py", "pieces/exemple/piece.py"]);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn lire_avec_verrou_rend_l_etat_et_le_verrou() {
+        let racine = dossier_jetable("lire-verrou");
+        let sortie = racine.join("out");
+        fs::create_dir_all(&sortie).unwrap();
+        fs::write(sortie.join("exemple.json"), exemple("en_cours")).unwrap();
+        let (lu, verrou) = lire_avec_verrou(&racine, &sortie, "exemple");
+        assert!(matches!(lu, EtatLu::Lu { ref etat, .. } if etat.etat == NomEtat::EnCours));
+        assert_eq!(verrou, Verrou::Libre);
+        fs::write(sortie.join("exemple.lock"), "").unwrap();
+        let tenu = File::open(sortie.join("exemple.lock")).unwrap();
+        tenu.lock().unwrap();
+        assert_eq!(
+            lire_avec_verrou(&racine, &sortie, "exemple").1,
+            Verrou::Tenu
+        );
+        drop(tenu);
         fs::remove_dir_all(racine).unwrap();
     }
 

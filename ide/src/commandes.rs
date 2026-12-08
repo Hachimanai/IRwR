@@ -54,8 +54,7 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
         .pieces
         .into_iter()
         .map(|piece| {
-            let lu = etat::lire(racine, &sortie, &piece.nom);
-            let verrou = etat::sonder_verrou(&sortie.join(format!("{}.lock", piece.nom)));
+            let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &piece.nom);
             PieceAffichee {
                 affichage: affichage(&lu, verrou, file.demande(&piece.nom)),
                 nom: piece.nom,
@@ -251,6 +250,35 @@ mod tests {
         ] {
             assert!(!portee.is_allowed(racine.join(refuse)), "{refuse}");
         }
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_verrou_relache_sans_evenement_se_voit_a_la_relecture() {
+        let racine = depot("relecture");
+        fs::copy(
+            fixtures().join("en_cours.json"),
+            racine.join("out/exemple.json"),
+        )
+        .unwrap();
+        fs::write(racine.join("out/exemple.lock"), "").unwrap();
+        // Ouvert en lecture : sa fermeture ne produit aucun événement retenu par la surveillance.
+        let verrou = fs::File::open(racine.join("out/exemple.lock")).unwrap();
+        verrou.lock().unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine).unwrap();
+        assert_eq!(
+            atelier(app.state()).pieces[0].affichage.etat,
+            EtatAffiche::EnCours
+        );
+        let (envoi, reception) = std::sync::mpsc::channel();
+        app.listen_any(EVENEMENT, move |evenement| {
+            let _ = envoi.send(evenement.payload().to_owned());
+        });
+        drop(verrou);
+        let recu = reception.recv_timeout(RELECTURE * 3).unwrap();
+        let recu: serde_json::Value = serde_json::from_str(&recu).unwrap();
+        assert_eq!(recu["pieces"][0]["affichage"]["etat"], "interrompu");
         fs::remove_dir_all(racine).unwrap();
     }
 
