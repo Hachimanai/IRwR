@@ -1,7 +1,7 @@
 // Commandes de l'appli : une commande listée n'est appelable que par la permission
 // `allow-<commande>` d'une capability. Vide, la liste ne filtre rien : toute commande écrite
 // doit y figurer (tests/configuration.rs).
-const COMMANDES: &[&str] = &["atelier", "generer", "arreter"];
+const COMMANDES: &[&str] = &["atelier", "generer", "arreter", "ecrire_cote"];
 
 fn main() {
     let manifeste = tauri_build::AppManifest::new().commands(COMMANDES);

@@ -48,7 +48,7 @@ Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli 
 | `surveillance` | événements de fichiers sur les dossiers `pieces/`, `commun/` et `out/` |
 | `etat` | lecture de `out/<nom>.json` ; « périmé » quand une empreinte diffère du fichier actuel |
 | `runs` | lancement de `generer` en groupe de processus, annulation et relance, un run de l'appli à la fois, arrêt |
-| `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` |
+| `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
 | `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de la file des runs |
 | `preferences` | dernière pièce affichée et choix d'affichage, dans `~/.config` ; illisibles, les défauts |
 

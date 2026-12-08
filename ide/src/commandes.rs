@@ -1,8 +1,9 @@
-//! Colle Tauri : les commandes `atelier`, `generer` et `arreter`, l'événement `affichage` poussé à
-//! chaque changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
+//! Colle Tauri : les commandes `atelier`, `generer`, `arreter` et `ecrire_cote`, l'événement
+//! `affichage` poussé à chaque changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
 //! surveillance et des runs.
 
 use ide::affichage::{Affichage, EtatAffiche, affichage};
+use ide::cotes::{self, Demande, Ecriture, Lecture, RefusDeCote};
 use ide::etat;
 use ide::inventaire::{Filiere, inventaire, nom_valide};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
@@ -29,6 +30,8 @@ pub struct PieceAffichee {
     pub affichage: Affichage,
     /// Le dernier run voulu n'a pas pu partir (« uv introuvable ») ; effacé à la demande suivante.
     pub lancement: Option<String>,
+    /// Les cotes de la source, `None` sans source unique lisible.
+    pub cotes: Option<Lecture>,
 }
 
 /// Tout ce que l'écran montre ; `sortie` est le chemin absolu de `out/`, base des fichiers
@@ -63,6 +66,7 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
             PieceAffichee {
                 affichage: affichage(&lu, verrou, file.demande(&piece.nom)),
                 lancement: file.erreur(&piece.nom).map(str::to_owned),
+                cotes: cotes::lire(racine, &piece.nom),
                 nom: piece.nom,
                 filiere: piece.filiere,
             }
@@ -116,6 +120,7 @@ pub enum ErreurDeCommande {
     NomInvalide(String),
     PieceInconnue(String),
     Arret(RefusDArret),
+    Cote(RefusDeCote),
 }
 
 impl fmt::Display for ErreurDeCommande {
@@ -124,6 +129,7 @@ impl fmt::Display for ErreurDeCommande {
             ErreurDeCommande::NomInvalide(nom) => write!(f, "nom de pièce invalide : {nom:?}"),
             ErreurDeCommande::PieceInconnue(nom) => write!(f, "pièce inconnue : {nom}"),
             ErreurDeCommande::Arret(refus) => write!(f, "rien à arrêter : {refus}"),
+            ErreurDeCommande::Cote(refus) => write!(f, "{refus}"),
         }
     }
 }
@@ -185,6 +191,28 @@ pub fn arreter(
     drop(runs);
     pilote.reveiller();
     Ok(())
+}
+
+/// Écrit une cote littérale dans la source de la pièce, si le fichier est encore celui dont
+/// l'écran a reçu l'empreinte ; la seule commande qui écrit dans le dépôt.
+#[tauri::command]
+pub fn ecrire_cote(
+    runs: State<'_, Mutex<Runs>>,
+    nom: String,
+    constante: String,
+    ligne: usize,
+    empreinte: String,
+    saisie: String,
+) -> Result<Ecriture, ErreurDeCommande> {
+    let racine = verrouiller(&runs).racine().to_path_buf();
+    verifier(&racine, &nom)?;
+    let demande = Demande {
+        constante,
+        ligne,
+        empreinte,
+        saisie,
+    };
+    cotes::ecrire(&racine, &nom, &demande).map_err(ErreurDeCommande::Cote)
 }
 
 /// Ouvre `out/` au protocole asset, lance la surveillance du dépôt, prend l'instantané des
@@ -533,6 +561,113 @@ mod tests {
         assert_eq!(
             atelier(app.state()).pieces[0].affichage.etat,
             EtatAffiche::Jamais
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Liste triée de tous les fichiers sous `dossier`, liens compris.
+    fn arborescence(dossier: &Path) -> Vec<PathBuf> {
+        let mut trouves = Vec::new();
+        for entree in fs::read_dir(dossier).unwrap() {
+            let chemin = entree.unwrap().path();
+            if chemin.is_dir() && !chemin.is_symlink() {
+                trouves.extend(arborescence(&chemin));
+            }
+            trouves.push(chemin);
+        }
+        trouves.sort();
+        trouves
+    }
+
+    #[test]
+    fn ecrire_cote_refuse_un_nom_hors_de_l_inventaire_sans_rien_creer() {
+        let racine = depot("cote-refus");
+        fs::write(racine.join("pieces/exemple/piece.py"), "PAS = 14.0\n").unwrap();
+        fs::write(racine.join("pieces/Mauvais/piece.py"), "PAS = 14.0\n").unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let lecture = atelier(app.state()).pieces[0].cotes.clone().unwrap();
+        let avant = arborescence(&racine);
+        for (nom, refus) in [
+            ("../exemple", "nom de pièce invalide : \"../exemple\""),
+            (
+                "exemple/../exemple",
+                "nom de pièce invalide : \"exemple/../exemple\"",
+            ),
+            ("Mauvais", "nom de pièce invalide : \"Mauvais\""),
+            ("absente", "pièce inconnue : absente"),
+            ("", "nom de pièce invalide : \"\""),
+        ] {
+            let obtenu = ecrire_cote(
+                app.state(),
+                nom.to_owned(),
+                "PAS".to_owned(),
+                1,
+                lecture.empreinte.clone(),
+                "15".to_owned(),
+            )
+            .unwrap_err();
+            assert_eq!(obtenu.to_string(), refus);
+        }
+        assert_eq!(arborescence(&racine), avant);
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/Mauvais/piece.py")).unwrap(),
+            "PAS = 14.0\n"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn ecrire_cote_ecrit_et_l_atelier_porte_les_cotes() {
+        let racine = depot("cote-ecrite");
+        let source = racine.join("pieces/exemple/piece.py");
+        fs::write(&source, "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n").unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let lecture = atelier(app.state()).pieces[0].cotes.clone().unwrap();
+        assert_eq!(lecture.fichier, "piece.py");
+        let valeur = serde_json::to_value(&lecture).unwrap();
+        assert_eq!(valeur["cotes"][0]["texte"], "14.0");
+        assert_eq!(valeur["cotes"][1]["litterale"], false);
+        let ecrire = |constante: &str, ligne, empreinte: &str, saisie: &str| {
+            ecrire_cote(
+                app.state(),
+                "exemple".to_owned(),
+                constante.to_owned(),
+                ligne,
+                empreinte.to_owned(),
+                saisie.to_owned(),
+            )
+        };
+        assert_eq!(
+            ecrire("PAS", 1, &lecture.empreinte, "14"),
+            Ok(Ecriture::Inchangee)
+        );
+        assert_eq!(
+            ecrire("TOTAL", 2, &lecture.empreinte, "3")
+                .unwrap_err()
+                .to_string(),
+            "TOTAL est calculée : lecture seule"
+        );
+        assert_eq!(
+            ecrire("PAS", 1, &lecture.empreinte, "15"),
+            Ok(Ecriture::Ecrite)
+        );
+        assert_eq!(
+            fs::read_to_string(&source).unwrap(),
+            "PAS = 15.0  # pas\nTOTAL = 2 * PAS\n"
+        );
+        assert_eq!(
+            ecrire("PAS", 1, &lecture.empreinte, "16")
+                .unwrap_err()
+                .to_string(),
+            "modifié ailleurs : rien écrit, relire"
+        );
+        assert_eq!(serde_json::to_value(Ecriture::Ecrite).unwrap(), "écrite");
+        let neuve = &atelier(app.state()).pieces[1];
+        assert_eq!(
+            neuve.cotes.as_ref().map(|l| l.fichier.as_str()),
+            Some("scene.py")
         );
         fs::remove_dir_all(racine).unwrap();
     }

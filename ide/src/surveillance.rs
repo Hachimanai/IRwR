@@ -34,6 +34,11 @@ pub enum Cible {
     Tout,
 }
 
+/// Fichier temporaire d'une écriture de cote (`.piece.py.cote`) : seul son renommage compte.
+fn temporaire_de_cote(fichier: &str) -> bool {
+    fichier.starts_with('.') && fichier.ends_with(".cote")
+}
+
 /// La cible d'un chemin touché, ou `None` s'il ne change rien à l'écran.
 pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
     let relatif = chemin.strip_prefix(racine).ok()?;
@@ -46,7 +51,10 @@ pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
         .collect::<Option<_>>()?;
     match composants.as_slice() {
         ["pieces" | "commun" | "out"] => Some(Cible::Dossiers),
-        ["pieces" | "commun", reste @ ..] if !reste.contains(&"__pycache__") => {
+        ["pieces" | "commun", reste @ ..]
+            if !reste.contains(&"__pycache__")
+                && !reste.last().is_some_and(|f| temporaire_de_cote(f)) =>
+        {
             Some(Cible::Sources)
         }
         ["out", fichier] => {
@@ -145,6 +153,8 @@ mod tests {
             ("/depot/pieces/gachette/piece.py", Some(Cible::Sources)),
             ("/depot/pieces/range_epice/kit.py", Some(Cible::Sources)),
             ("/depot/pieces/gachette/.piece.py.swp", Some(Cible::Sources)),
+            ("/depot/pieces/gachette/.piece.py.cote", None),
+            ("/depot/pieces/gachette/.scene.py.cote", None),
             ("/depot/commun/jeux.py", Some(Cible::Sources)),
             ("/depot/commun/__pycache__/jeux.cpython-314.pyc", None),
             ("/depot/pieces/__pycache__/x.pyc", None),

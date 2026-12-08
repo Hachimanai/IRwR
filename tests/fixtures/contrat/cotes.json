@@ -1,0 +1,695 @@
+{
+ "cas": [
+  {
+   "nom": "tete_litterale",
+   "source": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n",
+   "cotes": [
+    {
+     "nom": "PAS",
+     "ligne": 5,
+     "texte": "14.0",
+     "litterale": true
+    },
+    {
+     "nom": "LOBES",
+     "ligne": 6,
+     "texte": "7",
+     "litterale": true
+    },
+    {
+     "nom": "ECART",
+     "ligne": 7,
+     "texte": "-3.5",
+     "litterale": true
+    },
+    {
+     "nom": "MILLE",
+     "ligne": 8,
+     "texte": "1_000",
+     "litterale": true
+    },
+    {
+     "nom": "DEMI",
+     "ligne": 9,
+     "texte": ".5",
+     "litterale": true
+    },
+    {
+     "nom": "CINQ",
+     "ligne": 10,
+     "texte": "5.",
+     "litterale": true
+    },
+    {
+     "nom": "PETIT",
+     "ligne": 11,
+     "texte": "1e-3",
+     "litterale": true
+    },
+    {
+     "nom": "NEG_EXP",
+     "ligne": 12,
+     "texte": "-2.5E+2",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "15",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 15.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "14,5",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.5  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": " 16 ",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 16.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "-,5",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = -0.5  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "2e3",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 2e3  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "14",
+     "attendu": null
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "14,00",
+     "attendu": null
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "8",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 8\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "008",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 8\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "7,5",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7.5\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "15,0",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 15\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 6,
+     "saisie": "7.0",
+     "attendu": null
+    },
+    {
+     "constante": "ECART",
+     "ligne": 7,
+     "saisie": "-4",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -4.0\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "MILLE",
+     "ligne": 8,
+     "saisie": "1000",
+     "attendu": null
+    },
+    {
+     "constante": "MILLE",
+     "ligne": 8,
+     "saisie": "2000",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 2000\nDEMI = .5\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "DEMI",
+     "ligne": 9,
+     "saisie": "0,75",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = 0.75\nCINQ = 5.\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "CINQ",
+     "ligne": 10,
+     "saisie": "6",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 6.0\nPETIT = 1e-3\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PETIT",
+     "ligne": 11,
+     "saisie": "0,002",
+     "attendu": "\"\"\"Doc.\"\"\"\n\nfrom math import pi\n\nPAS = 14.0  # pas des trous\nLOBES = 7\nECART = -3.5\nMILLE = 1_000\nDEMI = .5\nCINQ = 5.\nPETIT = 0.002\nNEG_EXP = -2.5E+2\n\n\ndef construire():\n    return PAS\n"
+    },
+    {
+     "constante": "PETIT",
+     "ligne": 11,
+     "saisie": "0.001",
+     "attendu": null
+    },
+    {
+     "constante": "NEG_EXP",
+     "ligne": 12,
+     "saisie": "-250",
+     "attendu": null
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "abc",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1,5,0",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1.000,5",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "inf",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "nan",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "+3",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1_000",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1e999",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "14 5",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "0x10",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1e",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": ",",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "-",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "--1",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "1j",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 5,
+     "saisie": "١٤",
+     "refus": "saisie invalide"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 6,
+     "saisie": "15",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "ABSENTE",
+     "ligne": 5,
+     "saisie": "15",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 5,
+     "saisie": "15",
+     "refus": "introuvable"
+    }
+   ]
+  },
+  {
+   "nom": "calculees_et_pieges",
+   "source": "\"\"\"Pièce de test.\n\nPAS = 99.0\n\"\"\"\nimport math\nMATERIAU = \"PETG\"\nTORSION = math.radians(120)  # rotation\nPAREN = (14.0)\nHEX = 0x10\nIMAG = 1j\nVRAI = True\nPLUS = +3\nA, B = 1, 2\nX: float = 1.0\nX2 = Y2 = 3\nSEMI = 1; AUTRE = 2\nFIN = 2.0;\nD = dict(\nPAS = 14.0,\n)\nLISTE = [  # commentaire\n    1.0,\n    2.0,\n]\nSUITE = \\\n    4.0\nminuscule = 3.0\n_PRIVE = 2.0\nif True:\n    DEDANS = 1.0\nECART=2\nEGAL == 3\nCHAINE = 'a # pas un commentaire'  # vrai commentaire\nMOINS_ESPACE = - 2.0\nLONGUE = \"\"\"x\nNON = 1.0\n\"\"\"\nAé = 1.0\nÉCART = 1.0\n\n\n@decorateur\ndef f():\n    pass\nAPRES = 1.0\n",
+   "cotes": [
+    {
+     "nom": "MATERIAU",
+     "ligne": 6,
+     "texte": "\"PETG\"",
+     "litterale": false
+    },
+    {
+     "nom": "TORSION",
+     "ligne": 7,
+     "texte": "math.radians(120)",
+     "litterale": false
+    },
+    {
+     "nom": "PAREN",
+     "ligne": 8,
+     "texte": "(14.0)",
+     "litterale": false
+    },
+    {
+     "nom": "HEX",
+     "ligne": 9,
+     "texte": "0x10",
+     "litterale": false
+    },
+    {
+     "nom": "IMAG",
+     "ligne": 10,
+     "texte": "1j",
+     "litterale": false
+    },
+    {
+     "nom": "VRAI",
+     "ligne": 11,
+     "texte": "True",
+     "litterale": false
+    },
+    {
+     "nom": "PLUS",
+     "ligne": 12,
+     "texte": "+3",
+     "litterale": false
+    },
+    {
+     "nom": "X2",
+     "ligne": 15,
+     "texte": "Y2 = 3",
+     "litterale": false
+    },
+    {
+     "nom": "SEMI",
+     "ligne": 16,
+     "texte": "1",
+     "litterale": false
+    },
+    {
+     "nom": "FIN",
+     "ligne": 17,
+     "texte": "2.0",
+     "litterale": false
+    },
+    {
+     "nom": "D",
+     "ligne": 18,
+     "texte": "dict(\nPAS = 14.0,\n)",
+     "litterale": false
+    },
+    {
+     "nom": "LISTE",
+     "ligne": 21,
+     "texte": "[  # commentaire\n    1.0,\n    2.0,\n]",
+     "litterale": false
+    },
+    {
+     "nom": "SUITE",
+     "ligne": 25,
+     "texte": "\\\n    4.0",
+     "litterale": false
+    },
+    {
+     "nom": "ECART",
+     "ligne": 31,
+     "texte": "2",
+     "litterale": true
+    },
+    {
+     "nom": "CHAINE",
+     "ligne": 33,
+     "texte": "'a # pas un commentaire'",
+     "litterale": false
+    },
+    {
+     "nom": "MOINS_ESPACE",
+     "ligne": 34,
+     "texte": "- 2.0",
+     "litterale": false
+    },
+    {
+     "nom": "LONGUE",
+     "ligne": 35,
+     "texte": "\"\"\"x\nNON = 1.0\n\"\"\"",
+     "litterale": false
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "TORSION",
+     "ligne": 7,
+     "saisie": "2",
+     "refus": "calculée"
+    },
+    {
+     "constante": "PAREN",
+     "ligne": 8,
+     "saisie": "15",
+     "refus": "calculée"
+    },
+    {
+     "constante": "HEX",
+     "ligne": 9,
+     "saisie": "15",
+     "refus": "calculée"
+    },
+    {
+     "constante": "SUITE",
+     "ligne": 25,
+     "saisie": "5",
+     "refus": "calculée"
+    },
+    {
+     "constante": "MATERIAU",
+     "ligne": 6,
+     "saisie": "1",
+     "refus": "calculée"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 3,
+     "saisie": "1",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "PAS",
+     "ligne": 19,
+     "saisie": "1",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "APRES",
+     "ligne": 46,
+     "saisie": "2",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "DEDANS",
+     "ligne": 30,
+     "saisie": "2",
+     "refus": "introuvable"
+    },
+    {
+     "constante": "ECART",
+     "ligne": 31,
+     "saisie": "3",
+     "attendu": "\"\"\"Pièce de test.\n\nPAS = 99.0\n\"\"\"\nimport math\nMATERIAU = \"PETG\"\nTORSION = math.radians(120)  # rotation\nPAREN = (14.0)\nHEX = 0x10\nIMAG = 1j\nVRAI = True\nPLUS = +3\nA, B = 1, 2\nX: float = 1.0\nX2 = Y2 = 3\nSEMI = 1; AUTRE = 2\nFIN = 2.0;\nD = dict(\nPAS = 14.0,\n)\nLISTE = [  # commentaire\n    1.0,\n    2.0,\n]\nSUITE = \\\n    4.0\nminuscule = 3.0\n_PRIVE = 2.0\nif True:\n    DEDANS = 1.0\nECART=3\nEGAL == 3\nCHAINE = 'a # pas un commentaire'  # vrai commentaire\nMOINS_ESPACE = - 2.0\nLONGUE = \"\"\"x\nNON = 1.0\n\"\"\"\nAé = 1.0\nÉCART = 1.0\n\n\n@decorateur\ndef f():\n    pass\nAPRES = 1.0\n"
+    }
+   ]
+  },
+  {
+   "nom": "crlf_espaces_sans_fin_de_ligne",
+   "source": "PAS = 14.0  # pas\r\nESPACES = 3.0   \r\nLOBES = 7",
+   "cotes": [
+    {
+     "nom": "PAS",
+     "ligne": 1,
+     "texte": "14.0",
+     "litterale": true
+    },
+    {
+     "nom": "ESPACES",
+     "ligne": 2,
+     "texte": "3.0",
+     "litterale": true
+    },
+    {
+     "nom": "LOBES",
+     "ligne": 3,
+     "texte": "7",
+     "litterale": true
+    }
+   ],
+   "reecritures": [
+    {
+     "constante": "PAS",
+     "ligne": 1,
+     "saisie": "15",
+     "attendu": "PAS = 15.0  # pas\r\nESPACES = 3.0   \r\nLOBES = 7"
+    },
+    {
+     "constante": "ESPACES",
+     "ligne": 2,
+     "saisie": "4,25",
+     "attendu": "PAS = 14.0  # pas\r\nESPACES = 4.25   \r\nLOBES = 7"
+    },
+    {
+     "constante": "LOBES",
+     "ligne": 3,
+     "saisie": "8",
+     "attendu": "PAS = 14.0  # pas\r\nESPACES = 3.0   \r\nLOBES = 8"
+    }
+   ]
+  },
+  {
+   "nom": "vide",
+   "source": "",
+   "cotes": [],
+   "reecritures": []
+  },
+  {
+   "nom": "gachette",
+   "source": "\"\"\"Détente : levier pivotant, avec une chape où se loge la gâchette et deux vis M3 de réglage.\n\nReproduction d'une pièce moulée fissurée au pied de sa chape. Le profil (vu de flanc) est\nrelevé sur une photo à plat avec un mètre ruban dans le plan, puis recalé sur la longueur et\nla hauteur hors tout mesurées au pied à coulisse ; il s'extrude sur l'épaisseur du corps.\nS'y ajoutent : le bossage du pivot (côté dessus seulement, celui du dessous est la pièce\n`gachette_rondelle`), la fente de la chape dans le plan médian, les deux taraudages M3 qui\ndébouchent au fond de la fente, et le téton de l'encoche.\n\nRepère : X de l'arrière du crochet vers le bout de la lame, Y du bas de la lame vers le\npivot, Z l'épaisseur. La pièce s'imprime à plat sur son flanc, les couches dans le plan du\nprofil : l'effort du doigt et celui du pivot tirent le long des couches.\n\"\"\"\n\nfrom math import asin, atan2, cos, hypot, sin, sqrt\n\nfrom build123d import (\n    Align,\n    BuildLine,\n    BuildPart,\n    BuildSketch,\n    Circle,\n    Cylinder,\n    Locations,\n    Mode,\n    Part,\n    Plane,\n    Polygon,\n    Polyline,\n    Spline,\n    extrude,\n    make_face,\n)\n\nfrom commun.jeux import jeu\n\nMATERIAU = \"PETG\"\n\n# Pied à coulisse, 2026-10-17, sauf mention contraire.\nEPAISSEUR = 6.8  # flanc à flanc, hors bossage\nLONGUEUR = 50.2  # hors tout, du crochet au bout de la lame\nHAUTEUR = 44.3  # hors tout, du bas de la lame au haut du bossage\n\n# Pivot.\nDIAMETRE_BOSSAGE = 9.0  # bord tangent au dos de la plaque et au pan supérieur, sans déport\nSAILLIE_BOSSAGE = (10.2 - EPAISSEUR) / 2  # 10,2 hors tout aux deux bossages\nDIAMETRE_ALESAGE = 3.5  # trou de l'original ; l'axe est un peu plus petit et tourne libre\n\n# Chape : fente dans le plan médian, ouverte sur le dos de la plaque et autour du pivot.\n# Son fond est un plan parallèle à la face avant, qui descend jusqu'à l'arête du cran.\nEPAISSEUR_GACHETTE = 3.4  # fente de l'original : 3,5\nLARGEUR_FENTE = EPAISSEUR_GACHETTE + jeu(MATERIAU, \"glissant\")\nPROFONDEUR_FENTE = 7.5  # mesurée du dos au fond : contrôle seulement, le fond suit l'arête\n\n# Vis de réglage M3, taraudées dans le PETG, perpendiculaires à la face avant et au fond.\nDIAMETRE_TARAUDAGE = 2.5  # perçage de taraudage M3 ; trous de l'original : 2,4\nENTRAXE_VIS = 6.0\nARETE_VIS = 3.4  # le long de la face avant, de son arête du haut au bord du trou de la vis haute\nDIAMETRE_TROU_ORIGINE = 2.4  # pour passer du bord mesuré au centre\n\n# Téton dans l'encoche, axe selon X, sortant du bord de l'encoche vers l'arrière.\nTETON_DIAMETRE = 3.4\nTETON_SAILLIE = 2.6\n\n# --- Relevé sur la photo à plat, avant recalage (mm de la photo) ---\nPIVOT_PHOTO = (12.5, 41.9)\nDOS_BAS = (4.1, 26.45)  # coin bas du dos de la plaque ; le dos monte, tangent au bossage\nCRAN_HAUT = (12.5, 24.4)  # coin du cran sous la plaque, où débouche le fond de la fente\nENCOCHE_HAUT = (15.3, 18.3)  # le cran descend jusqu'au haut de l'encoche\nFACE_AVANT = ((25.4, 35.9), (23.0, 21.25))  # arête du haut, puis départ de la lame\nBORD_ENCOCHE_X = 16.9\nTETON_Y_PHOTO = 14.15\nDEBUT_CONTOUR = [  # sens horaire depuis le bas du crochet, jusqu'au haut de l'encoche\n    (0.0, 5.8), (0.0, 12.5), (4.5, 12.5), (4.5, 8.5),  # crochet\n    (14.6, 8.5), (BORD_ENCOCHE_X, 11.2),  # bras, pan vers l'encoche\n    (BORD_ENCOCHE_X, 15.8), ENCOCHE_HAUT,  # encoche\n]\nLAME = [  # intérieur de la lame, bout arrondi, dessous : une seule courbe\n    (23.0, 21.25), (25.0, 18.0), (28.0, 14.0), (31.0, 10.5), (34.0, 8.0), (37.0, 6.5),\n    (40.5, 5.6), (45.0, 5.5), (49.0, 6.25), (51.2, 5.6), (51.9, 4.5), (51.2, 3.5),\n    (47.0, 2.25), (42.0, 1.25), (37.0, 0.9), (32.0, 1.4), (28.0, 3.0), (25.0, 4.5),\n    (21.5, 5.1), (19.9, 4.4), (16.9, 2.8), (14.6, 1.1), (13.0, 0.1),\n]\nCONTOUR_PIED = [  # petit pied sous le bras, retour au crochet\n    (13.0, 0.1), (9.9, 0.1), (9.9, 1.8), (7.1, 1.8), (7.1, 5.8), (0.0, 5.8),\n]\n\n# Recalage : la photo sort le profil 3 à 5 % trop grand. Les échelles ramènent la longueur et\n# la hauteur hors tout (bossage compris, Ø mesuré) sur les mesures.\nX_MAX_PHOTO, Y_MIN_PHOTO = 51.9, 0.1\nECHELLE_X = LONGUEUR / X_MAX_PHOTO\nECHELLE_Y = (HAUTEUR - DIAMETRE_BOSSAGE / 2) / (PIVOT_PHOTO[1] - Y_MIN_PHOTO)\n\n\ndef _recale(x, y):\n    return x * ECHELLE_X, (y - Y_MIN_PHOTO) * ECHELLE_Y\n\n\ndef _unitaire(dx, dy):\n    n = hypot(dx, dy)\n    return dx / n, dy / n\n\n\ndef _tangente(depuis, centre, rayon, sens):\n    \"\"\"Point où la droite issue de `depuis` touche le cercle ; sens +1 à gauche, -1 à droite.\"\"\"\n    (px, py), (cx, cy) = depuis, centre\n    d = hypot(cx - px, cy - py)\n    a = atan2(cy - py, cx - px) + sens * asin(rayon / d)\n    longueur = sqrt(d * d - rayon * rayon)\n    return px + longueur * cos(a), py + longueur * sin(a)\n\n\nPIVOT = _recale(*PIVOT_PHOTO)\nARETE, PIED_FACE = (_recale(*q) for q in FACE_AVANT)\nDIRECTION = _unitaire(ARETE[0] - PIED_FACE[0], ARETE[1] - PIED_FACE[1])  # face avant, vers le haut\nNORMALE = (DIRECTION[1], -DIRECTION[0])  # sortante de la face avant, vers l'avant\n\n\nY_ENTRE_VIS = ARETE[1] - (ARETE_VIS + DIAMETRE_TROU_ORIGINE / 2 + ENTRAXE_VIS / 2) * DIRECTION[1]\n\n\ndef _sur_dos(y):\n    dos_bas = _recale(*DOS_BAS)\n    tx, ty = _tangente(dos_bas, PIVOT, DIAMETRE_BOSSAGE / 2, +1)\n    return dos_bas[0] + (y - dos_bas[1]) * (tx - dos_bas[0]) / (ty - dos_bas[1]), y\n\n\ndef _sur_fond(y):\n    \"\"\"Point du plan de fond à la hauteur y : il passe par l'arête du cran.\"\"\"\n    x0, y0 = _recale(*CRAN_HAUT)\n    return x0 + (y - y0) * DIRECTION[0] / DIRECTION[1], y\n\n\ndef profondeur_fente(y=Y_ENTRE_VIS):\n    \"\"\"Du dos au fond, perpendiculairement au dos : à comparer à PROFONDEUR_FENTE.\"\"\"\n    (ax, ay), (bx, by) = _sur_dos(y), _sur_dos(y + 1.0)\n    dx, dy = _unitaire(bx - ax, by - ay)\n    return (_sur_fond(y)[0] - ax) * dy\n\n\ndef construire() -> Part:\n    rayon = DIAMETRE_BOSSAGE / 2\n    dos_bas = _recale(*DOS_BAS)\n    contour = [\n        *(_recale(*q) for q in DEBUT_CONTOUR),\n        (_recale(*CRAN_HAUT)[0], _recale(*ENCOCHE_HAUT)[1]),  # cran, relevé sur la photo\n        _recale(*CRAN_HAUT),\n        dos_bas,\n        _tangente(dos_bas, PIVOT, rayon, +1),  # dos, tangent au bossage\n        _tangente(ARETE, PIVOT, rayon, -1),  # pan supérieur, tangent au bossage\n        ARETE,\n        PIED_FACE,  # face avant, où débouchent les vis\n    ]\n    with BuildPart() as detente:\n        with BuildSketch():\n            with BuildLine():\n                Polyline(*contour)\n                Spline(*(_recale(*q) for q in LAME))\n                Polyline(*(_recale(*q) for q in CONTOUR_PIED))\n            make_face()\n        extrude(amount=EPAISSEUR)\n\n        with Locations((*PIVOT, 0)):\n            Cylinder(rayon, EPAISSEUR + SAILLIE_BOSSAGE, align=(Align.CENTER, Align.CENTER, Align.MIN))\n\n        # Téton : cylindre d'axe X, tiré depuis son bout vers l'intérieur du corps.\n        bord_x, teton_y = _recale(BORD_ENCOCHE_X, TETON_Y_PHOTO)\n        plan_teton = Plane(origin=(bord_x - TETON_SAILLIE, teton_y, EPAISSEUR / 2), x_dir=(0, 1, 0), z_dir=(1, 0, 0))\n        with BuildSketch(plan_teton):\n            Circle(TETON_DIAMETRE / 2)\n        extrude(amount=TETON_SAILLIE + 0.5)\n\n        # Fente : tout ce qui est derrière le plan de fond, au-dessus du dessous de la plaque.\n        bas = _sur_fond(_recale(*CRAN_HAUT)[1])\n        haut = _sur_fond(PIVOT[1] + DIAMETRE_BOSSAGE)\n        z_fente = (EPAISSEUR - LARGEUR_FENTE) / 2\n        with BuildSketch(Plane.XY.offset(z_fente)):\n            Polygon((-5.0, bas[1]), bas, haut, (-5.0, haut[1]), align=None)\n        extrude(amount=LARGEUR_FENTE, mode=Mode.SUBTRACT)\n\n        with Locations((*PIVOT, 0)):\n            Cylinder(DIAMETRE_ALESAGE / 2, 3 * EPAISSEUR, mode=Mode.SUBTRACT)\n\n        # Taraudages M3, perpendiculaires à la face avant, jusqu'à 1 mm au-delà du fond.\n        fx, fy = _sur_fond(0.0)\n        profondeur = (ARETE[0] - fx) * NORMALE[0] + (ARETE[1] - fy) * NORMALE[1]\n        for le_long in (ARETE_VIS + DIAMETRE_TROU_ORIGINE / 2, ARETE_VIS + DIAMETRE_TROU_ORIGINE / 2 + ENTRAXE_VIS):\n            x = ARETE[0] - le_long * DIRECTION[0] + 2.0 * NORMALE[0]\n            y = ARETE[1] - le_long * DIRECTION[1] + 2.0 * NORMALE[1]\n            plan_vis = Plane(origin=(x, y, EPAISSEUR / 2), x_dir=(0, 0, 1), z_dir=(-NORMALE[0], -NORMALE[1], 0))\n            with BuildSketch(plan_vis):\n                Circle(DIAMETRE_TARAUDAGE / 2)\n            extrude(amount=2.0 + profondeur + 1.0, mode=Mode.SUBTRACT)\n    return detente.part\n",
+   "cotes": [
+    {
+     "nom": "MATERIAU",
+     "ligne": 37,
+     "texte": "\"PETG\"",
+     "litterale": false
+    },
+    {
+     "nom": "EPAISSEUR",
+     "ligne": 40,
+     "texte": "6.8",
+     "litterale": true
+    },
+    {
+     "nom": "LONGUEUR",
+     "ligne": 41,
+     "texte": "50.2",
+     "litterale": true
+    },
+    {
+     "nom": "HAUTEUR",
+     "ligne": 42,
+     "texte": "44.3",
+     "litterale": true
+    },
+    {
+     "nom": "DIAMETRE_BOSSAGE",
+     "ligne": 45,
+     "texte": "9.0",
+     "litterale": true
+    },
+    {
+     "nom": "SAILLIE_BOSSAGE",
+     "ligne": 46,
+     "texte": "(10.2 - EPAISSEUR) / 2",
+     "litterale": false
+    },
+    {
+     "nom": "DIAMETRE_ALESAGE",
+     "ligne": 47,
+     "texte": "3.5",
+     "litterale": true
+    },
+    {
+     "nom": "EPAISSEUR_GACHETTE",
+     "ligne": 51,
+     "texte": "3.4",
+     "litterale": true
+    },
+    {
+     "nom": "LARGEUR_FENTE",
+     "ligne": 52,
+     "texte": "EPAISSEUR_GACHETTE + jeu(MATERIAU, \"glissant\")",
+     "litterale": false
+    },
+    {
+     "nom": "PROFONDEUR_FENTE",
+     "ligne": 53,
+     "texte": "7.5",
+     "litterale": true
+    },
+    {
+     "nom": "DIAMETRE_TARAUDAGE",
+     "ligne": 56,
+     "texte": "2.5",
+     "litterale": true
+    },
+    {
+     "nom": "ENTRAXE_VIS",
+     "ligne": 57,
+     "texte": "6.0",
+     "litterale": true
+    },
+    {
+     "nom": "ARETE_VIS",
+     "ligne": 58,
+     "texte": "3.4",
+     "litterale": true
+    },
+    {
+     "nom": "DIAMETRE_TROU_ORIGINE",
+     "ligne": 59,
+     "texte": "2.4",
+     "litterale": true
+    },
+    {
+     "nom": "TETON_DIAMETRE",
+     "ligne": 62,
+     "texte": "3.4",
+     "litterale": true
+    },
+    {
+     "nom": "TETON_SAILLIE",
+     "ligne": 63,
+     "texte": "2.6",
+     "litterale": true
+    },
+    {
+     "nom": "PIVOT_PHOTO",
+     "ligne": 66,
+     "texte": "(12.5, 41.9)",
+     "litterale": false
+    },
+    {
+     "nom": "DOS_BAS",
+     "ligne": 67,
+     "texte": "(4.1, 26.45)",
+     "litterale": false
+    },
+    {
+     "nom": "CRAN_HAUT",
+     "ligne": 68,
+     "texte": "(12.5, 24.4)",
+     "litterale": false
+    },
+    {
+     "nom": "ENCOCHE_HAUT",
+     "ligne": 69,
+     "texte": "(15.3, 18.3)",
+     "litterale": false
+    },
+    {
+     "nom": "FACE_AVANT",
+     "ligne": 70,
+     "texte": "((25.4, 35.9), (23.0, 21.25))",
+     "litterale": false
+    },
+    {
+     "nom": "BORD_ENCOCHE_X",
+     "ligne": 71,
+     "texte": "16.9",
+     "litterale": true
+    },
+    {
+     "nom": "TETON_Y_PHOTO",
+     "ligne": 72,
+     "texte": "14.15",
+     "litterale": true
+    },
+    {
+     "nom": "DEBUT_CONTOUR",
+     "ligne": 73,
+     "texte": "[  # sens horaire depuis le bas du crochet, jusqu'au haut de l'encoche\n    (0.0, 5.8), (0.0, 12.5), (4.5, 12.5), (4.5, 8.5),  # crochet\n    (14.6, 8.5), (BORD_ENCOCHE_X, 11.2),  # bras, pan vers l'encoche\n    (BORD_ENCOCHE_X, 15.8), ENCOCHE_HAUT,  # encoche\n]",
+     "litterale": false
+    },
+    {
+     "nom": "LAME",
+     "ligne": 78,
+     "texte": "[  # intérieur de la lame, bout arrondi, dessous : une seule courbe\n    (23.0, 21.25), (25.0, 18.0), (28.0, 14.0), (31.0, 10.5), (34.0, 8.0), (37.0, 6.5),\n    (40.5, 5.6), (45.0, 5.5), (49.0, 6.25), (51.2, 5.6), (51.9, 4.5), (51.2, 3.5),\n    (47.0, 2.25), (42.0, 1.25), (37.0, 0.9), (32.0, 1.4), (28.0, 3.0), (25.0, 4.5),\n    (21.5, 5.1), (19.9, 4.4), (16.9, 2.8), (14.6, 1.1), (13.0, 0.1),\n]",
+     "litterale": false
+    },
+    {
+     "nom": "CONTOUR_PIED",
+     "ligne": 84,
+     "texte": "[  # petit pied sous le bras, retour au crochet\n    (13.0, 0.1), (9.9, 0.1), (9.9, 1.8), (7.1, 1.8), (7.1, 5.8), (0.0, 5.8),\n]",
+     "litterale": false
+    },
+    {
+     "nom": "ECHELLE_X",
+     "ligne": 91,
+     "texte": "LONGUEUR / X_MAX_PHOTO",
+     "litterale": false
+    },
+    {
+     "nom": "ECHELLE_Y",
+     "ligne": 92,
+     "texte": "(HAUTEUR - DIAMETRE_BOSSAGE / 2) / (PIVOT_PHOTO[1] - Y_MIN_PHOTO)",
+     "litterale": false
+    }
+   ],
+   "reecritures": []
+  }
+ ]
+}

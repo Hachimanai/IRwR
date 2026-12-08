@@ -86,7 +86,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commandes::atelier,
             commandes::generer,
-            commandes::arreter
+            commandes::arreter,
+            commandes::ecrire_cote
         ])
         .setup(move |app| {
             let reglage = commandes::Reglage {

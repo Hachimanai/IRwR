@@ -10,6 +10,7 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-atelier",
     "allow-generer",
     "allow-arreter",
+    "allow-ecrire-cote",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];

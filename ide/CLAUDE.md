@@ -13,7 +13,7 @@ contredire ces règles.
 | --- | --- |
 | `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`) |
 | `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; arrête les runs à la fermeture |
-| `src/commandes.rs` | commandes `atelier`, `generer` et `arreter`, événement `affichage`, portée du protocole asset, fils de surveillance et des runs |
+| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter` et `ecrire_cote`, événement `affichage` (cotes de chaque pièce comprises), portée du protocole asset, fils de surveillance et des runs |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
@@ -118,7 +118,14 @@ contredire ces règles.
   - l'écriture est vérifiée : si le fichier a changé depuis sa lecture, refus « modifié
     ailleurs », sans écraser ;
   - une valeur identique n'écrit rien ;
-  - les cotes calculées s'affichent en lecture seule.
+  - les cotes calculées s'affichent en lecture seule ;
+  - la tête s'arrête au premier `def`, `class` ou décorateur de niveau module ; la règle est
+    tenue des deux côtés par `tests/fixtures/contrat/cotes.json` (`cargo test` et
+    `tests/test_cotes.py`, contre `ast`) ;
+  - `ecrire_cote` ne reçoit ni chemin ni fichier : la source vient de l'inventaire, refusée si
+    c'est un lien symbolique ou si la pièce a deux sources. Écriture dans `.piece.py.cote` du
+    même dossier, aux droits de l'original, relecture de l'empreinte, puis renommage ; la
+    surveillance ignore ce temporaire.
 - **Noms en français**, comme le Python du dépôt (`inventaire`, `etat`, `cotes`, `runs`).
 
 ## Vérifier avant de conclure

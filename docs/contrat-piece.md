@@ -9,6 +9,8 @@
 - Une pièce = un seul solide. Un assemblage s'écrit en plusieurs pièces.
 - `<nom>` : minuscules, chiffres et `_`, en commençant par une lettre.
 - Les cotes se nomment en constantes en tête de fichier, jamais en dur dans la géométrie.
+  Seules les constantes avant le premier `def` sont éditables dans l'IDE, et seulement
+  `NOM = nombre` sur une ligne ; une expression y reste en lecture seule.
 - Les briques communes viennent de `commun/` : `visserie` (perçages M2 à M5, passage et
   lamage), `jeux` (ajustements par matériau), `imprimante` (volumes).
 - Filetages et quincaillerie, filière build123d seulement : `bd_warehouse` (installé).

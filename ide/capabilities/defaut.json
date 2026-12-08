@@ -1,12 +1,13 @@
 {
   "identifier": "defaut",
-  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer et Arrêter.",
+  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer, Arrêter et écriture vérifiée d'une cote.",
   "local": true,
   "windows": ["main"],
   "permissions": [
     "allow-atelier",
     "allow-generer",
     "allow-arreter",
+    "allow-ecrire-cote",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
