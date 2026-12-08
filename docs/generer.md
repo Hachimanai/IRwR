@@ -43,9 +43,11 @@ filières sortent avant : code 2, aucun de ces fichiers.
   au `.log` du premier : le `.log` ne s'ouvre qu'une fois le verrou pris. Arrêté pendant
   l'attente, il sort en 130 sans rien écrire.
 - **Lire l'état.** `out/<nom>.json` s'écrit d'un coup (fichier temporaire puis renommage) : on
-  ne lit jamais un fichier à moitié écrit. Un `kill -9` laisse « en cours » sur disque et le
-  verrou libre : « en cours » avec un verrou libre veut dire run interrompu. Un lecteur sonde le
-  verrou sans le prendre longtemps (`flock` non bloquant).
+  ne lit jamais un fichier à moitié écrit. Il est toujours en UTF-8 : un texte qui n'y entre pas
+  (chemin ou variable d'environnement hors UTF-8) s'y écrit « ? », et `\udcff` dans le `.log`.
+  Un `kill -9` laisse « en cours » sur disque et le verrou libre : « en cours » avec un verrou
+  libre veut dire run interrompu. Un lecteur sonde le verrou sans le prendre longtemps (`flock`
+  non bloquant).
 - **Limite du `.log`.** Seul ce qui passe par `sys.stdout` et `sys.stderr` de Python y est
   recopié. Ce qu'écrit directement le code C (OCCT, sous build123d) va au terminal seulement.
   La sortie de Blender, elle, est captée et résumée par `generer` en cas d'échec. Un terminal

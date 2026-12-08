@@ -6,6 +6,7 @@ doit produire la même forme.
 
 import builtins
 import hashlib
+import io
 import json
 import os
 import select
@@ -21,6 +22,7 @@ import pytest
 from atelier import dependances, generer
 from atelier.generer import NOM, main
 from atelier.rendu import VUES
+from tests.conftest import Depot
 
 DEPOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).with_name("fixtures") / "contrat"
@@ -253,6 +255,67 @@ def test_terminal_ferme_l_etat_final_s_ecrit(depot, monkeypatch):
     assert (etat["etat"], etat["code"]) == ("ÉCHEC", 1)
     assert "cote negative" in depot.log("casse")
     assert depot.verrou_libre("casse")
+
+
+def stderr_tolerant(monkeypatch):
+    """Le stderr d'un vrai processus : il écrit un texte hors UTF-8 en `\\udcff` au lieu de lever.
+    Posé dans le test : la capture de pytest remet son propre stderr avant l'appel."""
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="backslashreplace"))
+
+
+def test_texte_hors_utf8_l_etat_final_s_ecrit(tmp_path, monkeypatch):
+    stderr_tolerant(monkeypatch)
+    depot = Depot(tmp_path / os.fsdecode(b"d\xff"))  # le message d'ÉCHEC cite ce chemin
+    depot.ecrire("casse", "def construire():\n    raise RuntimeError('cote negative')\n")
+    assert depot.generer("casse") == 1
+    brut = (depot.out / "casse.json").read_bytes()
+    assert b"\\udc" not in brut  # ni surrogat échappé, refusé par un lecteur JSON strict
+    etat = json.loads(brut.decode("utf-8"))
+    assert_comme_l_exemple(etat, "echec_exception")
+    assert not (depot.out / "casse.json.tmp").exists()
+
+
+def test_texte_hors_utf8_de_la_piece_dans_le_log(depot, monkeypatch):
+    stderr_tolerant(monkeypatch)
+    depot.ecrire("bavarde", "import sys\nfrom build123d import Box\n\ndef construire():\n"
+                            "    sys.stderr.write('x\\udcffy\\n')\n    return Box(10, 10, 10)\n")
+    assert depot.generer("bavarde") == 0
+    assert "x\\udcffy" in depot.log("bavarde")
+
+
+def test_writelines_recopie_dans_le_log(depot):
+    depot.ecrire("bavarde", "import sys\nfrom build123d import Box\n\ndef construire():\n"
+                            "    sys.stdout.writelines(['ligne une\\n', 'ligne deux\\n'])\n    return Box(10, 10, 10)\n")
+    depot.generer("bavarde")
+    assert "ligne une\nligne deux\n" in depot.log("bavarde")
+
+
+def test_source_disparue_pendant_l_attente_du_verrou(depot, monkeypatch):
+    run = generer._run
+
+    def apres_l_attente(nom, chemin, racine, base):
+        chemin.unlink()
+        return run(nom, chemin, racine, base)
+
+    monkeypatch.setattr(generer, "_run", apres_l_attente)
+    depot.boite("partie")
+    assert depot.generer("partie") == 1
+    etat = depot.etat("partie")
+    assert (etat["etat"], etat["code"], etat["empreintes"]) == ("ÉCHEC", 1, {})
+    assert etat.keys() == exemple("echec_exception").keys() and etat["message"]
+    assert depot.verrou_libre("partie")
+
+
+def test_interruption_efface_le_message_d_un_echec(depot, monkeypatch):
+    def echec_puis_signal(nom, chemin, racine, dossier, etat):
+        generer._echec(etat, "rien n'est exporté")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(generer, "_generer", echec_puis_signal)
+    depot.boite("alpha")
+    assert depot.generer("alpha") == 130
+    assert_comme_l_exemple(depot.etat("alpha"), "interrompu")
+    assert depot.etat("alpha")["message"] is None
 
 
 def test_log_recopie_stdout_et_stderr(depot, capsys):

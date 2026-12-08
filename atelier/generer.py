@@ -286,10 +286,12 @@ def _directions() -> dict:
 
 def _ecrire_etat(base: Path, nom: str, etat: dict) -> None:
     """Écrit `base/<nom>.json` d'un coup (fichier temporaire puis renommage) : un lecteur ne voit
-    jamais un fichier à moitié écrit."""
+    jamais un fichier à moitié écrit. Un texte hors UTF-8 (chemin, variable d'environnement) y
+    devient « ? » : le fichier reste du JSON en UTF-8 strict."""
     document = {**etat, "fichiers": [f.relative_to(base).as_posix() for f in etat["fichiers"]]}
     temporaire = base / f"{nom}.json.tmp"
-    temporaire.write_text(json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    texte = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    temporaire.write_text(texte, encoding="utf-8", errors="replace")
     os.replace(temporaire, base / f"{nom}.json")
 
 
