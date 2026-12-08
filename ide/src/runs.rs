@@ -353,7 +353,7 @@ struct Voulu {
 enum Blocage {
     /// Un autre run de l'appli tourne : un seul à la fois.
     File,
-    /// Verrou tenu par un run externe à cette sonde ; la suivante attend `SONDE`.
+    /// Verrou tenu par un run externe à la dernière sonde ; porte l'instant de la suivante.
     Verrou(Instant),
 }
 
@@ -432,16 +432,19 @@ impl Runs {
         };
         let suivi = self.pieces.entry(nom.to_owned()).or_default();
         suivi.erreur = None;
-        // Derrière un terminal, la demande reste en attente jusqu'à la prochaine sonde.
         if matches!(suivi.bloque, Some(Blocage::File)) {
             suivi.bloque = None;
         }
         // Sans run de l'appli, un verrou tenu est celui d'un terminal : l'écran montre l'attente
-        // dès la demande, sans attendre la sonde suivante.
-        if suivi.run.is_none()
-            && etat::sonder_verrou(&self.sortie.join(format!("{nom}.lock"))) == Verrou::Tenu
-        {
-            suivi.bloque = Some(Blocage::Verrou(maintenant));
+        // dès la demande. La sonde suivante tombe à l'échéance, ou `SONDE` plus tard.
+        if suivi.run.is_none() {
+            let prochaine = if echeance > maintenant {
+                echeance
+            } else {
+                maintenant + SONDE
+            };
+            suivi.bloque =
+                (sonder(&self.sortie, nom) == Verrou::Tenu).then_some(Blocage::Verrou(prochaine));
         }
         let relance = match &mut suivi.run {
             Some(run) if run.sigterm.is_none() && declencheur == Declencheur::Bouton => return,
@@ -563,13 +566,13 @@ impl Runs {
                 suivi.bloque = Some(Blocage::File);
                 continue;
             }
-            if let Some(Blocage::Verrou(sonde)) = suivi.bloque
-                && maintenant < sonde + SONDE
+            if let Some(Blocage::Verrou(prochaine)) = suivi.bloque
+                && maintenant < prochaine
             {
                 continue;
             }
-            if etat::sonder_verrou(&self.sortie.join(format!("{nom}.lock"))) == Verrou::Tenu {
-                suivi.bloque = Some(Blocage::Verrou(maintenant));
+            if sonder(&self.sortie, &nom) == Verrou::Tenu {
+                suivi.bloque = Some(Blocage::Verrou(maintenant + SONDE));
                 continue;
             }
             let Some(voulu) = suivi.voulu.take() else {
@@ -616,7 +619,7 @@ impl Runs {
                         .as_ref()
                         .filter(|_| s.externe.is_none())
                         .map(|v| match s.bloque {
-                            Some(Blocage::Verrou(sonde)) => v.echeance.max(sonde + SONDE),
+                            Some(Blocage::Verrou(prochaine)) => v.echeance.max(prochaine),
                             Some(Blocage::File) | None => v.echeance,
                         });
                 voulu
@@ -738,6 +741,11 @@ impl Runs {
     }
 }
 
+/// Le verrou `out/<nom>.lock` de la pièce, sondé sans le prendre.
+fn sonder(sortie: &Path, nom: &str) -> Verrou {
+    etat::sonder_verrou(&sortie.join(format!("{nom}.lock")))
+}
+
 /// Vrai si `out/<nom>.json` a été écrit par le run de ce groupe.
 fn etat_de_ce_run(sortie: &Path, nom: &str, groupe: i32) -> bool {
     fs::read(sortie.join(format!("{nom}.json")))
@@ -755,7 +763,7 @@ fn groupe_externe(
     groupe_de_l_appli: i32,
 ) -> Result<i32, RefusDArret> {
     let avant = etat::lire(racine, sortie, nom);
-    let verrou = etat::sonder_verrou(&sortie.join(format!("{nom}.lock")));
+    let verrou = sonder(sortie, nom);
     let groupe = groupe_a_signaler(&avant, verrou, groupe_de_l_appli)?;
     match groupe_a_signaler(&etat::lire(racine, sortie, nom), verrou, groupe_de_l_appli) {
         Ok(relu) if relu == groupe => Ok(groupe),
@@ -918,6 +926,33 @@ mod tests {
             runs.file().erreur("exemple"),
             None,
             "une demande efface l'erreur"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn la_demande_sonde_le_verrou_et_la_sonde_suivante_tombe_a_l_echeance() {
+        let racine = dossier_jetable("sonde-a-la-demande");
+        fs::create_dir_all(racine.join("out")).unwrap();
+        let verrou = fs::File::create(racine.join("out/exemple.lock")).unwrap();
+        verrou.lock().unwrap();
+        let mut runs = Runs::new(&racine, Commande::generer());
+        let maintenant = Instant::now();
+        runs.demander("exemple", Declencheur::Enregistrement, maintenant);
+        assert_eq!(runs.file().demande("exemple"), Some(Demande::EnAttente));
+        assert_eq!(
+            runs.prochain_tour(maintenant),
+            Some(ATTENTE),
+            "sonde à l'échéance"
+        );
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        assert_eq!(runs.prochain_tour(maintenant), Some(SONDE));
+        verrou.unlock().unwrap();
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        assert_eq!(
+            runs.file().demande("exemple"),
+            Some(Demande::Lance),
+            "verrou libre : l'attente tombe"
         );
         fs::remove_dir_all(racine).unwrap();
     }

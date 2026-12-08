@@ -437,18 +437,24 @@ fn derriere_un_run_externe_un_seul_run_attend() {
 fn une_demande_derriere_un_terminal_s_affiche_en_attente_des_la_demande() {
     let racine = depot("attente-immediate");
     let mut externe = run_externe(&racine, "exemple", false);
-    let mut runs = Runs::new(&racine, faux(&racine, false));
     let vu = |runs: &Runs| {
         let (lu, verrou) = lire(&racine, "exemple");
         let vu = affichage(&lu, verrou, runs.file().demande("exemple"));
         (vu.etat, vu.detail)
     };
     let attendu = (EtatAffiche::EnAttente, Some("terminal".to_owned()));
-    // Sans aucun tour des runs : la sonde se fait à la demande.
-    for declencheur in [Declencheur::Enregistrement, Declencheur::Bouton] {
+    // Sans aucun tour des runs : la sonde se fait à la demande, quel que soit le déclencheur.
+    for declencheur in [
+        Declencheur::Bouton,
+        Declencheur::Enregistrement,
+        Declencheur::Dependance,
+    ] {
+        let mut runs = Runs::new(&racine, faux(&racine, false));
         runs.demander("exemple", declencheur, Instant::now());
         assert_eq!(vu(&runs), attendu, "{declencheur}");
     }
+    let mut runs = Runs::new(&racine, faux(&racine, false));
+    runs.demander("exemple", Declencheur::Bouton, Instant::now());
     assert_eq!(lances(&racine, "exemple").len(), 1, "rien de lancé");
     suite(&racine, "exemple");
     assert_eq!(externe.wait().unwrap().code(), Some(0));
