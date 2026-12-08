@@ -1,0 +1,7 @@
+{
+  "identifier": "defaut",
+  "description": "Fenêtre principale : aucune permission tant qu'aucune commande n'est exposée.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": []
+}

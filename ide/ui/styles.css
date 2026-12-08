@@ -1,0 +1,120 @@
+/* Jetons : recopiés de ide/DESIGN.md, leur seule source. */
+:root {
+  --fond: #15171a;
+  --panneau: #1b1e22;
+  --bordure: #2c3036;
+  --texte: #e6e3dc;
+  --secondaire: #a3a7ad;
+  --action: #f0a64a;
+  --sur-action: #15171a;
+  --ok: #8fd6b0;
+  --avert: #e8cf6a;
+  --echec: #ef7a72;
+  --cours: #a3a7ad;
+  --selection: rgb(240 166 74 / 30%);
+  --police: "Inter", system-ui, sans-serif;
+  --police-mono: "JetBrains Mono", ui-monospace, monospace;
+  --taille-etat: 16px;
+  --taille-texte: 14px;
+  --taille-meta: 12px;
+  --focus-epaisseur: 2px;
+  --focus-decalage: 2px;
+  --grise: 0.55;
+  --fondu: 150ms;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("fonts/Inter-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url("fonts/Inter-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+html {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bordure) transparent;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--fond);
+  color: var(--texte);
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  caret-color: var(--action);
+}
+
+::selection {
+  background: var(--selection);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--bordure);
+}
+
+:focus-visible {
+  outline: var(--focus-epaisseur) solid var(--action);
+  outline-offset: var(--focus-decalage);
+}
+
+.chiffres {
+  font-family: var(--police-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.grise {
+  opacity: var(--grise);
+}
+
+.vue {
+  transition: opacity var(--fondu) ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vue {
+    transition: none;
+  }
+}
+
+.entete {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--bordure);
+  background: var(--panneau);
+}
+
+.titre {
+  margin: 0;
+  padding: 12px 0;
+  font-size: var(--taille-etat);
+  font-weight: 600;
+}

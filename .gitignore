@@ -5,3 +5,5 @@ __pycache__/
 .gstack/
 result.json
 *.3mf
+ide/target/
+ide/gen/
