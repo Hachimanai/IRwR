@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// Racine du dépôt : premier ancêtre de `depart` (lui compris) qui contient `pieces/` et
-/// `atelier/generer.py`.
+/// `atelier/generer.py`. `depart` est un chemin absolu, comme le dossier courant.
 pub fn racine_du_depot(depart: &Path) -> Option<PathBuf> {
     depart
         .ancestors()

@@ -99,32 +99,107 @@ fn le_calcul_retrouve_les_valeurs_connues() {
     assert!((contraste("#ef7a72", "#1b1e22") - 6.13).abs() < 0.01);
 }
 
-#[test]
-fn hors_de_root_l_ecran_n_emploie_que_des_variables() {
-    let fin_root = STYLES.find(":root {").unwrap();
-    let reste = &STYLES[fin_root..];
-    let reste = &reste[reste.find('}').unwrap()..];
-    let mut dans_font_face = false;
-    for ligne in reste.lines().map(str::trim) {
-        if ligne.starts_with("@font-face") {
-            dans_font_face = true;
-        }
-        if ligne == "}" {
-            dans_font_face = false;
-        }
-        assert!(!ligne.contains('#'), "couleur littérale : {ligne}");
-        assert!(!ligne.contains("rgb"), "couleur littérale : {ligne}");
-        let litterale = |propriete: &str| {
-            ligne
-                .strip_prefix(propriete)
-                .map(|valeur| valeur.trim().trim_end_matches(';'))
-                .is_some_and(|valeur| !valeur.starts_with("var(") && valeur != "transparent")
+/// Mots admis dans la valeur d'une propriété de couleur ou de police, hors `var(--…)`.
+const MOTS_ADMIS: &[&str] = &["solid", "none", "transparent", "inherit", "currentcolor"];
+
+/// Déclarations `(propriété, valeur)` hors de `:root` et des `@font-face`, commentaires ôtés.
+fn declarations_hors_root() -> Vec<(String, String)> {
+    let mut texte = STYLES.to_owned();
+    while let Some(debut) = texte.find("/*") {
+        let fin = texte[debut..].find("*/").expect("commentaire non fermé") + debut + 2;
+        texte.replace_range(debut..fin, "");
+    }
+    let mut declarations = Vec::new();
+    for bloc in texte.split('}') {
+        let Some((selecteur, corps)) = bloc.rsplit_once('{') else {
+            continue;
         };
-        assert!(!litterale("font-size:"), "taille littérale : {ligne}");
-        assert!(!litterale("color:"), "couleur littérale : {ligne}");
-        assert!(!litterale("background:"), "couleur littérale : {ligne}");
-        if !dans_font_face {
-            assert!(!litterale("font-family:"), "police littérale : {ligne}");
+        if selecteur.contains(":root") || selecteur.contains("@font-face") {
+            continue;
+        }
+        for declaration in corps.split(';') {
+            if let Some((propriete, valeur)) = declaration.split_once(':') {
+                declarations.push((
+                    propriete.trim().to_lowercase(),
+                    valeur.trim().to_lowercase(),
+                ));
+            }
         }
     }
+    declarations
+}
+
+/// Propriété qui porte une couleur ou une police.
+fn porte_un_jeton(propriete: &str) -> bool {
+    [
+        "background",
+        "border",
+        "outline",
+        "box-shadow",
+        "fill",
+        "stroke",
+        "text-decoration",
+    ]
+    .iter()
+    .any(|prefixe| propriete.starts_with(prefixe))
+        || propriete.ends_with("color")
+        || ["font", "font-family", "font-size"].contains(&propriete)
+}
+
+/// Mot de la valeur qui n'est ni une variable, ni un mot admis, ni une longueur.
+fn mot_litteral(valeur: &str) -> Option<String> {
+    let mut reste = valeur.to_owned();
+    while let Some(debut) = reste.find("var(") {
+        let fin = reste[debut..].find(')').expect("var( non fermé") + debut + 1;
+        reste.replace_range(debut..fin, " ");
+    }
+    reste
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|mot| !mot.is_empty())
+        .find(|mot| {
+            let longueur = mot.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+            !longueur && !MOTS_ADMIS.contains(mot)
+        })
+        .map(str::to_owned)
+}
+
+#[test]
+fn hors_de_root_l_ecran_n_emploie_que_des_variables() {
+    let declarations = declarations_hors_root();
+    assert!(declarations.len() > 10, "feuille de style mal lue");
+    for (propriete, valeur) in declarations {
+        if porte_un_jeton(&propriete) {
+            assert_eq!(
+                mot_litteral(&valeur),
+                None,
+                "{propriete}: {valeur} : passer par une variable de DESIGN.md"
+            );
+        }
+    }
+}
+
+#[test]
+fn le_garde_fou_voit_les_litteraux() {
+    for valeur in [
+        "red",
+        "#fff",
+        "rgb(0 0 0)",
+        "1px solid black",
+        "14px arial",
+        "hsl(0 0% 0%)",
+    ] {
+        assert!(mot_litteral(valeur).is_some(), "{valeur} non vu");
+    }
+    for valeur in [
+        "var(--fond)",
+        "var(--focus-epaisseur) solid var(--action)",
+        "transparent",
+        "1px solid var(--bordure)",
+    ] {
+        assert_eq!(mot_litteral(valeur), None, "{valeur}");
+    }
+    assert!(porte_un_jeton("scrollbar-color"));
+    assert!(porte_un_jeton("background-color"));
+    assert!(porte_un_jeton("font"));
+    assert!(!porte_un_jeton("font-weight"));
 }

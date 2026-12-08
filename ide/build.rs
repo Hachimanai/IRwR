@@ -1,5 +1,6 @@
-// Déclare les commandes de l'appli : une commande absente de cette liste n'est pas appelable,
-// et une commande listée ne l'est que par la permission `allow-<commande>` d'une capability.
+// Commandes de l'appli : une commande listée n'est appelable que par la permission
+// `allow-<commande>` d'une capability. Vide, la liste ne filtre rien : toute commande écrite
+// doit y figurer (tests/configuration.rs).
 const COMMANDES: &[&str] = &[];
 
 fn main() {

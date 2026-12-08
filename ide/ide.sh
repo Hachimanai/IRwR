@@ -6,6 +6,9 @@ set -eu
 
 cd "$(dirname "$0")"
 
+# Même recherche que init.sh : $CARGO, sinon cargo dans le PATH.
+cargo=${CARGO:-cargo}
+
 case "${1:-}" in
     "") essai=0 ;;
     --test) essai=1 ;;
@@ -15,14 +18,19 @@ case "${1:-}" in
         ;;
 esac
 
-cargo build --locked
-cargo test --locked
+if ! command -v "$cargo" >/dev/null 2>&1; then
+    echo "ide : cargo introuvable (CARGO=${CARGO:-non défini}) : l'installer, voir docs/postes.md" >&2
+    exit 1
+fi
+
+"$cargo" build --locked
+"$cargo" test --locked
 
 if [ "$essai" -eq 1 ]; then
-    cargo fmt --check
-    cargo clippy --locked --all-targets -- -D warnings
+    "$cargo" fmt --check
+    "$cargo" clippy --locked --all-targets -- -D warnings
     echo "ide : construit, testé, formaté, sans avertissement clippy"
     exit 0
 fi
 
-exec ./target/debug/ide
+exec "$cargo" run --locked --quiet
