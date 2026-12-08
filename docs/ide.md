@@ -49,6 +49,8 @@ Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli 
 | `etat` | lecture de `out/<nom>.json` ; « périmé » quand une empreinte diffère du fichier actuel |
 | `runs` | lancement de `generer` en groupe de processus, annulation, file par pièce |
 | `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` |
+| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de la file des runs |
+| `preferences` | dernière pièce affichée et choix d'affichage, dans `~/.config` ; illisibles, les défauts |
 
 ## États à l'écran
 
