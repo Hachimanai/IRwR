@@ -26,10 +26,11 @@ retenue). Plan et décisions des revues du 2026-12-08 :
   Claude (Konsole) ─► uv run generer <nom> ◄──┴── appli (runs)
                           │
           verrou out/<nom>.lock ─ un second run attend
-          out/<nom>.json « en cours », avec les empreintes de la source et des dépendances
+          out/<nom>.json « en cours », avec l'empreinte de la source seule
           sortie recopiée dans out/<nom>.log
           out/<nom>/ vidé puis rempli : PNG, STL, STEP ou .blend
-          out/<nom>.json final, par renommage, puis verrou relâché
+          out/<nom>.json final (empreintes de la source et des dépendances), par renommage,
+          puis verrou relâché
                           │
   appli : surveillance ─► etat ─► écran
           cotes ─► pieces/<nom>/piece.py (écriture vérifiée)

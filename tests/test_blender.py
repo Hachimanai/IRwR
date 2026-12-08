@@ -107,18 +107,19 @@ def test_etat_d_un_run_blender_en_echec(depot, faux_blender, reponse, code, extr
     assert extrait in (depot.racine / "out" / "vase.log").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("reponse", [{"mesures": CUBE}, {"erreur": "Traceback ...\nSyntaxError: jeux.py\n"}])
+@pytest.mark.parametrize("reponse", [
+    {"mesures": CUBE},
+    {"erreur": "Traceback ...\nSyntaxError: jeux.py\n"},
+    {"erreur_usage": "scene.py doit exposer une fonction construire()"},
+])
 def test_dependances_rendues_par_blender(depot, faux_blender, reponse):
-    commun = depot.commun()
-    tiers = depot.racine / ".venv" / "tiers.py"
-    tiers.parent.mkdir()
-    tiers.write_text("", encoding="utf-8")
-    scene = depot.racine / "pieces" / "vase" / "scene.py"
-    vus = [commun / "jeux.py", tiers, scene, depot.racine / "atelier" / "absent.py"]
-    depot.scene("vase", reponse | {"dependances": [str(f) for f in vus]})
+    racine = depot.racine
+    scene = racine / "pieces" / "vase" / "scene.py"
+    vus = {racine / "commun" / "jeux.py": "a" * 64, racine / ".venv" / "tiers.py": "b" * 64,
+           scene: "c" * 64, racine / "atelier" / "dependances.py": "d" * 64}
+    depot.scene("vase", reponse | {"dependances": {str(f): s for f, s in vus.items()}})
     depot.generer("vase")
-    sha = hashlib.sha256((commun / "jeux.py").read_bytes()).hexdigest()
-    assert list(depot.etat("vase")["empreintes"].items())[1:] == [("commun/jeux.py", sha)]
+    assert list(depot.etat("vase")["empreintes"].items())[1:] == [("commun/jeux.py", "a" * 64)]
 
 
 def test_maillage_ouvert_rien_n_est_exporte(depot, faux_blender, capsys):
@@ -319,3 +320,14 @@ def test_reel_dependances_d_une_scene(depot, capsys, casse):
     assert etat["empreintes"]["commun/jeux.py"] == hashlib.sha256((commun / "jeux.py").read_bytes()).hexdigest()
     if casse:
         assert "SyntaxError" in depot.log("cube")
+
+
+@REEL
+def test_reel_sys_exit_dans_une_scene_garde_les_dependances(depot, capsys):
+    depot.commun()
+    depot.scene("cube", source="import sys\nfrom commun.jeux import jeu\n\ndef construire():\n    sys.exit(3)\n")
+    assert depot.generer("cube") == 1
+    etat = depot.etat("cube")
+    assert etat["message"].endswith("a levé une exception")
+    assert "commun/jeux.py" in etat["empreintes"]
+    assert "SystemExit" in depot.log("cube")

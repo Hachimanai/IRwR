@@ -152,21 +152,17 @@ def _charger(chemin: Path):
     return getattr(module, "construire", None)
 
 
-def _empreinte(chemin: Path) -> str:
-    return hashlib.sha256(chemin.read_bytes()).hexdigest()
-
-
-def _noter_dependances(etat: dict, racine: Path, chemin: Path, charges) -> None:
-    """Ajoute aux empreintes les fichiers chargés sous `pieces/` et `commun/`, hors la source."""
+def _noter_dependances(etat: dict, racine: Path, chemin: Path, charges: dict[str, str]) -> None:
+    """Ajoute aux empreintes celles des fichiers chargés sous `pieces/` et `commun/`, hors la source,
+    prises à l'import (`atelier/dependances.py`)."""
     racine, source = racine.resolve(), chemin.resolve()
     dependances = {}
-    for fichier in map(Path, charges):
-        fichier = fichier.resolve()
-        if fichier == source or not fichier.is_relative_to(racine) or not fichier.is_file():
-            continue
-        relatif = fichier.relative_to(racine)
-        if relatif.parts[0] in DOSSIERS_DEPENDANCES:
-            dependances[relatif.as_posix()] = _empreinte(fichier)
+    for fichier, somme in charges.items():
+        fichier = Path(fichier).resolve()
+        if fichier != source and fichier.is_relative_to(racine):
+            relatif = fichier.relative_to(racine)
+            if relatif.parts[0] in DOSSIERS_DEPENDANCES:
+                dependances[relatif.as_posix()] = somme
     etat["empreintes"].update(sorted(dependances.items()))
 
 
@@ -329,7 +325,7 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
             sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
             try:
                 source = chemin.relative_to(racine).as_posix()
-                etat["empreintes"] = {source: _empreinte(chemin)}
+                etat["empreintes"] = {source: hashlib.sha256(chemin.read_bytes()).hexdigest()}
                 _ecrire_etat(base, nom, etat)
                 code = _generer(nom, chemin, racine, base / nom, etat)
             except KeyboardInterrupt:
@@ -387,7 +383,7 @@ def _imprimabilite(mesures: dict) -> list:
 
 
 def _generer_build123d(nom: str, chemin: Path, racine: Path, dossier: Path, etat: dict) -> int:
-    charges = set()
+    charges = {}
     try:
         with relever(charges):
             construire = _charger(chemin)
@@ -433,7 +429,7 @@ def _generer_blender(nom: str, chemin: Path, racine: Path, executable: str, doss
             reponse = blender.executer(executable, chemin, _directions(), travail)
         except blender.BlenderEchoue as erreur:
             return _echec(etat, str(erreur))
-        _noter_dependances(etat, racine, chemin, reponse.get("dependances", []))
+        _noter_dependances(etat, racine, chemin, reponse.get("dependances", {}))
         if "erreur_usage" in reponse:
             return _erreur(reponse["erreur_usage"], etat)
         if "erreur" in reponse:

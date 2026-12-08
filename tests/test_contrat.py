@@ -357,20 +357,65 @@ def test_import_echoue_reste_dans_les_dependances(depot):
 def test_releve_garde_pieces_et_commun_hors_la_source(tmp_path):
     racine = tmp_path / "depot"
     source = racine / "pieces" / "cale" / "piece.py"
-    gardes = [racine / "commun" / "jeux.py", racine / "pieces" / "outillage" / "kit.py"]
+    gardes = {racine / "commun" / "jeux.py": "a" * 64, racine / "pieces" / "outillage" / "kit.py": "b" * 64}
     ecartes = [racine / ".venv" / "lib" / "site-packages" / "tiers.py", racine / "atelier" / "outil.py",
-               racine / "piece_seule.py", tmp_path / "ailleurs" / "commun" / "jeux.py"]
-    for fichier in [source, *gardes, *ecartes]:
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        fichier.write_text(fichier.name, encoding="utf-8")
+               racine / "piece_seule.py", tmp_path / "ailleurs" / "commun" / "jeux.py", source]
     etat = {"empreintes": {"pieces/cale/piece.py": "source"}}
-    absent = racine / "pieces" / "outillage" / "absent.py"
-    generer._noter_dependances(etat, racine, source, [str(f) for f in [source, absent, *gardes, *ecartes]])
-    assert etat["empreintes"] == {
-        "pieces/cale/piece.py": "source",
-        "commun/jeux.py": sha(gardes[0]),
-        "pieces/outillage/kit.py": sha(gardes[1]),
-    }
+    generer._noter_dependances(etat, racine, source, {str(f): s for f, s in gardes.items()} | {str(f): "c" * 64 for f in ecartes})
+    assert etat["empreintes"] == {"pieces/cale/piece.py": "source", "commun/jeux.py": "a" * 64, "pieces/outillage/kit.py": "b" * 64}
+
+
+def test_empreinte_prise_a_l_import(depot):
+    # Un fichier enregistré pendant le run : l'état garde l'empreinte de la version exécutée.
+    commun = depot.commun()
+    importe = sha(commun / "jeux.py")
+    depot.ecrire("cale", f"""
+from build123d import Align, Box
+from commun.jeux import jeu
+
+def construire():
+    with open({str(commun / "jeux.py")!r}, "a") as fichier:
+        fichier.write("# enregistré pendant le run\\n")
+    return Box(20, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""")
+    code, etat = generer_a_part(depot, "cale")
+    assert code == 0
+    assert sha(commun / "jeux.py") != importe
+    assert etat["empreintes"]["commun/jeux.py"] == importe
+
+
+def test_sous_module_et_import_relatif_releves(depot):
+    commun = depot.commun()
+    outillage = depot.racine / "pieces" / "outillage"
+    outillage.mkdir(parents=True)
+    (outillage / "mesures.py").write_text("LARGEUR = 20\n", encoding="utf-8")
+    (outillage / "kit.py").write_text("from .mesures import LARGEUR\n", encoding="utf-8")
+    depot.ecrire("cale", """
+from build123d import Align, Box
+from commun import jeux
+from pieces.outillage import kit
+
+def construire():
+    return Box(kit.LARGEUR + jeux.jeu("PLA", "libre"), 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""")
+    code, etat = generer_a_part(depot, "cale")
+    assert code == 0
+    assert list(etat["empreintes"])[1:] == ["commun/__init__.py", "commun/jeux.py",
+                                            "pieces/outillage/kit.py", "pieces/outillage/mesures.py"]
+    assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
+
+
+@pytest.mark.parametrize(("corps", "code", "nom_exemple"), [
+    ("def construir():\n    pass\n", 2, "erreur_usage"),
+    ("def construire():\n    raise KeyboardInterrupt\n", 130, "interrompu"),
+])
+def test_dependances_gardees_sans_piece(depot, corps, code, nom_exemple):
+    commun = depot.commun()
+    depot.ecrire("cale", "from commun.jeux import jeu\n\n" + corps)
+    assert generer_a_part(depot, "cale")[0] == code
+    etat = depot.etat("cale")
+    assert_comme_l_exemple(etat, nom_exemple)
+    assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
 
 
 @pytest.mark.parametrize("corps", ["return Box(10, 10, 10)", "raise RuntimeError('cote negative')"])

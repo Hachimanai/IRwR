@@ -5,23 +5,25 @@ Bibliothèque standard seule : importé par `atelier/generer.py` et, dans Blende
 """
 
 import builtins
+import hashlib
 import importlib.util
 import sys
 import threading
 from contextlib import contextmanager
 
 
-def _origine(nom: str) -> str | None:
-    """Fichier du module `nom` : celui chargé, ou celui qu'un import échoué a tenté, sans rien exécuter."""
+def _origine(nom: str, echoue: bool) -> str | None:
+    """Fichier du module `nom` : celui chargé ou, après un import échoué, celui qu'il a tenté, sans
+    rien exécuter."""
     module = sys.modules.get(nom)
     if module is not None:
         return getattr(module, "__file__", None)
     parent = nom.rpartition(".")[0]
-    if parent and parent not in sys.modules:
+    if not echoue or (parent and parent not in sys.modules):
         return None  # find_spec importerait le parent
     try:
         spec = importlib.util.find_spec(nom)
-    except (ImportError, ValueError):
+    except Exception:  # le relevé ne doit jamais changer l'issue d'un import
         return None
     return spec.origin if spec is not None and spec.has_location else None
 
@@ -38,27 +40,48 @@ def _noms(nom: str, globales: dict | None, depuis, niveau: int) -> list[str]:
     return noms + [f"{absolu}.{x}" for x in depuis or () if x != "*"]
 
 
+def _empreinte(fichier: str) -> str | None:
+    try:
+        with open(fichier, "rb") as flux:
+            return hashlib.sha256(flux.read()).hexdigest()
+    except OSError:
+        return None
+
+
 @contextmanager
-def relever(charges: set[str]):
-    """Note dans `charges` le fichier de chaque module importé pendant le bloc, qu'il soit déjà en
-    cache ou non, import échoué compris. `importlib.import_module` échappe au relevé."""
+def relever(empreintes: dict[str, str]):
+    """Remplit `empreintes` (fichier → sha256) pour chaque module importé pendant le bloc, en cache
+    ou non, import échoué compris. Le fichier est haché quand on le voit importé pour la première
+    fois : l'empreinte décrit le code exécuté. `importlib.import_module` échappe au relevé."""
     importer = builtins.__import__
     occupe = threading.local()  # find_spec importe lui-même : ces imports-là ne se relèvent pas
+    vus = set()  # noms déjà trouvés : un import répété dans une boucle ne coûte qu'un test
 
     def noter(name, globals=None, locals=None, fromlist=(), level=0):
         if getattr(occupe, "oui", False):
             return importer(name, globals, locals, fromlist, level)
+        echoue = True
         try:
-            return importer(name, globals, locals, fromlist, level)
+            module = importer(name, globals, locals, fromlist, level)
+            echoue = False
+            return module
         finally:
             occupe.oui = True
             try:
-                charges.update(f for f in map(_origine, _noms(name, globals, fromlist, level)) if f)
+                for nom in _noms(name, globals, fromlist, level):
+                    if nom in vus:
+                        continue
+                    fichier = _origine(nom, echoue)
+                    if fichier is None:
+                        continue
+                    vus.add(nom)
+                    if fichier not in empreintes and (somme := _empreinte(fichier)) is not None:
+                        empreintes[fichier] = somme
             finally:
                 occupe.oui = False
 
     builtins.__import__ = noter
     try:
-        yield charges
+        yield empreintes
     finally:
         builtins.__import__ = importer

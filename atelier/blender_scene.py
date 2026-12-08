@@ -2,8 +2,9 @@
 
 Appel : blender --background --factory-startup --python atelier/blender_scene.py -- <demande.json>
 
-Ne dépend que de bpy, bmesh, mathutils et de la bibliothèque standard : le Python de Blender
-n'a ni build123d ni Pillow. La demande et la réponse sont des fichiers JSON (voir
+Ne dépend que de bpy, bmesh, mathutils, de la bibliothèque standard et de
+`atelier/dependances.py` (bibliothèque standard seule) : le Python de Blender n'a ni build123d ni
+Pillow. La demande et la réponse sont des fichiers JSON (voir
 `atelier/blender.py`). Toute erreur se rend dans la réponse ; le code de sortie reste 0.
 """
 
@@ -19,7 +20,7 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # l'atelier, pour son module de relevé
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # l'atelier, pour son module de relevé
 from atelier.dependances import relever
 
 VERSION_MIN = (4, 2, 0)  # wm.stl_export remplace l'ancien add-on STL
@@ -199,8 +200,9 @@ def _rendre(objet, maillage, vues: dict, dossier: Path) -> tuple[list[float], di
     return list(centre), rendus
 
 
-def traiter(demande: dict, charges: set[str]) -> dict:
-    """Construit, mesure, rend et exporte ; note dans `charges` les fichiers importés par la scène."""
+def traiter(demande: dict, charges: dict[str, str]) -> dict:
+    """Construit, mesure, rend et exporte ; note dans `charges` les fichiers importés par la scène
+    et leur empreinte."""
     if bpy.app.version < VERSION_MIN:
         return {"erreur_usage": f"Blender {bpy.app.version_string} trop ancien : {'.'.join(map(str, VERSION_MIN))} au moins"}
     _vider_la_scene()
@@ -211,7 +213,7 @@ def traiter(demande: dict, charges: set[str]) -> dict:
             if not callable(construire):
                 return {"erreur_usage": f"{chemin} doit exposer une fonction construire() qui rend un objet maillé"}
             objet = construire()
-    except Exception:
+    except (Exception, SystemExit):  # sys.exit() dans une scène est une erreur de la scène
         return {"erreur": traceback.format_exc()}
     if not isinstance(objet, bpy.types.Object):
         return {"mesures": {"type": type(objet).__name__}}
@@ -242,12 +244,12 @@ def traiter(demande: dict, charges: set[str]) -> dict:
 def main() -> None:
     demande_json = Path(sys.argv[sys.argv.index("--") + 1])
     demande = json.loads(demande_json.read_text(encoding="utf-8"))
-    charges = set()
+    charges = {}
     try:
         reponse = traiter(demande, charges)
     except Exception:
         reponse = {"erreur": traceback.format_exc()}
-    reponse["dependances"] = sorted(charges)
+    reponse["dependances"] = charges
     Path(demande["reponse"]).write_text(json.dumps(reponse), encoding="utf-8")
 
 

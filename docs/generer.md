@@ -83,13 +83,22 @@ d'ÉCHEC : `echec.json` (contrôle) et `echec_exception.json`.
 
 Dépendances : les fichiers de `pieces/` et de `commun/` que la pièce importe pendant son
 chargement et `construire()`, directement ou par un autre module (`pieces/range_epice/kit.py`,
-`commun/jeux.py`, `commun/__init__.py`), dans les deux filières. Un import qui échoue (erreur de
-syntaxe dans `commun/jeux.py`) reste listé : c'est sa correction qui rendra la vue juste. Hors du
-relevé : `atelier/`, `.venv/`, le Python de Blender. Limites : un module chargé par
-`importlib.import_module` ou un fichier de données lu par la pièce (un `.3mf`) n'y figure pas ; un
-Blender qui plante sans réponse laisse la source seule. Le relevé est sûr dans un processus neuf,
-celui de `uv run generer` : appelé plusieurs fois dans un même processus, `main()` ne revoit pas
-les imports faits par les modules déjà chargés.
+`commun/jeux.py`, `commun/__init__.py`), dans les deux filières. Chacun est haché quand il est
+importé pour la première fois : un fichier enregistré pendant le run garde l'empreinte de la
+version exécutée. Un import qui échoue (erreur de syntaxe dans `commun/jeux.py`) reste listé :
+c'est sa correction qui rendra la vue juste. Hors du relevé : `atelier/`, `.venv/`, le Python de
+Blender.
+
+Limites du relevé :
+- un module chargé par `importlib.import_module`, un sous-module chargé par `from <paquet> import *`
+  ou un fichier de données lu par la pièce (un `.3mf`) n'y figure pas ;
+- les imports propres à un module que l'atelier charge avant la pièce (`commun/__init__.py`,
+  `commun/imprimante.py`) ne sont pas vus ; `commun/imprimante.py` n'importe aujourd'hui rien du
+  dépôt ;
+- appelé plusieurs fois dans un même processus (les tests), `main()` ne revoit pas non plus les
+  imports des modules chargés par un run précédent : seul `uv run generer`, processus neuf, relève
+  tout le reste ;
+- un Blender qui plante, bloqué ou interrompu, ne rend pas de réponse : la source seule.
 
 `code` et `etat` vont ensemble : 0 donne `OK` ou `AVERTISSEMENT` (au moins un écart
 AVERTISSEMENT), 1 `ÉCHEC`, 2 `erreur d'usage`, 130 `interrompu`. Une exception inattendue
