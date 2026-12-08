@@ -4,7 +4,6 @@ Les exemples de `tests/fixtures/contrat/` servent aussi au lecteur Rust de l'IDE
 doit produire la même forme.
 """
 
-import fcntl
 import hashlib
 import json
 import os
@@ -26,16 +25,6 @@ DEPOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).with_name("fixtures") / "contrat"
 DELAI = 120  # secondes : un run bloqué fait échouer le test au lieu de le pendre
 
-BOITE = """
-from build123d import Align, Box, BuildPart, Locations
-
-def construire():
-    with BuildPart() as p:
-        with Locations({position}):
-            Box({x}, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return p.part
-"""
-
 # Pièce qui annonce le verrou pris par la FIFO `pret`, puis attend que le test ouvre et ferme
 # `suite`, déjà ouverte en lecture. Sans SYNCHRO dans l'environnement, elle n'attend pas.
 SYNCHRONISEE = """
@@ -56,43 +45,6 @@ def construire():
 LANCER = "import sys; from pathlib import Path; from atelier.generer import main; sys.exit(main([sys.argv[1]], racine=Path(sys.argv[2])))"
 
 
-class Depot:
-    def __init__(self, racine):
-        self.racine = racine
-        self.out = racine / "out"
-
-    def ecrire(self, nom, source):
-        fichier = self.racine / "pieces" / nom / "piece.py"
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        fichier.write_text(source, encoding="utf-8")
-        return fichier
-
-    def boite(self, nom, x=20, position="(0, 0, 0)"):
-        return self.ecrire(nom, BOITE.format(x=x, position=position))
-
-    def generer(self, nom, **options):
-        return main([nom], racine=self.racine, **options)
-
-    def etat(self, nom, base=None):
-        return json.loads(((base or self.out) / f"{nom}.json").read_text(encoding="utf-8"))
-
-    def log(self, nom):
-        return (self.out / f"{nom}.log").read_text(encoding="utf-8")
-
-    def verrou_libre(self, nom):
-        with open(self.out / f"{nom}.lock", "a") as verrou:
-            try:
-                fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return False
-            return True
-
-
-@pytest.fixture
-def depot(tmp_path):
-    return Depot(tmp_path)
-
-
 def genre(valeur):
     if isinstance(valeur, bool):
         return "booléen"
@@ -101,13 +53,22 @@ def genre(valeur):
     return type(valeur).__name__
 
 
-def meme_forme(a, b) -> bool:
-    """Mêmes clés à chaque niveau, mêmes types JSON ; une liste vide va avec toute liste."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(meme_forme(a[k], b[k]) for k in a)
-    if isinstance(a, list) and isinstance(b, list):
-        return all(meme_forme(x, y) for x in a for y in b)
-    return genre(a) == genre(b)
+def meme_forme(reel, modele) -> bool:
+    """Mêmes clés à chaque niveau, mêmes types JSON (`null` compris). Dans une liste, chaque
+    élément du run et de l'exemple a la forme du premier élément de l'exemple."""
+    if isinstance(reel, dict) and isinstance(modele, dict):
+        return reel.keys() == modele.keys() and all(meme_forme(reel[k], modele[k]) for k in reel)
+    if isinstance(reel, list) and isinstance(modele, list):
+        return all(meme_forme(x, modele[0]) for x in reel + modele) if modele else not reel
+    return genre(reel) == genre(modele)
+
+
+def test_meme_forme_regarde_les_elements_des_listes():
+    assert meme_forme({"l": [1, 2.5]}, {"l": [3]})
+    assert not meme_forme({"l": ["texte"]}, {"l": [3]})
+    assert not meme_forme({"l": [{"a": 1}]}, {"l": [{"a": 1, "b": 2}]})
+    assert not meme_forme({"l": [1]}, {"l": []})
+    assert not meme_forme({"l": None}, {"l": [1]})
 
 
 def exemple(nom):
@@ -136,6 +97,7 @@ def assert_comme_l_exemple(etat, nom_exemple):
 
 def test_un_exemple_par_etat():
     etats = {exemple(f.stem)["etat"] for f in (FIXTURES / "etats").glob("*.json")}
+    assert len(list((FIXTURES / "etats").glob("*.json"))) == 7  # ÉCHEC : par un contrôle, par une exception
     assert etats == {"en cours", "OK", "AVERTISSEMENT", "ÉCHEC", "interrompu", "erreur d'usage"}
 
 
@@ -163,7 +125,7 @@ def test_ok_comme_l_exemple(depot):
 
 
 def test_avertissement_comme_l_exemple(depot):
-    depot.boite("haute", position="(0, 0, 5)")
+    depot.boite("haute", positions="(0, 0, 5)")
     assert depot.generer("haute") == 0
     etat = depot.etat("haute")
     assert_comme_l_exemple(etat, "avertissement")
@@ -177,6 +139,15 @@ def test_echec_comme_l_exemple(depot):
     assert_comme_l_exemple(etat, "echec")
     assert etat["message"] == "rien n'est exporté"
     assert sorted(etat["fichiers"]) == sorted(f"geante/{vue}.png" for vue in VUES)
+
+
+def test_echec_par_exception_comme_l_exemple(depot):
+    depot.ecrire("casse", "def construire():\n    raise RuntimeError('cote negative')\n")
+    assert depot.generer("casse") == 1
+    etat = depot.etat("casse")
+    assert_comme_l_exemple(etat, "echec_exception")
+    assert (etat["dimensions"], etat["volume"], etat["fichiers"]) == (None, None, [])
+    assert etat["message"].endswith("a levé une exception")
 
 
 def test_erreur_d_usage_sous_verrou_comme_l_exemple(depot):

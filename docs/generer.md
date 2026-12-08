@@ -71,9 +71,15 @@ dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `versi
 | `log` | le `.log`, relatif au dossier de l'état (`<nom>.log`) |
 | `message` | le message de `generer` sur un ÉCHEC ou une erreur d'usage, sans « generer : ÉCHEC — », sinon `null` |
 | `ecarts` | `[{niveau, message}]`, les écarts des contrôles |
-| `dimensions`, `volume` | `[x, y, z]` en mm et volume en mm³, `null` sans pièce mesurée |
+| `dimensions`, `volume` | `[x, y, z]` en mm et volume en mm³, `null` sans pièce mesurée ; une mesure non finie (maillage dégénéré) vaut `null` |
 | `fichiers` | PNG et exports écrits, relatifs au dossier de l'état (`<nom>/face.png`) |
 | `vues` | `{vue: [direction, haut]}` tiré de `VUES` (`atelier/rendu.py`) ; `null` en cours |
+
+Champs qui peuvent valoir `null`, et les seuls : `code`, `fin` et `vues` (en cours) ; `message`
+(hors ÉCHEC et erreur d'usage) ; `dimensions` et `volume` quand aucune pièce n'est mesurée (en
+cours, erreur d'usage, interrompu, ÉCHEC par exception ou par Blender), ainsi qu'un élément de
+`dimensions` non fini. `empreintes`, `ecarts` et `fichiers` peuvent être vides. Deux exemples
+d'ÉCHEC : `echec.json` (contrôle) et `echec_exception.json`.
 
 `code` et `etat` vont ensemble : 0 donne `OK` ou `AVERTISSEMENT` (au moins un écart
 AVERTISSEMENT), 1 `ÉCHEC`, 2 `erreur d'usage`, 130 `interrompu`. Une exception inattendue

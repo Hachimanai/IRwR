@@ -52,27 +52,6 @@ Path(demande["reponse"]).write_text(json.dumps(reponse))
 """
 
 
-class Depot:
-    def __init__(self, racine):
-        self.racine = racine
-
-    def scene(self, nom, reponse=None, source=None):
-        fichier = self.racine / "pieces" / nom / "scene.py"
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        fichier.write_text(source if source is not None else json.dumps(reponse), encoding="utf-8")
-
-    def generer(self, *args):
-        return main(list(args), racine=self.racine)
-
-    def fichiers(self, nom):
-        return sorted(p.name for p in (self.racine / "out" / nom).iterdir())
-
-
-@pytest.fixture
-def depot(tmp_path):
-    return Depot(tmp_path)
-
-
 @pytest.fixture
 def faux_blender(tmp_path, monkeypatch):
     executable = tmp_path / "faux-blender"
@@ -91,19 +70,23 @@ def test_succes_exporte_stl_et_blend_avec_les_vues(depot, faux_blender, capsys):
         assert image.convert("L").getextrema()[0] < 100
 
 
-def lire_etat(depot):
-    return json.loads((depot.racine / "out" / "vase.json").read_text(encoding="utf-8"))
-
-
 def test_etat_d_un_run_blender(depot, faux_blender):
     depot.scene("vase", {"mesures": CUBE, "rendre": True})
     assert depot.generer("vase") == 0
-    etat = lire_etat(depot)
+    etat = depot.etat("vase")
     assert (etat["etat"], etat["code"]) == ("OK", 0)
     assert etat["dimensions"] == [10.0, 10.0, 10.0] and etat["volume"] == 1000.0
     assert sorted(etat["fichiers"]) == sorted([f"vase/{png}" for png in PNG] + ["vase/vase.stl", "vase/vase.blend"])
     assert list(etat["empreintes"]) == ["pieces/vase/scene.py"]
     assert etat["vues"].keys() == VUES.keys()
+
+
+def test_etat_d_un_maillage_degenere_reste_du_json_strict(depot, faux_blender):
+    depot.scene("vase", {"mesures": CUBE | {"volume": float("nan"), "boite_max": [5.0, 5.0, float("inf")]}})
+    depot.generer("vase")
+    texte = (depot.racine / "out" / "vase.json").read_text(encoding="utf-8")
+    etat = json.loads(texte, parse_constant=lambda constante: pytest.fail(f"{constante} dans l'état"))
+    assert etat["volume"] is None and etat["dimensions"] == [10.0, 10.0, None]
 
 
 @pytest.mark.parametrize(
@@ -117,7 +100,7 @@ def test_etat_d_un_run_blender(depot, faux_blender):
 def test_etat_d_un_run_blender_en_echec(depot, faux_blender, reponse, code, extrait):
     depot.scene("vase", reponse)
     assert depot.generer("vase") == code
-    etat = lire_etat(depot)
+    etat = depot.etat("vase")
     assert (etat["etat"], etat["code"]) == ({1: "ÉCHEC", 2: "erreur d'usage"}[code], code)
     assert extrait in etat["message"]
     assert extrait in (depot.racine / "out" / "vase.log").read_text(encoding="utf-8")
@@ -175,7 +158,7 @@ def test_blender_bloque(depot, faux_blender, tmp_path):
 
 def assert_erreur_d_usage_sans_dossier(depot, extrait):
     """Blender se contrôle sous verrou : l'état dit l'erreur d'usage, et `out/<nom>/` n'est pas créé."""
-    etat = lire_etat(depot)
+    etat = depot.etat("vase")
     assert (etat["etat"], etat["code"]) == ("erreur d'usage", 2)
     assert extrait in etat["message"]
     assert not (depot.racine / "out" / "vase").exists()

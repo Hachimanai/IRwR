@@ -49,7 +49,7 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
 
 ## Tests
 
-- `uv run pytest` : toute la suite. Un dépôt jetable (`Depot`, `tests/test_generer.py`) sert
+- `uv run pytest` : toute la suite. Un dépôt jetable (`Depot`, `tests/conftest.py`) sert
   aux tests de `generer`, jamais `pieces/` ni `out/` du vrai dépôt.
 - Les tests qui lancent le vrai Blender sont sautés quand il manque : le dire, ne pas conclure
   sur une suite partielle.

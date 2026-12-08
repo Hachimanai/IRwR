@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -251,6 +252,12 @@ class _Copie:
         return getattr(self._flux, attribut)
 
 
+def _mesure(valeur: float) -> float | None:
+    """Une mesure pour l'état : arrondie au µm près, `null` si elle n'est pas finie (JSON n'a ni NaN
+    ni Infinity)."""
+    return round(valeur, 3) if math.isfinite(valeur) else None
+
+
 def _maintenant() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -265,7 +272,7 @@ def _ecrire_etat(base: Path, nom: str, etat: dict) -> None:
     jamais un fichier à moitié écrit."""
     document = {**etat, "fichiers": [f.relative_to(base).as_posix() for f in etat["fichiers"]]}
     temporaire = base / f"{nom}.json.tmp"
-    temporaire.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporaire.write_text(json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     os.replace(temporaire, base / f"{nom}.json")
 
 
@@ -376,8 +383,8 @@ def _generer_build123d(nom: str, chemin: Path, dossier: Path, etat: dict) -> int
         except Exception as erreur:
             print(f"generer : rendu impossible ({type(erreur).__name__} : {erreur})", file=sys.stderr)
         boite = piece.bounding_box()
-        etat["dimensions"] = [round(boite.size.X, 3), round(boite.size.Y, 3), round(boite.size.Z, 3)]
-        etat["volume"] = round(piece.volume, 3)
+        etat["dimensions"] = [_mesure(boite.size.X), _mesure(boite.size.Y), _mesure(boite.size.Z)]
+        etat["volume"] = _mesure(piece.volume)
         print(f"{nom} : {boite.size.X:.2f} × {boite.size.Y:.2f} × {boite.size.Z:.2f} mm, {piece.volume / 1000:.2f} cm³")
     if isinstance(piece, Part) and piece.solids():
         try:
@@ -422,8 +429,8 @@ def _generer_blender(nom: str, chemin: Path, executable: str, dossier: Path, eta
                 print(f"generer : rendu impossible ({vue} : {type(erreur).__name__} : {erreur})", file=sys.stderr)
         if mesures.get("type") == "MESH" and mesures["faces"]:
             taille = [b - a for a, b in zip(mesures["boite_min"], mesures["boite_max"])]
-            etat["dimensions"] = [round(t, 3) for t in taille]
-            etat["volume"] = round(mesures["volume"], 3)
+            etat["dimensions"] = [_mesure(t) for t in taille]
+            etat["volume"] = _mesure(mesures["volume"])
             print(f"{nom} : {taille[0]:.2f} × {taille[1]:.2f} × {taille[2]:.2f} mm, "
                   f"{mesures['volume'] / 1000:.2f} cm³ (maillage Blender)")
         if "imprimabilite" in mesures:

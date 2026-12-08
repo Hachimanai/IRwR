@@ -12,43 +12,6 @@ from atelier import generer
 from atelier.generer import main
 from atelier.rendu import VUES
 
-BOITE = """
-from build123d import Align, Box, BuildPart, Locations
-
-def construire():
-    with BuildPart() as p:
-        with Locations({positions}):
-            Box({x}, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return p.part
-"""
-
-
-class Depot:
-    """Un dépôt jetable : `racine/pieces/<nom>/piece.py`, sorties dans `racine/out`."""
-
-    def __init__(self, racine):
-        self.racine = racine
-
-    def ecrire(self, nom, source):
-        fichier = self.racine / "pieces" / nom / "piece.py"
-        fichier.parent.mkdir(parents=True, exist_ok=True)
-        fichier.write_text(source, encoding="utf-8")
-
-    def boite(self, nom, x=20, positions="(0, 0, 0)"):
-        self.ecrire(nom, BOITE.format(x=x, positions=positions))
-
-    def generer(self, *args):
-        return main(list(args), racine=self.racine)
-
-    def fichiers(self, nom):
-        return sorted(p.name for p in (self.racine / "out" / nom).iterdir())
-
-
-@pytest.fixture
-def depot(tmp_path):
-    return Depot(tmp_path)
-
-
 PNG = sorted(f"{vue}.png" for vue in VUES)
 
 
