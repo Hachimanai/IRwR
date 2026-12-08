@@ -39,3 +39,14 @@ pièce dans Blender (la retouche se reporte ensuite dans `scene.py`).
 
 Écrire une pièce (l'une ou l'autre filière), conventions et réglages de l'imprimante : voir
 `CLAUDE.md`, qui renvoie au détail dans `docs/`.
+
+## Règles par activité
+
+Avant de commencer, lire les règles de l'activité en cours :
+
+| Activité | Lire |
+| --- | --- |
+| Créer ou modifier une pièce (`pieces/`) | `CLAUDE.md`, la skill `nouvelle-piece`, `docs/contrat-piece.md`, `docs/conception.md`, `docs/principes-code.md` (KISS et YAGNI) |
+| Améliorer l'outil (`atelier/`, `commun/`, `tests/`, `init.sh`) | `docs/regles-outil.md`, `docs/principes-code.md` |
+| Travailler sur l'IDE (`ide/`) | `ide/CLAUDE.md`, `docs/ide.md`, `docs/principes-code.md` |
+| Toucher au contrat entre `generer` et l'IDE (`out/<nom>.json`) | `.claude/rules/contrat.md` |
