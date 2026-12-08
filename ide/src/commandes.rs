@@ -100,23 +100,23 @@ pub fn preparer<R: Runtime>(app: &AppHandle<R>, racine: &Path) -> tauri::Result<
         atelier: photographier(racine, &file),
         file,
     }));
-    match surveillance {
-        Ok((surveillance, reception)) => {
-            let app = app.clone();
-            std::thread::Builder::new()
-                .name("surveillance".to_owned())
-                .spawn(move || veiller(&app, surveillance, &reception))?;
-        }
-        Err(erreur) => eprintln!("ide : surveillance impossible : {erreur}"),
-    }
+    let app = app.clone();
+    let veille = surveillance
+        .inspect_err(|erreur| {
+            eprintln!("ide : surveillance impossible, relecture toutes les 2 s : {erreur}")
+        })
+        .ok();
+    std::thread::Builder::new()
+        .name("surveillance".to_owned())
+        .spawn(move || veiller(&app, veille))?;
     Ok(())
 }
 
-/// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue.
+/// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue ;
+/// sans surveillance, toutes les 2 s.
 fn veiller<R: Runtime>(
     app: &AppHandle<R>,
-    mut surveillance: Surveillance,
-    reception: &Receiver<BTreeSet<Cible>>,
+    mut veille: Option<(Surveillance, Receiver<BTreeSet<Cible>>)>,
 ) {
     loop {
         let en_vue = app
@@ -125,19 +125,24 @@ fn veiller<R: Runtime>(
             .unwrap_or_else(PoisonError::into_inner)
             .atelier
             .run_en_vue();
-        let cibles = if en_vue {
-            match reception.recv_timeout(RELECTURE) {
+        let cibles = match &veille {
+            None => {
+                std::thread::sleep(RELECTURE);
+                BTreeSet::new()
+            }
+            Some((_, reception)) if en_vue => match reception.recv_timeout(RELECTURE) {
                 Ok(cibles) => cibles,
                 Err(RecvTimeoutError::Timeout) => BTreeSet::new(),
                 Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
-            match reception.recv() {
+            },
+            Some((_, reception)) => match reception.recv() {
                 Ok(cibles) => cibles,
                 Err(_) => return,
-            }
+            },
         };
-        if cibles.contains(&Cible::Dossiers) || cibles.contains(&Cible::Tout) {
+        if (cibles.contains(&Cible::Dossiers) || cibles.contains(&Cible::Tout))
+            && let Some((surveillance, _)) = &mut veille
+        {
             surveillance.suivre_les_dossiers();
         }
         rafraichir(app);

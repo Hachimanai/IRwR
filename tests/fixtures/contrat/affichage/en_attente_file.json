@@ -147,7 +147,7 @@
   },
   "cas": "en_attente_file",
   "entree": {
-    "demande": "enattente",
+    "demande": "en_attente",
     "etat": "etats/ok.json",
     "perimes": [],
     "verrou": "libre"

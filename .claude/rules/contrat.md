@@ -13,7 +13,8 @@ paths:
 # Contrat entre `generer` et l'IDE
 
 `generer` (Python) et l'appli de `ide/` (Rust) partagent des règles recopiées dans les deux
-langages : la règle de nom de pièce (`NOM`, `FICHIERS` dans `atelier/generer.py`), les noms
+langages : la règle de nom de pièce (`NOM`, `FICHIERS` dans `atelier/generer.py`), les dossiers
+des dépendances (`DOSSIERS_DEPENDANCES`), les noms
 d'état (`ECHEC`, `AVERTISSEMENT` dans `atelier/controles.py` ; `EN_COURS`, `OK`, `INTERROMPU`,
 `ERREUR_USAGE` dans `atelier/generer.py`), la grammaire d'une cote
 littérale, et la forme de `out/<nom>.json`. Une dérive ne casse aucun test d'un seul côté :

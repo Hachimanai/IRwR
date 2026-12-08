@@ -20,7 +20,7 @@ contredire ces règles.
 | `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, modules ES |
 | `ui/three/`, `ui/fonts/` | copies de three.js et des polices ; version, licence et sha256 dans leur `SOURCES.md` |
 | `DESIGN.md` | seule source des jetons de design |
-| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, sauté sans uv) |
+| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) |
 | `ide.sh` | construit, teste et lance ; `--test` sans lancer |
 
 - **Racine du dépôt** : premier ancêtre du dossier courant qui contient `pieces/` et

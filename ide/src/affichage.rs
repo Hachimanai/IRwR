@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 /// Ce que l'appli attend d'un run de la pièce ; `runs` la pose et la retire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Demande {
     /// Run voulu, pas encore lancé : derrière un autre run ou dans la file.
     EnAttente,
@@ -175,7 +175,8 @@ pub fn affichage(lu: &EtatLu, verrou: Verrou, demande: Option<Demande>) -> Affic
 
     match demande {
         Some(Demande::Arrete) => interrompu(lu),
-        Some(Demande::Lance) => en_cours(lu, en_cours_sur_disque, false),
+        // Le début d'un « en cours » au verrou libre est celui d'un run mort, pas du sien.
+        Some(Demande::Lance) => en_cours(lu, en_cours_sur_disque.filter(|_| run_tenu), false),
         Some(Demande::Relance) => en_cours(lu, None, false),
         Some(Demande::EnAttente) => {
             let mut affichage = Affichage::depuis(lu, EtatAffiche::EnAttente)
@@ -306,6 +307,13 @@ mod tests {
         EtatLu::Illisible(refus)
     }
 
+    fn sans_fin() -> EtatLu {
+        let texte = fs::read(fixtures().join("etats/ok.json")).unwrap();
+        let mut valeur: serde_json::Value = serde_json::from_slice(&texte).unwrap();
+        valeur.as_object_mut().unwrap().remove("fin");
+        EtatLu::Illisible(analyser(valeur.to_string().as_bytes(), "exemple").unwrap_err())
+    }
+
     fn tronque() -> EtatLu {
         let texte = fs::read(fixtures().join("etats/ok.json")).unwrap();
         EtatLu::Illisible(analyser(&texte[..100], "exemple").unwrap_err())
@@ -367,7 +375,7 @@ mod tests {
             cas("echec", "etats/echec.json", lu("echec.json", &[]), Libre, None, E::Echec, (M::DernierReussi, M::Nette), false, Some("1 écart")),
             cas("interrompu", "etats/interrompu.json", lu("interrompu.json", &[]), Libre, None, E::Interrompu, (M::Perime, M::Nette), false, None),
             cas("perime", "etats/ok.json", lu("ok.json", &["commun/jeux.py"]), Libre, None, E::Perime, (M::Perime, M::Perime), false, Some("jeux.py")),
-            cas("illisible", "etats/ok.json tronqué", tronque(), Libre, None, E::Illisible, nette, false, None),
+            cas("illisible", "etats/ok.json sans fin", sans_fin(), Libre, None, E::Illisible, nette, false, Some("champ manquant : fin")),
             // Remplacé, Arrêter, externe (D21), verrou libre (D9), version inconnue.
             cas("remplace", "etats/interrompu.json", lu("interrompu.json", &[]), Libre, Some(Demande::Relance), E::EnCours, grise, true, None),
             cas("remplace_pendant_l_arret", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Relance), E::EnCours, grise, true, None),
@@ -377,6 +385,7 @@ mod tests {
             cas("version_inconnue", "etats/ok.json, version 2", version_2(), Libre, None, E::Illisible, nette, false, Some("version 2 inconnue")),
             // Autres combinaisons du contrat.
             cas("lance_avant_l_etat", "etats/ok.json", lu("ok.json", &[]), Libre, Some(Demande::Lance), E::EnCours, grise, true, None),
+            cas("lance_apres_un_run_tue", "etats/en_cours.json", lu("en_cours.json", &[]), Libre, Some(Demande::Lance), E::EnCours, grise, true, None),
             cas("en_attente_file", "etats/ok.json", lu("ok.json", &[]), Libre, Some(Demande::EnAttente), E::EnAttente, grise, false, None),
             cas("final_verrou_tenu", "etats/ok.json", lu("ok.json", &[]), Tenu, None, E::Ok, nette, false, None),
             cas("echec_exception", "etats/echec_exception.json", lu("echec_exception.json", &[]), Libre, None, E::Echec, (M::DernierReussi, M::Nette), false, None),
@@ -415,6 +424,9 @@ mod tests {
         let remplace = affichage(&en_cours, Verrou::Tenu, Some(Demande::Relance));
         assert_eq!(remplace.chrono, None);
         let avant_l_etat = affichage(&lu("ok.json", &[]), Verrou::Libre, Some(Demande::Lance));
+        assert_eq!(avant_l_etat.chrono, None);
+        let apres_un_run_tue = affichage(&en_cours, Verrou::Libre, Some(Demande::Lance));
+        assert_eq!(apres_un_run_tue.chrono, None, "début d'un run mort");
         assert_eq!(avant_l_etat.chrono, None);
     }
 
@@ -487,7 +499,10 @@ mod tests {
                     "{} diffère d'affichage() : le supprimer pour le réécrire",
                     fichier.display()
                 ),
-                Err(_) => fs::write(&fichier, texte).unwrap(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    fs::write(&fichier, texte).unwrap()
+                }
+                Err(e) => panic!("{} : {e}", fichier.display()),
             }
         }
         for entree in fs::read_dir(&dossier).unwrap() {

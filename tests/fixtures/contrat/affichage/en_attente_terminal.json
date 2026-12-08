@@ -22,7 +22,7 @@
   },
   "cas": "en_attente_terminal",
   "entree": {
-    "demande": "enattente",
+    "demande": "en_attente",
     "etat": "etats/en_cours.json",
     "perimes": [],
     "verrou": "tenu"

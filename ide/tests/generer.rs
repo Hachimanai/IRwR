@@ -1,5 +1,6 @@
 //! Interopérabilité avec un vrai `generer` Python : son verrou, tenu puis relâché, est vu par
 //! la sonde Rust et par la surveillance, et `affichage()` en tire l'état montré (D9).
+//! Demande uv et l'environnement du dépôt synchronisé (`sh init.sh`).
 
 use ide::affichage::{EtatAffiche, affichage};
 use ide::etat::{self, EtatLu, NomEtat, Verrou};
@@ -65,17 +66,9 @@ fn depot(nom: &str) -> PathBuf {
     racine
 }
 
-/// `uv` absent : le test est sauté, et le dit.
-fn uv_present() -> bool {
-    let present = Command::new("uv")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !present {
-        eprintln!("sauté : uv introuvable, aucun vrai generer à lancer");
-    }
-    present
+/// Vide les lots déjà reçus (création du verrou, état « en cours ») avant l'action observée.
+fn vider(reception: &Receiver<BTreeSet<Cible>>) {
+    while reception.recv_timeout(Duration::from_millis(600)).is_ok() {}
 }
 
 fn lancer(racine: &Path) -> Run {
@@ -135,12 +128,10 @@ fn run_tenu(racine: &Path) -> Run {
 
 #[test]
 fn un_run_qui_finit_relache_son_verrou_et_ecrit_son_etat() {
-    if !uv_present() {
-        return;
-    }
     let racine = depot("generer-fin");
     let (_surveillance, reception) = Surveillance::demarrer(&racine).unwrap();
     let mut run = run_tenu(&racine);
+    vider(&reception);
     fs::write(racine.join("synchro/suite"), "").unwrap();
     let statut = run.enfant.wait().unwrap();
     assert_eq!(statut.code(), Some(1), "ÉCHEC voulu par la pièce");
@@ -156,12 +147,10 @@ fn un_run_qui_finit_relache_son_verrou_et_ecrit_son_etat() {
 
 #[test]
 fn un_run_tue_relache_son_verrou_et_s_affiche_interrompu() {
-    if !uv_present() {
-        return;
-    }
     let racine = depot("generer-tue");
     let (_surveillance, reception) = Surveillance::demarrer(&racine).unwrap();
     let mut run = run_tenu(&racine);
+    vider(&reception);
     tuer_le_groupe(&run.enfant);
     run.enfant.wait().unwrap();
     // La fermeture du verrou, ouvert en écriture par generer, se voit même après un kill -9.

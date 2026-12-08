@@ -231,9 +231,8 @@ pub fn empreinte(octets: &[u8]) -> String {
         .collect()
 }
 
-/// Sonde le verrou sans le créer : ouvert en lecture seule (aucun événement de fichier), il est
-/// pris en partagé puis relâché aussitôt, ce qui n'exclut pas une autre sonde. Un `.lock`
-/// absent ou illisible compte comme libre.
+/// Sonde le verrou sans le créer : lu seulement (aucun événement), pris en partagé puis relâché,
+/// sans exclure une autre sonde. Absent ou illisible, il compte comme libre.
 pub fn sonder_verrou(chemin: &Path) -> Verrou {
     let Ok(fichier) = File::open(chemin) else {
         return Verrou::Libre;
@@ -422,6 +421,17 @@ mod tests {
             analyser_valeur(&sous_dossier),
             Err(Refus::Chemin(_))
         ));
+    }
+
+    #[test]
+    fn les_dossiers_des_empreintes_sont_ceux_de_generer() {
+        let generer = fs::read_to_string(fixtures().join("../../../atelier/generer.py")).unwrap();
+        let ligne = generer
+            .lines()
+            .find(|l| l.starts_with("DOSSIERS_DEPENDANCES = ("))
+            .expect("DOSSIERS_DEPENDANCES manque à atelier/generer.py");
+        let dossiers: Vec<&str> = ligne.split('"').skip(1).step_by(2).collect();
+        assert_eq!(dossiers, DOSSIERS_EMPREINTES);
     }
 
     #[test]

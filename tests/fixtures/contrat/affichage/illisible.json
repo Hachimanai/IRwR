@@ -2,7 +2,7 @@
   "affichage": {
     "arreter": false,
     "chrono": null,
-    "detail": "JSON invalide (EOF while parsing a string at line 6 column 13)",
+    "detail": "champ manquant : fin",
     "dimensions": null,
     "ecarts": [],
     "etat": "illisible",
@@ -23,7 +23,7 @@
   "cas": "illisible",
   "entree": {
     "demande": null,
-    "etat": "etats/ok.json tronqué",
+    "etat": "etats/ok.json sans fin",
     "perimes": [],
     "verrou": "libre"
   }

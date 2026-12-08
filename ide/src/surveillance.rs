@@ -1,6 +1,5 @@
-//! Événements de fichiers du dépôt : `pieces/` et `commun/` en entier, les seuls fichiers de
-//! `out/` (jamais `out/<nom>/`, que `generer` remplit pendant le run), et la racine, pour voir
-//! naître ces dossiers. On surveille des dossiers : une sauvegarde par renommage reste vue.
+//! Événements de fichiers du dépôt : `pieces/` et `commun/` entiers, les fichiers de `out/` sans
+//! `out/<nom>/`, et la racine. Surveiller des dossiers voit les sauvegardes par renommage.
 
 use crate::inventaire::nom_valide;
 use notify_debouncer_full::notify::{self, EventKindMask, RecommendedWatcher, RecursiveMode};
@@ -20,7 +19,7 @@ const DOSSIERS: [(&str, RecursiveMode); 3] = [
     ("out", RecursiveMode::NonRecursive),
 ];
 
-/// Ce qu'un événement demande de relire.
+/// Ce qu'un événement a touché ; l'écran se relit en entier, la cible sert aux tests et aux dossiers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cible {
     /// Une source ou une dépendance : l'inventaire et les empreintes de toutes les pièces.
