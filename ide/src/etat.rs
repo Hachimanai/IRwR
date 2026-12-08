@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::ErrorKind;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 /// Seule version du schéma que l'appli sait lire ; une autre est refusée, jamais devinée.
@@ -245,9 +246,14 @@ pub fn empreinte(octets: &[u8]) -> String {
 }
 
 /// Sonde le verrou sans le créer : lu seulement (aucun événement), pris en partagé puis relâché,
-/// sans exclure une autre sonde. Absent ou illisible, il compte comme libre.
+/// sans exclure une autre sonde. Absent ou illisible, il compte comme libre. Ouvert sans attente :
+/// un tube nommé à sa place ne fige pas l'appli.
 pub fn sonder_verrou(chemin: &Path) -> Verrou {
-    let fichier = match File::open(chemin) {
+    let ouvert = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(chemin);
+    let fichier = match ouvert {
         Ok(fichier) => fichier,
         Err(e) => {
             if e.kind() != ErrorKind::NotFound {
@@ -270,6 +276,7 @@ pub fn sonder_verrou(chemin: &Path) -> Verrou {
 mod tests {
     use super::*;
     use crate::tests::{dossier_jetable, fixtures};
+    use std::fs::File;
 
     fn exemple(nom: &str) -> Vec<u8> {
         fs::read(fixtures().join("etats").join(format!("{nom}.json"))).unwrap()
@@ -570,6 +577,21 @@ mod tests {
         assert_eq!(sonder_verrou(&verrou), Verrou::Tenu);
         drop(tenu);
         assert_eq!(sonder_verrou(&verrou), Verrou::Libre);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_tube_nomme_a_la_place_du_verrou_ne_fige_pas_la_sonde() {
+        let racine = dossier_jetable("verrou-tube");
+        let verrou = racine.join("exemple.lock");
+        let chemin = std::ffi::CString::new(verrou.to_str().unwrap()).unwrap();
+        // SAFETY : chemin terminé par un zéro, valide pendant l'appel.
+        assert_eq!(unsafe { libc::mkfifo(chemin.as_ptr(), 0o600) }, 0);
+        let (envoi, reception) = std::sync::mpsc::channel();
+        let sonde = verrou.clone();
+        std::thread::spawn(move || envoi.send(sonder_verrou(&sonde)).unwrap());
+        let lu = reception.recv_timeout(std::time::Duration::from_secs(2));
+        assert_eq!(lu, Ok(Verrou::Libre), "sonde rendue sans écrivain au tube");
         fs::remove_dir_all(racine).unwrap();
     }
 }
