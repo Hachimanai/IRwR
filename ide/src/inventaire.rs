@@ -45,8 +45,15 @@ pub fn nom_valide(nom: &str) -> bool {
 /// `generer`. Sans dossier `pieces/` lisible, l'inventaire est vide.
 pub fn inventaire(racine: &Path) -> Inventaire {
     let mut trouves: BTreeMap<String, Vec<Filiere>> = BTreeMap::new();
-    let Ok(dossiers) = fs::read_dir(racine.join("pieces")) else {
-        return Inventaire::default();
+    let pieces = racine.join("pieces");
+    let dossiers = match fs::read_dir(&pieces) {
+        Ok(dossiers) => dossiers,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::tracer_une_fois(&pieces, &e);
+            }
+            return Inventaire::default();
+        }
     };
     for dossier in dossiers.flatten() {
         let chemin = dossier.path();
@@ -167,6 +174,24 @@ mod tests {
             .collect();
         assert_eq!(obtenu, attendu);
         assert!(trouve.ecartes.is_empty());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_dossier_pieces_illisible_donne_un_inventaire_vide_et_se_trace() {
+        use std::os::unix::fs::PermissionsExt;
+        let racine = dossier_jetable("pieces-illisible");
+        piece(&racine, "gachette", "piece.py");
+        let pieces = racine.join("pieces");
+        fs::set_permissions(&pieces, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&pieces).is_ok() {
+            eprintln!("sauté : un dossier en 000 reste lisible (super-utilisateur)");
+        } else {
+            assert_eq!(inventaire(&racine), Inventaire::default());
+            let refus = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+            assert!(!crate::tracer_une_fois(&pieces, &refus), "déjà tracée");
+        }
+        fs::set_permissions(&pieces, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_dir_all(racine).unwrap();
     }
 

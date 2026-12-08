@@ -247,12 +247,22 @@ pub fn empreinte(octets: &[u8]) -> String {
 /// Sonde le verrou sans le créer : lu seulement (aucun événement), pris en partagé puis relâché,
 /// sans exclure une autre sonde. Absent ou illisible, il compte comme libre.
 pub fn sonder_verrou(chemin: &Path) -> Verrou {
-    let Ok(fichier) = File::open(chemin) else {
-        return Verrou::Libre;
+    let fichier = match File::open(chemin) {
+        Ok(fichier) => fichier,
+        Err(e) => {
+            if e.kind() != ErrorKind::NotFound {
+                crate::tracer_une_fois(chemin, &e);
+            }
+            return Verrou::Libre;
+        }
     };
     match fichier.try_lock_shared() {
         Err(TryLockError::WouldBlock) => Verrou::Tenu,
-        Ok(()) | Err(TryLockError::Error(_)) => Verrou::Libre,
+        Ok(()) => Verrou::Libre,
+        Err(TryLockError::Error(e)) => {
+            crate::tracer_une_fois(chemin, &e);
+            Verrou::Libre
+        }
     }
 }
 
@@ -522,6 +532,28 @@ mod tests {
             Verrou::Tenu
         );
         drop(tenu);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_verrou_illisible_compte_libre_et_se_trace_une_fois() {
+        use std::os::unix::fs::PermissionsExt;
+        let racine = dossier_jetable("verrou-illisible");
+        let verrou = racine.join("exemple.lock");
+        fs::write(&verrou, "").unwrap();
+        fs::set_permissions(&verrou, fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(&verrou).is_ok() {
+            eprintln!("sauté : un fichier en 000 reste lisible (super-utilisateur)");
+        } else {
+            assert_eq!(sonder_verrou(&verrou), Verrou::Libre);
+            assert_eq!(sonder_verrou(&verrou), Verrou::Libre);
+            let refus = std::io::Error::from(ErrorKind::PermissionDenied);
+            assert!(
+                !crate::tracer_une_fois(&verrou, &refus),
+                "déjà tracée par la sonde"
+            );
+        }
+        fs::set_permissions(&verrou, fs::Permissions::from_mode(0o644)).unwrap();
         fs::remove_dir_all(racine).unwrap();
     }
 

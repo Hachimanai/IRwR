@@ -5,7 +5,27 @@ pub mod etat;
 pub mod inventaire;
 pub mod surveillance;
 
+use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// Fichiers et genres d'erreur déjà tracés : une relecture toutes les 2 s ne répète pas la ligne.
+static DEJA_TRACEES: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+/// Trace sur stderr une erreur de lecture, une fois par fichier et par genre d'erreur ; vrai si
+/// elle vient d'être tracée.
+pub fn tracer_une_fois(chemin: &Path, erreur: &io::Error) -> bool {
+    let cle = (chemin.to_path_buf(), format!("{:?}", erreur.kind()));
+    let nouvelle = DEJA_TRACEES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(cle);
+    if nouvelle {
+        eprintln!("ide : {} illisible : {erreur}", chemin.display());
+    }
+    nouvelle
+}
 
 /// Racine du dépôt : premier ancêtre de `depart` (lui compris) qui contient `pieces/` et
 /// `atelier/generer.py`. `depart` est un chemin absolu, comme le dossier courant.
@@ -40,6 +60,19 @@ pub(crate) mod tests {
         fs::create_dir_all(racine.join("pieces/gachette")).unwrap();
         fs::create_dir_all(racine.join("atelier")).unwrap();
         fs::write(racine.join("atelier/generer.py"), "").unwrap();
+    }
+
+    #[test]
+    fn une_erreur_se_trace_une_fois_par_fichier_et_par_genre() {
+        let chemin = Path::new("/nulle-part/tracee.lock");
+        let refus = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(tracer_une_fois(chemin, &refus));
+        assert!(!tracer_une_fois(chemin, &refus));
+        assert!(tracer_une_fois(
+            chemin,
+            &io::Error::from(io::ErrorKind::IsADirectory)
+        ));
+        assert!(tracer_une_fois(Path::new("/nulle-part/autre.lock"), &refus));
     }
 
     #[test]
