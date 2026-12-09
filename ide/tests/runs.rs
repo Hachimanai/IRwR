@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// `--avale` : ignore SIGTERM, comme une pièce qui avale KeyboardInterrupt, et note chacun dans
 /// `synchro/<nom>.signaux`.
 const FAUX: &str = r#"
-import fcntl, hashlib, json, os, signal, subprocess, sys, time
+import fcntl, hashlib, json, os, select, signal, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -50,7 +50,10 @@ fcntl.flock(verrou, fcntl.LOCK_EX)
 empreintes = {source: hashlib.sha256((racine / source).read_bytes()).hexdigest()}
 debut = maintenant()
 signal.signal(signal.SIGTERM, avaler if "--avale" in sys.argv else arret)
-petit_fils = subprocess.Popen(["sh", "-c", "trap '' TERM; exec sleep 300"])
+# Le petit-fils annonce son trap posé : un SIGTERM reçu avant le tuerait.
+petit_fils = subprocess.Popen(["sh", "-c", "trap '' TERM; echo pret; exec sleep 300"], stdout=subprocess.PIPE)
+if not select.select([petit_fils.stdout], [], [], 10)[0] or not petit_fils.stdout.readline():
+    sys.exit("faux generer : petit-fils muet après 10 s")
 ecrire("en cours", None, None)
 with open(synchro / f"{nom}.runs", "a") as runs:
     runs.write(f"{os.getpid()} {petit_fils.pid}\n")
