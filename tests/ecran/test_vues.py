@@ -501,3 +501,22 @@ def test_un_run_sans_png_efface_les_png_gardes_du_run_precedent(ecran: Ecran) ->
     emettre(ecran, piece("en_cours", "ok"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     expect(page.locator(".vignette:visible")).to_have_count(0)
+
+
+def test_des_vues_repliees_puis_un_nouveau_rendu_ne_melangent_pas_deux_runs(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"), depliees=True)
+    page = ecran.page
+    charges = "(sel) => [...document.querySelectorAll(sel)].every((i) => i.complete && i.naturalWidth)"
+    page.wait_for_function(charges, arg=".vignette img")
+    page.get_by_role("button", name="−6 vues").click()
+    # Second rendu, vues repliées : seules les 4 principales se chargent sous son jeton.
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": "second"}))
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('.vignette:not([data-secondaire]) img')]"
+        ".every((i) => i.src.endsWith('jeton=second') && i.complete && i.naturalWidth)"
+    )
+    emettre(ecran, piece("en_cours", "ok"))
+    page.get_by_role("button", name="+6 vues").click()
+    expect(page.locator(".vignette:visible")).to_have_count(4)
+    srcs = page.locator(".vignette:visible img").evaluate_all("(i) => i.map((e) => e.src)")
+    assert all(src.endswith("jeton=second") for src in srcs), srcs

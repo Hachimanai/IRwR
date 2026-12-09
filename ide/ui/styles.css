@@ -212,9 +212,23 @@ body {
 }
 
 .bouton:not(:disabled, [aria-disabled="true"]):active,
-.ligne-piece:hover:active,
+.ligne-piece:not([aria-current="true"]):hover:active,
 .vignette .ouvrir:active {
   background: var(--appui);
+}
+
+/* Le fond seul se voit peu : un bord marque aussi le survol, y compris d'un PNG qui remplit sa
+   vignette. */
+.bouton:not(:disabled, [aria-disabled="true"], .action):hover {
+  border-color: var(--secondaire);
+}
+
+.ligne-piece:not([aria-current="true"]):hover {
+  border-left-color: var(--bordure);
+}
+
+.vignette .ouvrir:hover {
+  box-shadow: 0 0 0 1px var(--secondaire);
 }
 
 .bouton:disabled,

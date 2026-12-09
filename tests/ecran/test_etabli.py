@@ -593,9 +593,23 @@ def test_survol_et_appui_changent_le_fond_des_controles_disponibles(ecran: Ecran
     ligne = page.get_by_role("button", name="echec ÉCHEC")
     ligne.hover()
     assert ligne.evaluate(fond) == "rgb(24, 26, 30)"
+    assert ligne.evaluate("(e) => getComputedStyle(e).borderLeftColor") == "rgb(44, 48, 54)"
     page.mouse.down()
     assert ligne.evaluate(fond) == "rgb(18, 20, 23)"
     page.mouse.up()
+    # Le clic l'a affichée : elle ne réagit plus ni au survol ni à l'appui.
+    expect(ligne).to_have_attribute("aria-current", "true")
+    ligne.hover()
+    page.mouse.down()
+    assert ligne.evaluate(fond) == "rgb(21, 23, 26)"
+    page.mouse.up()
+    # Un bouton disponible et une vignette marquent le survol d'un bord.
+    nouvelle = page.locator("#nouvelle")
+    nouvelle.hover()
+    assert nouvelle.evaluate("(e) => getComputedStyle(e).borderColor") == "rgb(163, 167, 173)"
+    vignette = page.locator(".vignette:visible .ouvrir").first
+    vignette.hover()
+    assert "163, 167, 173" in vignette.evaluate("(e) => getComputedStyle(e).boxShadow")
     # Un bouton grisé ne réagit pas au survol.
     bambu = page.locator("#bambu")
     expect(bambu).to_have_attribute("aria-disabled", "true")

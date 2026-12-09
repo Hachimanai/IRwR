@@ -50,7 +50,9 @@ faible est ÉCHEC sur panneau. Un jeton nouveau ou modifié repasse par `tests/j
 | `--sur-action` sur `--action-appui` | 7,29 | |
 
 `--survol` et `--appui` sont plus sombres que `--panneau` : chaque texte y garde au moins son
-rapport sur panneau (ÉCHEC : 6,39 et 6,76). Un contrôle grisé ne change pas au survol.
+rapport sur panneau (ÉCHEC : 6,39 et 6,76). Un contrôle grisé ne change pas au survol, la pièce
+affichée non plus. Le survol se marque aussi d'un bord : `--secondaire` sur un bouton, liseré
+`--secondaire` sur une vignette, bord gauche `--bordure` sur une ligne de la liste.
 
 ## Polices
 
