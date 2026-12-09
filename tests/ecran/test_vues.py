@@ -360,8 +360,12 @@ def test_un_chargement_depasse_est_ignore(ecran: Ecran) -> None:
     lent = "run-lent"
     seul_le_stl = re.compile(re.escape(f".stl?jeton={quote(lent, safe='')}") + "$")
     page.route(seul_le_stl, lambda route: retenus.append(route))
-    with page.expect_request(seul_le_stl):
-        emettre(ecran, piece("ok", "ok", affichage={"jeton": lent}))
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": lent}))
+    # Le gestionnaire de route tourne après l'envoi de la requête : l'attendre, borné à 5 s.
+    for _ in range(500):
+        if retenus:
+            break
+        page.wait_for_timeout(10)
     assert len(retenus) == 1
     rapide = "run-rapide"
     emettre(ecran, piece("ok", "ok", affichage={"jeton": rapide}))
