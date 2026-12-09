@@ -90,6 +90,13 @@ contredire ces règles.
   script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP les refuse.
   Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,
   recopiées de `DESIGN.md`.
+- **Clavier** (15A, 17A, 19A, D24) : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
+  qui agit selon le focus. Ctrl+Entrée valide un champ de cote modifié, Générer ailleurs ;
+  Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
+  d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
+  tabulation. Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier du DOM
+  et placé en haut par la feuille de style. Un bouton indisponible avec une raison reste
+  focalisable (`aria-disabled`, raison par `aria-describedby`).
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
   d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
   importmap en ligne (`ui/three/SOURCES.md`).
@@ -142,6 +149,8 @@ contredire ces règles.
     Écriture dans `.piece.py.cote` du même dossier, créé aux droits de l'original, relecture de
     l'empreinte, puis renommage ; la surveillance ignore ce temporaire (`est_temporaire`). La
     commande rend la nouvelle empreinte : la saisie suivante n'attend pas l'événement ;
+  - `cargo test` écrit et compare ses réponses de référence (demande, puis `retour` ou texte du
+    `refus`) dans `tests/fixtures/contrat/ecrire_cote/`, que le bouchon du banc rend ;
   - le lecteur suit les fins de ligne de Python (`\n`, `\r\n`, `\r` seul), la marque
     d'ordre des octets et les f-strings imbriquées de Python 3.12.
 - **Préférences** (`preferences`) : dernière pièce affichée et dépli « +6 vues », dans
@@ -169,11 +178,11 @@ contredire ces règles.
 - Banc d'écran : `uv run pytest tests/ecran` sert `ui/` en statique (avec la CSP de
   `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Le
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
-  bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/` et `atelier.json` :
-  aucun état recalculé en JS. Son `convertFileSrc` rend la forme `http://asset.localhost/`
-  (Chromium ne charge pas le schéma `asset:`), que la route du banc sert comme `out/`. Toute
-  autre requête hors du serveur local est arrêtée et fait échouer le test, comme une erreur de
-  la page.
+  bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/` et
+  `atelier.json` : aucun état recalculé en JS. Son `convertFileSrc` rend la forme
+  `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
+  sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
+  test, comme une erreur de la page.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
 - cargo et WebKitGTK sont facultatifs : `init.sh` les signale sans échouer, et le travail de

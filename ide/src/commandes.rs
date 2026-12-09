@@ -1051,6 +1051,23 @@ mod tests {
         fs::remove_dir_all(racine).unwrap();
     }
 
+    /// Sortie de référence lue par le banc d'écran : écrite si elle manque, comparée sinon.
+    /// Changée exprès : supprimer le fichier et relancer.
+    fn comparer_a_la_reference(fichier: &Path, texte: &str) {
+        match fs::read_to_string(fichier) {
+            Ok(ecrit) => assert_eq!(
+                ecrit,
+                texte,
+                "{} diffère : le supprimer pour le réécrire",
+                fichier.display()
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::write(fichier, texte).unwrap()
+            }
+            Err(e) => panic!("{} : {e}", fichier.display()),
+        }
+    }
+
     /// Enveloppe de référence de la commande `atelier`, lue par le banc d'écran : écrite si elle
     /// manque, comparée sinon. `sortie` y vaut `/depot/out`, hors de tout dossier jetable.
     #[test]
@@ -1067,19 +1084,67 @@ mod tests {
             serde_json::to_value(photographier(&racine, &FileDesRuns::default(), false)).unwrap();
         atelier["sortie"] = "/depot/out".into();
         let texte = serde_json::to_string_pretty(&atelier).unwrap() + "\n";
-        let fichier = fixtures().join("../atelier.json");
-        match fs::read_to_string(&fichier) {
-            Ok(ecrit) => assert_eq!(
-                ecrit,
-                texte,
-                "{} diffère : le supprimer pour le réécrire",
-                fichier.display()
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                fs::write(&fichier, texte).unwrap()
-            }
-            Err(e) => panic!("{} : {e}", fichier.display()),
-        }
+        comparer_a_la_reference(&fixtures().join("../atelier.json"), &texte);
         fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Réponses de référence de `ecrire_cote`, lues par le banc d'écran : chaque cas écrit sur la
+    /// source de la pièce `exemple` de `atelier.json`, telle qu'elle y est lue, et rend soit le
+    /// `Retour`, soit le texte du refus.
+    #[test]
+    fn les_sorties_de_reference_de_ecrire_cote() {
+        let source = "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n";
+        let lue = ide::etat::empreinte(source.as_bytes());
+        // L'empreinte d'un fichier que Claude aurait réécrit depuis la lecture.
+        let autre = "0".repeat(64);
+        let cas = [
+            ("ecrite", "PAS", 1, lue.as_str(), "15,5"),
+            ("inchangee", "PAS", 1, lue.as_str(), "14"),
+            ("saisie_invalide", "PAS", 1, lue.as_str(), "15,5,0"),
+            ("modifie_ailleurs", "PAS", 1, autre.as_str(), "15"),
+        ];
+        let dossier = fixtures().join("../ecrire_cote");
+        fs::create_dir_all(&dossier).unwrap();
+        for (nom, constante, ligne, empreinte, saisie) in cas {
+            let racine = depot(&format!("cote-reference-{nom}"));
+            fs::write(racine.join("pieces/exemple/piece.py"), source).unwrap();
+            let app = tauri::test::mock_app();
+            preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+            let demande = serde_json::json!({
+                "nom": "exemple",
+                "constante": constante,
+                "ligne": ligne,
+                "empreinte": empreinte,
+                "saisie": saisie,
+            });
+            let reponse = match ecrire_cote(
+                app.state(),
+                "exemple".to_owned(),
+                constante.to_owned(),
+                ligne,
+                empreinte.to_owned(),
+                saisie.to_owned(),
+            ) {
+                Ok(retour) => serde_json::json!({"demande": demande, "retour": retour}),
+                Err(refus) => serde_json::json!({"demande": demande, "refus": refus.to_string()}),
+            };
+            let texte = serde_json::to_string_pretty(&reponse).unwrap() + "\n";
+            comparer_a_la_reference(&dossier.join(format!("{nom}.json")), &texte);
+            fs::remove_dir_all(racine).unwrap();
+        }
+        for entree in fs::read_dir(&dossier).unwrap() {
+            let fichier = entree.unwrap().file_name().to_string_lossy().into_owned();
+            let sans = fichier.strip_suffix(".json").unwrap_or(&fichier);
+            assert!(
+                cas.iter().any(|(c, ..)| *c == sans),
+                "{fichier} ne correspond à aucun cas"
+            );
+        }
+        let lecture = serde_json::from_str::<serde_json::Value>(
+            &fs::read_to_string(fixtures().join("../atelier.json")).unwrap(),
+        )
+        .unwrap()["pieces"][0]["cotes"]["empreinte"]
+            .clone();
+        assert_eq!(lecture, lue, "atelier.json ne lit plus la même source");
     }
 }

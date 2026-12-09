@@ -11,6 +11,10 @@ const DUREE_COPIE = 2000;
 const HAUTEUR_TRACE = 520;
 // Caractères gardés de la fin de out/<nom>.log.
 const FIN_DU_JOURNAL = 65536;
+// Durée du ✓ à droite d'un champ de cote après une écriture réussie (17A), en ms.
+const DUREE_COCHE = 1000;
+// Début du refus d'`ecrire_cote` quand le fichier a changé depuis sa lecture : le champ se relit.
+const MODIFIE_AILLEURS = "modifié ailleurs";
 const BANDEAUX = {
   "en cours": "en cours",
   "dernier réussi": "dernier rendu réussi, pas la version actuelle",
@@ -127,10 +131,20 @@ function age(fin) {
   return `il y a ${Math.floor(secondes / 86400)} j`;
 }
 
+// Temps écoulé depuis `debut`, en minutes et secondes : « 1:05 ».
+function chrono(debut) {
+  const secondes = Math.max(0, Math.floor((Date.now() - Date.parse(debut)) / 1000));
+  if (Number.isNaN(secondes)) return "";
+  return `${Math.floor(secondes / 60)}:${String(secondes % 60).padStart(2, "0")}`;
+}
+
+// Hors de la région annoncée : le chrono d'un run, sinon l'âge du rendu.
 function dessinerAge() {
   const a = piece()?.affichage;
-  const montre = a?.fin && !RUN.includes(a.etat);
-  texte(document.querySelector("#ligne-etat .age"), montre ? ` · ${age(a.fin)}` : "");
+  let valeur = "";
+  if (a?.chrono) valeur = chrono(a.chrono);
+  else if (a?.fin && !RUN.includes(a.etat)) valeur = age(a.fin);
+  texte(document.querySelector("#ligne-etat .age"), valeur ? ` · ${valeur}` : "");
 }
 
 function dessiner() {
@@ -185,6 +199,8 @@ function dessinerListe() {
     bouton.dataset.etat = p.affichage.etat;
     bouton.title = `${p.nom} · ${p.affichage.mot}`;
     bouton.setAttribute("aria-current", String(p.nom === ecran.choisie));
+    // Un seul arrêt de tabulation pour la liste : la pièce affichée ; ↑↓ passent aux autres.
+    bouton.tabIndex = p.nom === ecran.choisie ? 0 : -1;
     texte(bouton.querySelector(".symbole"), p.affichage.symbole);
     texte(bouton.querySelector(".nom"), p.nom);
     texte(bouton.querySelector(".lecteur"), ` ${p.affichage.mot}`);
@@ -205,21 +221,26 @@ function dessinerPiece() {
   const ligne = $("ligne-etat");
   if (a) ligne.dataset.etat = a.etat;
   else delete ligne.dataset.etat;
+  texte(ligne.querySelector(".nom-annonce"), p ? `${p.nom} : ` : "");
   texte(ligne.querySelector(".symbole"), a?.symbole);
   texte(ligne.querySelector(".mot"), a?.mot);
   texte(ligne.querySelector(".detail"), a?.detail ? ` · ${a.detail}` : "");
   dessinerAge();
 
+  // Arrêter caché sous le focus : le focus passe à la ligne d'état.
+  if (!a?.arreter && document.activeElement === $("arreter")) ligne.focus();
   $("arreter").hidden = !a?.arreter;
   $("generer").disabled = !p;
   texte($("generer"), a && RUN.includes(a.etat) ? "Relancer" : "Générer");
-  const bambu = $("bambu");
-  bambu.disabled = !p || !ecran.atelier.bambu || !p.export;
-  bambu.title = !ecran.atelier?.bambu
+  // Grisé mais focalisable : sa raison se lit au clavier par aria-describedby.
+  const raison = !ecran.atelier?.bambu
     ? "Bambu Studio introuvable"
     : !p?.export
       ? "pas d'export"
-      : `ouvre ${p.export}`;
+      : null;
+  $("bambu").setAttribute("aria-disabled", String(Boolean(raison)));
+  $("bambu").title = raison ?? `ouvre ${p.export}`;
+  texte($("raison-bambu"), raison);
   $("lancement").hidden = !p?.lancement;
   texte($("lancement"), p?.lancement ? `✗ lancement impossible : ${p.lancement}` : "");
 
@@ -411,26 +432,144 @@ function lireJournal() {
     );
 }
 
+// Champ d'une cote littérale : écrit à Entrée ou à la sortie du champ (D11), remis par Échap.
+function champDeCote(rang) {
+  const nom = document.createElement("dt");
+  const etiquette = document.createElement("label");
+  etiquette.htmlFor = `cote-${rang}`;
+  nom.append(etiquette);
+  const valeur = document.createElement("dd");
+  const champ = document.createElement("input");
+  champ.id = `cote-${rang}`;
+  champ.className = "champ-cote";
+  champ.type = "text";
+  champ.inputMode = "decimal";
+  champ.autocomplete = "off";
+  champ.spellcheck = false;
+  champ.title = "Entrée : écrire · Échap : remettre";
+  champ.setAttribute("aria-describedby", `retour-${rang}`);
+  const retour = document.createElement("span");
+  retour.id = `retour-${rang}`;
+  retour.className = "retour-cote";
+  retour.setAttribute("aria-live", "polite");
+  champ.addEventListener("input", () => {
+    // La lecture vue au début de la saisie : l'écriture la redemande telle quelle.
+    if (!champ.depart) {
+      const p = piece();
+      champ.depart = { nom: p.nom, empreinte: p.cotes.empreinte };
+    }
+    champ.removeAttribute("aria-invalid");
+    texte(retour, "");
+  });
+  champ.addEventListener("blur", () => ecrireCote(champ));
+  valeur.append(champ, retour);
+  return [nom, valeur];
+}
+
+function calculee() {
+  const nom = document.createElement("dt");
+  const valeur = document.createElement("dd");
+  valeur.className = "calculee";
+  return [nom, valeur];
+}
+
+// Les cotes restent en place tant que la pièce et ses constantes ne changent pas : une saisie
+// en cours n'est jamais réécrite par un événement.
 function dessinerCotes(p) {
   const liste = $("cotes");
   if (!p?.cotes) {
     const vide = document.createElement("dd");
     texte(vide, p ? "cotes illisibles" : "");
     liste.replaceChildren(vide);
+    liste.dataset.cle = "";
     return;
   }
-  liste.replaceChildren(
-    ...p.cotes.cotes.flatMap((cote) => {
-      const nom = document.createElement("dt");
-      texte(nom, cote.nom);
-      const valeur = document.createElement("dd");
-      texte(valeur, cote.texte);
-      if (!cote.litterale) {
-        valeur.className = "calculee";
-        valeur.title = cote.texte;
+  const cotes = p.cotes.cotes;
+  const cle = [p.nom, ...cotes.map((c) => `${c.nom}:${c.ligne}:${c.litterale}`)].join("/");
+  if (liste.dataset.cle !== cle) {
+    liste.dataset.cle = cle;
+    liste.replaceChildren(...cotes.flatMap((c, rang) => (c.litterale ? champDeCote(rang) : calculee())));
+  }
+  const termes = liste.querySelectorAll("dt");
+  const valeurs = liste.querySelectorAll("dd");
+  for (const [rang, cote] of cotes.entries()) {
+    const etiquette = termes[rang].querySelector("label") ?? termes[rang];
+    texte(etiquette, cote.nom);
+    const champ = valeurs[rang].querySelector(".champ-cote");
+    if (!champ) {
+      // Constante calculée : son expression, en gris et en infobulle, non éditable (17A).
+      texte(valeurs[rang], cote.texte);
+      valeurs[rang].title = cote.texte;
+      continue;
+    }
+    champ.cote = cote;
+    if (!champ.depart && champ.value !== cote.texte) champ.value = cote.texte;
+  }
+}
+
+// Remet la valeur du fichier, sans rien écrire (17A).
+function remettre(champ) {
+  champ.depart = null;
+  champ.value = champ.cote.texte;
+  champ.removeAttribute("aria-invalid");
+  texte(champ.nextElementSibling, "");
+}
+
+function cocher(retour) {
+  const coche = document.createElement("span");
+  coche.setAttribute("aria-hidden", "true");
+  coche.textContent = "✓";
+  const lu = document.createElement("span");
+  lu.className = "lecteur";
+  lu.textContent = "écrite";
+  retour.replaceChildren(coche, lu);
+  clearTimeout(retour.minuterie);
+  retour.minuterie = setTimeout(() => retour.replaceChildren(), DUREE_COCHE);
+}
+
+// Écrit la saisie d'un champ modifié, une seule demande à la fois ; la relance vient de la
+// surveillance du cœur (E1), l'état ↻ de l'événement qui suit.
+function ecrireCote(champ) {
+  const depart = champ.depart;
+  if (!depart || champ.enVol || champ.value === champ.refusee) return;
+  const retour = champ.nextElementSibling;
+  const demande = {
+    nom: depart.nom,
+    constante: champ.cote.nom,
+    ligne: champ.cote.ligne,
+    empreinte: depart.empreinte,
+    saisie: champ.value,
+  };
+  champ.enVol = true;
+  invoquer("ecrire_cote", demande).then(
+    (reponse) => {
+      champ.enVol = false;
+      champ.refusee = null;
+      // La saisie suivante redemande l'empreinte écrite, sans attendre l'événement.
+      const lecture = ecran.atelier.pieces.find((p) => p.nom === demande.nom)?.cotes;
+      if (lecture?.empreinte === demande.empreinte) lecture.empreinte = reponse.empreinte;
+      if (champ.value !== demande.saisie) {
+        // Saisie reprise pendant l'écriture : elle part du fichier écrit.
+        champ.depart = { nom: demande.nom, empreinte: reponse.empreinte };
+        return;
       }
-      return [nom, valeur];
-    }),
+      champ.depart = null;
+      if (reponse.ecriture === "écrite") cocher(retour);
+      else champ.value = champ.cote.texte;
+    },
+    (refus) => {
+      champ.enVol = false;
+      const message = String(refus);
+      texte(retour, message);
+      if (message.startsWith(MODIFIE_AILLEURS)) {
+        // Rien écrit : le champ reprend la valeur du fichier, relue par l'événement suivant.
+        champ.depart = null;
+        champ.value = champ.cote.texte;
+      } else {
+        champ.refusee = demande.saisie;
+        champ.setAttribute("aria-invalid", "true");
+      }
+    },
   );
 }
 
@@ -469,14 +608,51 @@ function generer() {
   invoquer("generer", { nom: p.nom }).catch(refuser("Générer"));
 }
 
+function arreter() {
+  $("refus").hidden = true;
+  invoquer("arreter", { nom: ecran.choisie }).catch(refuser("Arrêter"));
+}
+
+// Passe à la pièce voisine dans la liste (↑↓), qui s'affiche et garde le focus.
+function voisine(bouton, pas) {
+  const boutons = [...$("liste").querySelectorAll(".ligne-piece")];
+  const suivant = boutons[boutons.indexOf(bouton) + pas];
+  if (!suivant) return;
+  choisir(suivant.dataset.nom);
+  suivant.focus();
+}
+
+// Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus (15A, 17A, 19A, D24).
+function clavier(evenement) {
+  const cible = document.activeElement;
+  const champ = cible?.classList.contains("champ-cote") ? cible : null;
+  const { key, ctrlKey } = evenement;
+  if (key === "Enter" && ctrlKey) {
+    // Dans un champ modifié, l'écriture relance le rendu : un seul run, de la valeur affichée.
+    if (champ?.depart) ecrireCote(champ);
+    else generer();
+  } else if (key === "Enter" && champ) {
+    ecrireCote(champ);
+  } else if (key === "Escape" && champ) {
+    remettre(champ);
+  } else if (key === "Escape" && cible?.closest(".ligne") && piece()?.affichage.arreter) {
+    arreter();
+  } else if (key === "Escape" && ecran.grande) {
+    fermerEnGrand();
+  } else if ((key === "ArrowDown" || key === "ArrowUp") && cible?.classList.contains("ligne-piece")) {
+    voisine(cible, key === "ArrowDown" ? 1 : -1);
+  } else {
+    return;
+  }
+  evenement.preventDefault();
+}
+
 function brancher() {
   $("generer").addEventListener("click", generer);
   document.querySelector(".generer-3d").addEventListener("click", generer);
-  $("arreter").addEventListener("click", () => {
-    $("refus").hidden = true;
-    invoquer("arreter", { nom: ecran.choisie }).catch(refuser("Arrêter"));
-  });
+  $("arreter").addEventListener("click", arreter);
   $("bambu").addEventListener("click", () => {
+    if ($("bambu").getAttribute("aria-disabled") === "true") return;
     $("refus").hidden = true;
     invoquer("ouvrir_bambu", { nom: ecran.choisie }).catch(refuser("Bambu Studio"));
   });
@@ -501,12 +677,7 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
-  document.addEventListener("keydown", (evenement) => {
-    if (evenement.key === "Escape" && ecran.grande) {
-      evenement.preventDefault();
-      fermerEnGrand();
-    }
-  });
+  document.addEventListener("keydown", clavier);
   $("trace").addEventListener("toggle", () => {
     ecran.journal = "";
     lireJournal();

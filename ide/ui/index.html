@@ -7,13 +7,6 @@
 <script type="module" src="etabli.js"></script>
 </head>
 <body>
-<header class="entete">
-  <h1 class="titre">Établi</h1>
-  <p class="courante"><span id="nom-piece" class="nom-piece"></span> <span id="filiere" class="filiere"></span></p>
-  <span class="espace"></span>
-  <button id="generer" class="bouton action" type="button" disabled>Générer</button>
-  <button id="bambu" class="bouton" type="button" disabled>Bambu Studio</button>
-</header>
 <div class="etabli">
   <nav class="pieces" aria-label="pièces">
     <ul id="liste" class="liste"></ul>
@@ -22,8 +15,8 @@
   </nav>
   <main class="piece" aria-label="pièce">
     <div class="ligne">
-      <p id="ligne-etat" class="ligne-etat"><span class="annonce" aria-live="polite"><span class="symbole"></span> <span class="mot"></span><span class="detail"></span></span><span class="age"></span></p>
-      <button id="arreter" class="bouton" type="button" hidden>Arrêter</button>
+      <p id="ligne-etat" class="ligne-etat" tabindex="0"><span class="annonce" aria-live="polite"><span class="lecteur nom-annonce"></span><span class="symbole" aria-hidden="true"></span> <span class="mot"></span><span class="detail"></span></span><span class="age"></span></p>
+      <button id="arreter" class="bouton" type="button" title="Échap" hidden>Arrêter</button>
     </div>
     <p id="lancement" class="alerte" hidden></p>
     <p id="refus" class="alerte" hidden></p>
@@ -70,5 +63,14 @@
     </section>
   </aside>
 </div>
+<!-- Après l'établi : dernier dans l'ordre de tabulation (15A), placé en haut par la feuille de style. -->
+<header class="entete">
+  <h1 class="titre">Établi</h1>
+  <p class="courante"><span id="nom-piece" class="nom-piece"></span> <span id="filiere" class="filiere"></span></p>
+  <span class="espace"></span>
+  <button id="generer" class="bouton action" type="button" disabled>Générer</button>
+  <button id="bambu" class="bouton" type="button" aria-disabled="true" aria-describedby="raison-bambu">Bambu Studio</button>
+  <span id="raison-bambu" hidden></span>
+</header>
 </body>
 </html>

@@ -15,6 +15,7 @@ from banc import (
     UI,
     Ecran,
     atelier,
+    ligne,
     png,
     reponses_par_defaut,
 )
@@ -44,10 +45,6 @@ def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
     return {**p, "nom": nom or cas, **champs}
 
 
-def ligne(ecran: Ecran) -> str:
-    return re.sub(r"\s+", " ", ecran.page.locator("#ligne-etat").inner_text()).strip()
-
-
 def bandeau(ecran: Ecran, region: str) -> str | None:
     element = ecran.page.locator(f"{region} .bandeau")
     return element.inner_text() if element.is_visible() else None
@@ -57,7 +54,8 @@ def bandeau(ecran: Ecran, region: str) -> str | None:
 # de la 3D, marque et bandeau des PNG, message de la zone 3D.
 TABLEAU_4A = {
     "jamais": ("○ jamais généré", "vide", None, "vide", None, "jamais générée"),
-    "en_cours": ("↻ en cours", "en cours", "en cours", "en cours", "en cours", None),
+    # Le chrono du run, parti à 16:30:00 (DT4).
+    "en_cours": ("↻ en cours · 0:16", "en cours", "en cours", "en cours", "en cours", None),
     "en_attente_terminal": (
         "… en attente · terminal",
         "en cours",

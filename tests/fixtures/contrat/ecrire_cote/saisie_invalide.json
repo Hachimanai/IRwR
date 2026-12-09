@@ -1,0 +1,10 @@
+{
+  "demande": {
+    "constante": "PAS",
+    "empreinte": "526d4a6bcb0b30c3e4510f7ff2cadc346a589b63fafcdce49e9e4fe488ca508d",
+    "ligne": 1,
+    "nom": "exemple",
+    "saisie": "15,5,0"
+  },
+  "refus": "saisie invalide : \"15,5,0\""
+}

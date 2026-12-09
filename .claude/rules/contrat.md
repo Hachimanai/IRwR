@@ -27,8 +27,8 @@ décrits dans `docs/generer.md` ; `tests/fixtures/contrat/` porte les exemples d
 de pièce et les cotes (`cotes.json`, vérifié contre `ast` par `tests/test_cotes.py`). Le
 lecteur Rust est `ide/src/etat.rs` (règle de nom : `ide/src/inventaire.rs` ; cotes :
 `ide/src/cotes.rs`) ; il lit les mêmes exemples, et `tests/fixtures/contrat/affichage/` garde les sorties de référence
-d'`affichage()` ; `preferences/` et `atelier.json` gardent celles des commandes `preferences` et
-`atelier`, lues par le banc d'écran (`tests/ecran/`).
+d'`affichage()` ; `preferences/`, `ecrire_cote/` et `atelier.json` gardent celles des commandes
+`preferences`, `ecrire_cote` et `atelier`, lues par le banc d'écran (`tests/ecran/`).
 
 ## Règles
 

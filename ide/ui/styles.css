@@ -141,7 +141,9 @@ body {
   font-family: var(--police);
 }
 
+/* Dernier du DOM, pour l'ordre de tabulation (15A), mais en haut de l'écran. */
 .entete {
+  order: -1;
   flex: none;
   display: flex;
   align-items: center;
@@ -190,7 +192,8 @@ body {
   white-space: nowrap;
 }
 
-.bouton:disabled {
+.bouton:disabled,
+.bouton[aria-disabled="true"] {
   color: var(--secondaire);
   cursor: default;
 }
@@ -560,6 +563,48 @@ body {
 
 .liste-cotes .calculee {
   color: var(--secondaire);
+}
+
+.liste-cotes dt label {
+  cursor: text;
+}
+
+.liste-cotes dd:has(.champ-cote) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.champ-cote {
+  width: 12ch;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--bordure);
+  border-radius: 4px;
+  background: var(--fond);
+  color: var(--texte);
+  caret-color: var(--action);
+  font: inherit;
+}
+
+/* Saisie refusée par le cœur : le champ en rouge, la raison à sa droite. */
+.champ-cote[aria-invalid="true"] {
+  border-color: var(--echec);
+  color: var(--echec);
+}
+
+.retour-cote {
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  color: var(--avert);
+}
+
+.champ-cote[aria-invalid="true"] + .retour-cote {
+  color: var(--echec);
+}
+
+.retour-cote [aria-hidden="true"] {
+  color: var(--ok);
 }
 
 /* Sous 1400 px de large, les 4 vues passent en une rangée au-dessus des cotes. */

@@ -4,6 +4,7 @@ du bouchon de `window.__TAURI__`, et la page servie."""
 import io
 import itertools
 import json
+import re
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +35,10 @@ def _lire(dossier: str) -> dict[str, Any]:
 
 
 # Sorties de référence écrites par cargo test : affichage() par cas, réponses de `preferences`,
-# enveloppe de la réponse `atelier`.
+# demandes et réponses (`retour` ou `refus`) d'`ecrire_cote`, enveloppe de la réponse `atelier`.
 AFFICHAGES = {cas: reference["affichage"] for cas, reference in _lire("affichage").items()}
 PREFERENCES = _lire("preferences")
+ECRITURES = _lire("ecrire_cote")
 ENVELOPPE = json.loads((CONTRAT / "atelier.json").read_text(encoding="utf-8"))
 SORTIE = ENVELOPPE["sortie"]
 
@@ -99,6 +101,7 @@ def reponses_par_defaut() -> dict[str, Any]:
         "noter_preferences": None,
         "ouvrir_bambu": None,
         "tracer_ecran": None,
+        "ecrire_cote": ECRITURES["ecrite"]["retour"],
     }
 
 
@@ -152,6 +155,19 @@ class Ecran:
         self.page.wait_for_selector("body[data-pret]", state="attached")
         return reponse
 
+    def repondre(self, commande: str, reponse: dict[str, Any]) -> None:
+        """Fait rendre à `commande` le `retour` ou le `refus` de `reponse` à partir de maintenant."""
+        self.page.evaluate(
+            """([commande, reponse]) => {
+          const bouchon = window.__BOUCHON__;
+          bouchon.refus ??= {};
+          delete bouchon.refus[commande];
+          if ("refus" in reponse) bouchon.refus[commande] = reponse.refus;
+          else bouchon.reponses[commande] = reponse.retour;
+        }""",
+            [commande, reponse],
+        )
+
     def emettre(self, payload: Any) -> None:
         """Pousse l'événement `affichage`, comme le cœur."""
         self.page.evaluate("(p) => window.__BOUCHON__.emettre('affichage', p)", payload)
@@ -164,3 +180,14 @@ class Ecran:
             if a["commande"] == commande
         ]
 
+
+def ligne(ecran: Ecran) -> str:
+    """Le texte vu de la ligne d'état, sans ce que seul le lecteur d'écran lit."""
+    vu = ecran.page.locator("#ligne-etat").evaluate(
+        """(el) => {
+      const copie = el.cloneNode(true);
+      copie.querySelectorAll(".lecteur").forEach((n) => n.remove());
+      return copie.textContent;
+    }"""
+    )
+    return re.sub(r"\s+", " ", vu).strip()

@@ -1,0 +1,10 @@
+{
+  "demande": {
+    "constante": "PAS",
+    "empreinte": "0000000000000000000000000000000000000000000000000000000000000000",
+    "ligne": 1,
+    "nom": "exemple",
+    "saisie": "15"
+  },
+  "refus": "modifié ailleurs : rien écrit, relire"
+}

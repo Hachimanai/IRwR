@@ -1,0 +1,13 @@
+{
+  "demande": {
+    "constante": "PAS",
+    "empreinte": "526d4a6bcb0b30c3e4510f7ff2cadc346a589b63fafcdce49e9e4fe488ca508d",
+    "ligne": 1,
+    "nom": "exemple",
+    "saisie": "15,5"
+  },
+  "retour": {
+    "ecriture": "écrite",
+    "empreinte": "fea1ba2b6446a12f391f692eb7bcdf3025c615da00668af1bea85b4e056fd68e"
+  }
+}
