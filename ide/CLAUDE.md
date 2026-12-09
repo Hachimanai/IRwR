@@ -90,7 +90,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   les refuse.
   Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,
   recopiées de `DESIGN.md`.
-- **Clavier** (15A, 17A, 19A, D24) : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
+- **Clavier** : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
   qui agit selon le focus. Ctrl+Entrée valide un champ de cote modifié, Générer ailleurs ;
   Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
   d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
@@ -123,7 +123,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     lance toujours ;
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
-  - Arrêter un run de terminal (D21) : aucun signal hors de la garde `groupe_a_signaler`
+  - Arrêter un run de terminal : aucun signal hors de la garde `groupe_a_signaler`
     (`docs/ide.md`, « Arrêter ») ;
   - `runs` reçoit la commande à lancer (`Commande`) : les tests lancent un faux `generer` ;
   - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
@@ -186,13 +186,14 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 
 ## Vérifier avant de conclure
 
-- `sh ide/ide.sh --test` : build, `cargo test`, `cargo fmt --check` et
-  `cargo clippy --all-targets -- -D warnings`, sans lancer l'appli. `sh ide/ide.sh` construit,
-  lance `cargo test`, puis l'appli.
+- `sh ide/ide.sh --test` : `cargo build --locked`, `cargo test --locked`, `cargo fmt --check`
+  et `cargo clippy --locked --all-targets -- -D warnings`, sans lancer l'appli. `sh ide/ide.sh`
+  construit, lance `cargo test`, puis l'appli.
 - `rust-toolchain.toml` fixe la version de Rust ; `Cargo.lock` est versionné.
 - `generer` ou un cas du contrat touché : `uv run pytest` en plus.
 - Banc d'écran : `uv run pytest tests/ecran` sert `ui/` en statique (avec la CSP de
-  `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Le
+  `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Un
+  seul navigateur sert toute la session : le banc passe après les autres tests. Le
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
   bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/` et
   `atelier.json` : aucun état recalculé en JS. Un test peut retenir la réponse d'une commande

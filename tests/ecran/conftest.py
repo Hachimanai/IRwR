@@ -8,6 +8,7 @@ import threading
 import urllib.parse
 from collections.abc import Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -53,6 +54,13 @@ def _raison(erreur: Error) -> str:
     """Le message de lancement de Playwright sur une ligne, sans son cadre."""
     texte = re.sub(r"[╔╗╚╝║═]", " ", erreur.message)
     return re.sub(r"\s+", " ", texte).strip()[:LONGUEUR_D_UNE_RAISON]
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Le banc passe en dernier : son navigateur, ouvert pour la session, garde une boucle asyncio
+    qui ferait échouer l'`asyncio.run` des autres tests."""
+    ici = Path(__file__).parent
+    items.sort(key=lambda item: ici in item.path.parents)
 
 
 @pytest.fixture(scope="session")
