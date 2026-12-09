@@ -1,7 +1,8 @@
 #!/bin/sh
 # Remet l'atelier en état sur ce poste : outils, environnement Python, les deux filières de bout
 # en bout, puis la suite de tests. Idempotent, sans sudo. Échoue si uv ou Blender manque ;
-# Bambu Studio, cargo et WebKitGTK 4.1 (pour ide/) sont seulement signalés.
+# Bambu Studio, cargo, WebKitGTK 4.1 (pour ide/) et un navigateur de Playwright (banc d'écran)
+# sont seulement signalés.
 # Usage : sh init.sh
 set -eu
 
@@ -89,6 +90,26 @@ if command -v bambu-studio >/dev/null 2>&1 || command -v BambuStudio >/dev/null 
 else
     echo "init : Bambu Studio introuvable (facultatif) : à installer pour trancher et imprimer,"
     echo "  flatpak install flathub com.bambulab.BambuStudio"
+fi
+
+# Facultatif : sans navigateur de Playwright, le banc d'écran (tests/ecran/) est sauté.
+if navigateur=$(uv run python -c '
+from playwright.sync_api import Error, sync_playwright
+with sync_playwright() as p:
+    for nom in ("webkit", "chromium"):
+        try:
+            getattr(p, nom).launch(timeout=15000).close()
+        except Error:
+            continue
+        print(nom)
+        break
+    else:
+        raise SystemExit(1)
+' 2>/dev/null); then
+    echo "init : navigateur de Playwright trouvé ($navigateur)"
+else
+    echo "init : aucun navigateur de Playwright ne démarre (facultatif) : le banc d'écran (tests/ecran/) est sauté,"
+    echo "  uv run playwright install chromium    (voir docs/postes.md)"
 fi
 
 echo "init : prêt. Générer une pièce : uv run generer <nom>   (sans nom : menu de sélection)"

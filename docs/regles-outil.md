@@ -54,6 +54,8 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
   aux tests de `generer`, jamais `pieces/` ni `out/` du vrai dépôt.
 - Les tests qui lancent le vrai Blender sont sautés quand il manque : le dire, ne pas conclure
   sur une suite partielle.
+- `tests/ecran/` : banc d'écran de l'IDE (Playwright, voir `ide/CLAUDE.md`), sauté sans
+  navigateur qui démarre ; le dire de même.
 - Les noms des vues sont figés par les tests : renommer une vue est un changement voulu, qui
   met à jour les tests et `docs/generer.md`.
 - Après un changement de rendu, générer une pièce de chaque filière et lire ses PNG.

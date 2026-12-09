@@ -150,6 +150,11 @@ contredire ces règles.
   lance `cargo test`, puis l'appli.
 - `rust-toolchain.toml` fixe la version de Rust ; `Cargo.lock` est versionné.
 - `generer` ou un cas du contrat touché : `uv run pytest` en plus.
+- Banc d'écran : `uv run pytest tests/ecran` sert `ui/` en statique (avec la CSP de
+  `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Le
+  bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
+  bâties en Python depuis `tests/fixtures/contrat/affichage/` et `preferences/` : aucun état
+  recalculé en JS. Toute requête hors du serveur local est arrêtée et fait échouer le test.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
 - cargo et WebKitGTK sont facultatifs : `init.sh` les signale sans échouer, et le travail de

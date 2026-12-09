@@ -24,6 +24,11 @@ travail de pièce s'en passe.
 - **Construire et ouvrir** : `sh ide/ide.sh` (construit, `cargo test`, puis l'appli) ;
   `sh ide/ide.sh --test` vérifie sans ouvrir (build, `cargo test`, `cargo fmt --check`,
   `cargo clippy --all-targets -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
+- **Banc d'écran** (`tests/ecran/`, dans `uv run pytest`) : Playwright 1.64.0 ouvre `ide/ui/`
+  dans WebKit, sinon Chromium, et dit au résumé de pytest lequel a tourné. Sans navigateur qui
+  démarre, le banc est sauté et `init.sh` le signale ; l'installer :
+  `uv run playwright install chromium`. Le WebKit de Playwright demande ICU 74, absente d'Arch :
+  il est écarté au profit de Chromium.
 
 ### Konsole sous l'appli (KWin)
 
