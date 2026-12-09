@@ -144,6 +144,7 @@ body {
 /* Dernier du DOM, pour l'ordre de tabulation (15A), mais en haut de l'écran. */
 .entete {
   order: -1;
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -201,12 +202,19 @@ body {
 /* Raison du bouton Bambu Studio grisé : lue par aria-describedby, montrée au focus clavier. */
 .raison-bambu {
   display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 16px;
+  z-index: 1;
+  padding: 4px 8px;
+  border: 1px solid var(--bordure);
+  background: var(--panneau);
   color: var(--secondaire);
   font-size: var(--taille-texte);
 }
 
 #bambu[aria-disabled="true"]:focus-visible + .raison-bambu {
-  display: inline;
+  display: block;
 }
 
 .action {
@@ -320,6 +328,13 @@ body {
   align-items: center;
   gap: 12px;
   padding: 8px 16px;
+}
+
+/* Arrêter caché garde sa place : la ligne d'état et la zone 3D ne bougent pas quand un run
+   commence ou finit. */
+#arreter[hidden] {
+  display: inline-block !important;
+  visibility: hidden;
 }
 
 .ligne-etat {

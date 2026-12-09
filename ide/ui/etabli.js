@@ -52,8 +52,12 @@ const ecran = {
   focusARendre: null,
   // Note des préférences attendue après les pas de ↑↓.
   noteDifferee: null,
-  // Un clic de souris sur Générer a pris le focus à un champ de cote modifié.
-  saisieAuClic: false,
+  // Écriture envoyée par la sortie d'un champ de cote depuis le dernier appui de souris.
+  ecritureALaSortie: null,
+  // Les écritures de cote partent une à une, chacune sur l'empreinte laissée par la précédente.
+  fileEcritures: Promise.resolve(),
+  // Empreinte d'avant une écriture réussie → empreinte écrite.
+  empreintesSuivantes: new Map(),
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -477,7 +481,9 @@ function champDeCote(rang) {
     champ.removeAttribute("aria-invalid");
     poserRetour(retour, "");
   });
-  champ.addEventListener("blur", () => ecrireCote(champ, true));
+  champ.addEventListener("blur", () => {
+    ecran.ecritureALaSortie = ecrireCote(champ, true);
+  });
   valeur.append(champ, retour);
   return [nom, valeur];
 }
@@ -498,6 +504,7 @@ function saisiesEnCours(liste) {
       valeur: champ.value,
       depart: champ.depart,
       refusee: champ.getAttribute("aria-invalid") === "true",
+      raison: champ.nextElementSibling.textContent,
       focus: document.activeElement === champ,
     });
   }
@@ -546,9 +553,12 @@ function dessinerCotes(p) {
     if (saisie) {
       champ.value = saisie.valeur;
       champ.depart = saisie.depart;
-      if (saisie.refusee) champ.setAttribute("aria-invalid", "true");
+      if (saisie.refusee) {
+        champ.setAttribute("aria-invalid", "true");
+        poserRetour(champ.nextElementSibling, saisie.raison);
+      }
       if (saisie.focus) champ.focus();
-    } else if (!champ.depart && champ.value !== cote.texte) {
+    } else if (!champ.depart && !champ.enVol && champ.value !== cote.texte) {
       champ.value = cote.texte;
     }
   }
@@ -584,13 +594,26 @@ function remettre(champ) {
   poserRetour(champ.nextElementSibling, "");
 }
 
-// Écrit la saisie d'un champ, une seule demande à la fois ; la relance vient de la surveillance
-// du cœur (E1), l'état ↻ de l'événement qui suit. Une saisie refusée ne repart pas d'elle-même
-// à la sortie du champ (`sortie`), seulement par Entrée ou une nouvelle frappe.
+// Empreinte du fichier après les écritures réussies parties de `empreinte`.
+function empreinteActuelle(empreinte) {
+  let suivante = empreinte;
+  while (ecran.empreintesSuivantes.has(suivante)) suivante = ecran.empreintesSuivantes.get(suivante);
+  return suivante;
+}
+
+// Écrit la saisie d'un champ ; la relance vient de la surveillance du cœur (E1), l'état ↻ de
+// l'événement qui suit. Une saisie refusée ne repart pas d'elle-même à la sortie du champ
+// (`sortie`), seulement par Entrée ou une nouvelle frappe. Rend la promesse de l'écriture
+// (« écrite », « inchangée », ou null si refusée ou reprise), ou null si rien ne part.
 function ecrireCote(champ, sortie = false) {
   const depart = champ.depart;
-  if (!depart || champ.enVol) return;
-  if (sortie && champ.getAttribute("aria-invalid") === "true") return;
+  if (!depart) return null;
+  if (champ.enVol) {
+    // Entrée pendant l'écriture : la nouvelle saisie part dès la réponse.
+    if (!sortie) champ.aReprendre = true;
+    return null;
+  }
+  if (sortie && champ.getAttribute("aria-invalid") === "true") return null;
   const retour = champ.nextElementSibling;
   const demande = {
     nom: depart.nom,
@@ -602,14 +625,25 @@ function ecrireCote(champ, sortie = false) {
   // Une frappe pendant l'écriture ouvre une nouvelle saisie.
   champ.depart = null;
   champ.enVol = true;
+  champ.aReprendre = false;
   const reprendre = () => {
-    if (document.activeElement !== champ) ecrireCote(champ, true);
+    const reprise = champ.aReprendre || document.activeElement !== champ;
+    champ.aReprendre = false;
+    return reprise ? ecrireCote(champ, document.activeElement !== champ) : null;
   };
-  invoquer("ecrire_cote", demande).then(
+  const envoi = ecran.fileEcritures.then(() => {
+    demande.empreinte = empreinteActuelle(demande.empreinte);
+    return invoquer("ecrire_cote", demande);
+  });
+  ecran.fileEcritures = envoi.catch(() => {});
+  champ.ecriture = envoi.then(
     (reponse) => {
       champ.enVol = false;
       // La lecture et les saisies parties du fichier d'avant suivent l'empreinte écrite, sans
       // attendre l'événement.
+      if (reponse.empreinte !== demande.empreinte) {
+        ecran.empreintesSuivantes.set(demande.empreinte, reponse.empreinte);
+      }
       const lecture = ecran.atelier.pieces.find((p) => p.nom === demande.nom)?.cotes;
       if (lecture?.empreinte === demande.empreinte) lecture.empreinte = reponse.empreinte;
       for (const autre of document.querySelectorAll(".champ-cote")) {
@@ -617,35 +651,47 @@ function ecrireCote(champ, sortie = false) {
           autre.depart.empreinte = reponse.empreinte;
         }
       }
-      if (champ.depart) {
-        reprendre();
-      } else if (reponse.ecriture === "écrite") {
+      if (champ.depart) return reprendre();
+      if (reponse.ecriture === "écrite") {
         poserRetour(retour, "", true);
       } else if (champ.value === demande.saisie) {
         champ.value = champ.cote.texte;
       }
+      return reponse.ecriture;
     },
     (refus) => {
       champ.enVol = false;
       const message = String(refus);
       if (!champ.isConnected) {
         // Le champ a quitté l'écran (autre pièce) : le refus va à la ligne des refus.
-        refuser(`cote ${demande.constante}`)(refus);
+        refuser(`${demande.nom}, cote ${demande.constante}`)(refus);
       } else if (message.startsWith(MODIFIE_AILLEURS)) {
         // Rien écrit : le champ reprend la valeur du fichier, relue par l'événement suivant.
-        champ.depart = null;
-        champ.value = champ.cote.texte;
-        champ.removeAttribute("aria-invalid");
+        remettre(champ);
         poserRetour(retour, message);
       } else if (champ.depart) {
-        reprendre();
+        return reprendre();
       } else if (champ.value === demande.saisie) {
         champ.depart = depart;
         champ.setAttribute("aria-invalid", "true");
         poserRetour(retour, message);
       }
+      return null;
     },
   );
+  return champ.ecriture;
+}
+
+// Générer une fois l'écriture `ecriture` faite : une cote écrite relance déjà le rendu (E1),
+// une cote inchangée non ; une saisie refusée ou reprise reste à l'écran sans run.
+function genererApres(ecriture) {
+  if (!ecriture) {
+    generer();
+    return;
+  }
+  ecriture.then((resultat) => {
+    if (resultat === "inchangée") generer();
+  });
 }
 
 // Ouvre une vue PNG en grand à la place de la 3D, à sa taille réelle (19A).
@@ -703,9 +749,10 @@ function clavier(evenement) {
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
   const { key, ctrlKey } = evenement;
   if (key === "Enter" && ctrlKey) {
-    // Dans un champ modifié, l'écriture relance le rendu : un seul run, de la valeur affichée.
+    // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
-    if (!evenement.repeat && champ && modifie(champ)) ecrireCote(champ);
+    if (!evenement.repeat && champ?.enVol) genererApres(champ.ecriture);
+    else if (!evenement.repeat && champ && modifie(champ)) genererApres(ecrireCote(champ));
     else if (!evenement.repeat) generer();
   } else if (key === "Enter" && champ) {
     ecrireCote(champ);
@@ -723,17 +770,17 @@ function clavier(evenement) {
   evenement.preventDefault();
 }
 
-// Générer à la souris : si le clic quitte un champ de cote modifié, la sortie du champ écrit la
-// cote, et l'écriture relance le rendu (E1) : un seul run, comme Ctrl+Entrée.
+// Générer à la souris : si le clic quitte un champ de cote dont la sortie écrit la cote, un seul
+// run, comme Ctrl+Entrée. Le second clic d'un double-clic ne relance pas.
 function brancherGenerer(bouton) {
   bouton.addEventListener("mousedown", () => {
-    const champ = document.activeElement;
-    ecran.saisieAuClic = Boolean(champ?.classList.contains("champ-cote") && modifie(champ));
+    ecran.ecritureALaSortie = null;
   });
   bouton.addEventListener("click", (evenement) => {
-    const parLaCote = evenement.detail > 0 && ecran.saisieAuClic;
-    ecran.saisieAuClic = false;
-    if (!parLaCote) generer();
+    const ecriture = evenement.detail > 0 ? ecran.ecritureALaSortie : null;
+    ecran.ecritureALaSortie = null;
+    if (evenement.detail > 1) return;
+    genererApres(ecriture);
   });
 }
 

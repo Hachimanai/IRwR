@@ -16,6 +16,7 @@ MAINTENANT = datetime.datetime.fromisoformat("2026-12-08T16:30:16+01:00")
 LUE = ECRITURES["ecrite"]["demande"]["empreinte"]
 ECHEC = "rgb(239, 122, 114)"  # --echec
 SECONDAIRE = "rgb(163, 167, 173)"  # --secondaire
+TEXTE = "rgb(230, 227, 220)"  # --texte
 
 
 def ouvrir(ecran: Ecran, *pieces: dict[str, Any], bambu: bool = False) -> None:
@@ -255,9 +256,13 @@ def test_la_raison_de_bambu_grise_se_lit_au_focus_clavier(ecran: Ecran) -> None:
     page = ecran.page
     raison = page.locator("#raison-bambu")
     expect(raison).to_be_hidden()
+    boutons = page.locator(".entete .bouton")
+    avant = [boutons.nth(i).bounding_box() for i in range(2)]
     page.get_by_role("button", name="Générer").focus()
     page.keyboard.press("Tab")
     expect(raison).to_be_visible()
+    # La raison s'affiche sous le bouton, sans pousser les boutons de l'en-tête.
+    assert [boutons.nth(i).bounding_box() for i in range(2)] == avant
     expect(raison).to_have_text("Bambu Studio introuvable")
     expect(raison).to_have_css("color", SECONDAIRE)
     page.keyboard.press("Shift+Tab")
@@ -594,7 +599,7 @@ def test_un_refus_apres_un_changement_de_piece_se_voit(ecran: Ecran) -> None:
     page.get_by_role("button", name="echec ÉCHEC").click()
     expect(page.locator("#nom-piece")).to_have_text("echec")
     ecran.relacher()
-    expect(page.locator("#refus")).to_have_text(f"✗ cote PAS : {reference['refus']}")
+    expect(page.locator("#refus")).to_have_text(f"✗ exemple, cote PAS : {reference['refus']}")
 
 
 def test_une_saisie_refusee_repart_quand_on_la_redemande(ecran: Ecran) -> None:
@@ -648,6 +653,7 @@ def test_une_saisie_survit_aux_lignes_decalees(ecran: Ecran) -> None:
     emettre(ecran, piece("ok", "exemple", cotes=decalee))
     expect(champ(ecran)).to_have_value("15")
     expect(champ(ecran)).to_be_focused()
+    expect(champ(ecran)).to_have_css("border-color", SECONDAIRE)
     page.keyboard.press("Enter")
     # Partie de la lecture d'avant, elle est refusée par le cœur, « modifié ailleurs ».
     appels = ecran.appels("ecrire_cote")
@@ -745,3 +751,133 @@ def test_cliquer_generer_apres_une_saisie_ne_lance_qu_un_run(ecran: Ecran) -> No
     assert ecran.appels("generer") == []
     page.get_by_role("button", name="Générer").click()
     assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_cliquer_generer_depuis_une_saisie_refusee_genere(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.repondre("ecrire_cote", ECRITURES["saisie_invalide"])
+    zone = champ(ecran)
+    zone.fill("15,5,0")
+    zone.press("Enter")
+    expect(zone).to_have_attribute("aria-invalid", "true")
+    # La saisie rouge ne repart pas à la sortie du champ : le clic génère la pièce telle quelle.
+    page.get_by_role("button", name="Générer").click()
+    assert len(ecran.appels("ecrire_cote")) == 1
+    assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_cliquer_generer_sur_une_cote_inchangee_genere(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.repondre("ecrire_cote", ECRITURES["inchangee"])
+    champ(ecran).fill("14")
+    page.get_by_role("button", name="Générer").click()
+    # Rien écrit, aucun rendu relancé par la surveillance : le clic génère.
+    attendre_appels(ecran, "generer", 1)
+    assert len(ecran.appels("ecrire_cote")) == 1
+    assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_ctrl_entree_sur_une_cote_inchangee_genere(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    ecran.repondre("ecrire_cote", ECRITURES["inchangee"])
+    champ(ecran).fill("14")
+    ecran.page.keyboard.press("Control+Enter")
+    attendre_appels(ecran, "generer", 1)
+    assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_ctrl_entree_pendant_l_ecriture_attend_sa_reponse(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Control+Enter")
+    assert ecran.appels("generer") == []
+    ecran.relacher()
+    expect(retour(ecran)).to_have_text("✓écrite")
+    # Écrite : la surveillance relance le rendu, Ctrl+Entrée n'en ajoute pas.
+    assert len(ecran.appels("ecrire_cote")) == 1
+    assert ecran.appels("generer") == []
+
+
+def test_un_double_clic_sur_generer_ne_lance_qu_un_run(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    ecran.page.get_by_role("button", name="Générer").dblclick()
+    assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_deux_cotes_ecrites_coup_sur_coup_partent_l_une_apres_l_autre(ecran: Ecran) -> None:
+    cotes = lecture(("PAS", 1, "14.0", True), ("TOTAL", 2, "2 * PAS", False), ("JEU", 3, "0.2", True))
+    ouvrir(ecran, piece("ok", "exemple", cotes=cotes))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran, "PAS").fill("15,5")
+    champ(ecran, "JEU").focus()
+    champ(ecran, "JEU").fill("0,3")
+    page.keyboard.press("Enter")
+    # La seconde attend la première, puis part sur l'empreinte qu'elle a écrite.
+    assert len(ecran.appels("ecrire_cote")) == 1
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    appels = ecran.appels("ecrire_cote")
+    assert [(a["constante"], a["empreinte"]) for a in appels] == [("PAS", LUE), ("JEU", ECRITE)]
+    ecran.relacher()
+    expect(page.locator(".retour-cote").nth(1)).to_have_text("✓écrite")
+
+
+def test_un_evenement_pendant_l_ecriture_garde_la_saisie(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill(reference["demande"]["saisie"])
+    page.keyboard.press("Enter")
+    emettre(ecran, piece("ok", "exemple"))
+    expect(champ(ecran)).to_have_value(reference["demande"]["saisie"])
+    ecran.relacher()
+    expect(champ(ecran)).to_have_attribute("aria-invalid", "true")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+    expect(champ(ecran)).to_have_css("color", TEXTE)
+
+
+def test_une_saisie_refusee_garde_sa_raison_quand_la_liste_se_refait(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    champ(ecran).fill(reference["demande"]["saisie"])
+    ecran.page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+    decalee = lecture(("PAS", 2, "14.0", True), ("TOTAL", 3, "2 * PAS", False), empreinte="e" * 64)
+    emettre(ecran, piece("ok", "exemple", cotes=decalee))
+    expect(champ(ecran)).to_have_attribute("aria-invalid", "true")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+
+
+def test_entree_sur_une_saisie_reprise_pendant_l_ecriture_la_renvoie(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran).fill("16")
+    page.keyboard.press("Enter")
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    appels = ecran.appels("ecrire_cote")
+    assert [(a["saisie"], a["empreinte"]) for a in appels] == [("15,5", LUE), ("16", ECRITE)]
+    expect(champ(ecran)).to_be_focused()
+
+
+def test_la_ligne_d_etat_garde_sa_hauteur_quand_un_run_commence(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    zone = page.locator("#zone-3d")
+    avant = zone.bounding_box()
+    expect(page.get_by_role("button", name="Arrêter")).to_be_hidden()
+    emettre(ecran, piece("en_cours", "exemple"))
+    expect(page.get_by_role("button", name="Arrêter")).to_be_visible()
+    assert zone.bounding_box() == avant
