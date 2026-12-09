@@ -482,7 +482,8 @@ function champDeCote(rang) {
     poserRetour(retour, "");
   });
   champ.addEventListener("blur", () => {
-    ecran.ecritureALaSortie = ecrireCote(champ, true);
+    // Quitté pendant son écriture : Générer attend la réponse de celle-ci.
+    ecran.ecritureALaSortie = ecrireCote(champ, true) ?? (champ.enVol ? champ.ecriture : null);
   });
   valeur.append(champ, retour);
   return [nom, valeur];
@@ -506,6 +507,7 @@ function saisiesEnCours(liste) {
       refusee: champ.getAttribute("aria-invalid") === "true",
       raison: champ.nextElementSibling.textContent,
       enVol: Boolean(champ.enVol),
+      aReprendre: Boolean(champ.aReprendre),
       focus: document.activeElement === champ,
     });
   }
@@ -559,8 +561,9 @@ function dessinerCotes(p) {
         poserRetour(champ.nextElementSibling, saisie.raison);
       }
       if (saisie.focus) champ.focus();
-      // Tapée pendant une écriture du champ remplacé, et déjà quittée : elle part à sa suite.
-      else if (saisie.enVol) ecrireCote(champ, true);
+      // Tapée pendant une écriture du champ remplacé, déjà quittée ou validée : elle part à sa
+      // suite.
+      if (saisie.enVol && (!saisie.focus || saisie.aReprendre)) ecrireCote(champ, !saisie.focus);
     } else if (!champ.depart && !champ.enVol && champ.value !== cote.texte) {
       champ.value = cote.texte;
     }
@@ -671,7 +674,8 @@ function ecrireCote(champ, sortie = false) {
       } else if (champ.depart) {
         return reprendre();
       } else if (champ.value === demande.saisie) {
-        champ.depart = depart;
+        // L'empreinte de la demande, recalée dans la file, reste celle du fichier.
+        champ.depart = { ...depart, empreinte: demande.empreinte };
         champ.setAttribute("aria-invalid", "true");
         poserRetour(retour, message);
       }
@@ -684,12 +688,13 @@ function ecrireCote(champ, sortie = false) {
 // Générer une fois l'écriture `ecriture` faite : une cote écrite relance déjà le rendu (E1),
 // une cote inchangée non ; une saisie refusée ou reprise reste à l'écran sans run.
 function genererApres(ecriture) {
+  const nom = piece()?.nom;
   if (!ecriture) {
-    generer();
+    generer(nom);
     return;
   }
   ecriture.then((resultat) => {
-    if (resultat === "inchangée") generer();
+    if (resultat === "inchangée") generer(nom);
   });
 }
 
@@ -721,11 +726,11 @@ function fermerEnGrand() {
   rendreLeFocus(vue);
 }
 
-function generer() {
-  const p = piece();
-  if (!p) return;
+// Lance le rendu de la pièce `nom`, par défaut celle affichée.
+function generer(nom = piece()?.nom) {
+  if (!nom) return;
   $("refus").hidden = true;
-  invoquer("generer", { nom: p.nom }).catch(refuser("Générer"));
+  invoquer("generer", { nom }).catch(refuser("Générer"));
 }
 
 function arreter() {

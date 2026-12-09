@@ -964,3 +964,81 @@ def test_ctrl_entree_sur_une_saisie_reprise_pendant_l_ecriture_l_ecrit(ecran: Ec
     attendre_appels(ecran, "ecrire_cote", 2)
     assert [a["saisie"] for a in ecran.appels("ecrire_cote")] == ["15,5", "16"]
     expect(champ(ecran)).to_be_focused()
+
+
+def test_le_chrono_garde_l_espace_avant_le_point(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    ecart = ecran.page.evaluate(
+        """() => {
+      const age = document.querySelector("#ligne-etat .age");
+      const plage = document.createRange();
+      plage.setStart(age.firstChild, 1);
+      plage.setEnd(age.firstChild, 2);
+      return plage.getBoundingClientRect().left - age.getBoundingClientRect().left;
+    }"""
+    )
+    assert ecart >= 2
+
+
+def test_cliquer_generer_pendant_l_ecriture_du_champ_attend_sa_reponse(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Générer").click()
+    assert ecran.appels("generer") == []
+    ecran.relacher()
+    expect(retour(ecran)).to_have_text("✓écrite")
+    assert ecran.appels("generer") == []
+
+
+def test_une_cote_inchangee_genere_sa_piece_meme_apres_un_changement(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"), piece("echec"))
+    page = ecran.page
+    ecran.repondre("ecrire_cote", ECRITURES["inchangee"])
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("14")
+    page.keyboard.press("Control+Enter")
+    page.get_by_role("button", name="echec ÉCHEC").click()
+    ecran.relacher()
+    attendre_appels(ecran, "generer", 1)
+    assert ecran.appels("generer") == [{"nom": "exemple"}]
+
+
+def test_une_saisie_refusee_repart_sur_l_empreinte_recalee(ecran: Ecran) -> None:
+    cotes = lecture(("PAS", 1, "14.0", True), ("TOTAL", 2, "2 * PAS", False), ("JEU", 3, "0.2", True))
+    ouvrir(ecran, piece("ok", "exemple", cotes=cotes))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran, "PAS").fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran, "JEU").fill("abc")
+    page.keyboard.press("Enter")
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    ecran.repondre("ecrire_cote", ECRITURES["saisie_invalide"])
+    ecran.relacher()
+    expect(champ(ecran, "JEU")).to_have_attribute("aria-invalid", "true")
+    ecran.repondre("ecrire_cote", ECRITURES["ecrite"])
+    champ(ecran, "JEU").fill("0,3")
+    page.keyboard.press("Enter")
+    attendre_appels(ecran, "ecrire_cote", 3)
+    assert [a["empreinte"] for a in ecran.appels("ecrire_cote")] == [LUE, ECRITE, ECRITE]
+
+
+def test_entree_pendant_l_ecriture_survit_a_une_liste_refaite(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran).fill("16")
+    page.keyboard.press("Enter")
+    decalee = lecture(("PAS", 2, "14.0", True), ("TOTAL", 3, "2 * PAS", False), empreinte="e" * 64)
+    emettre(ecran, piece("ok", "exemple", cotes=decalee))
+    expect(champ(ecran)).to_be_focused()
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    appels = ecran.appels("ecrire_cote")
+    assert [(a["saisie"], a["ligne"]) for a in appels] == [("15,5", 1), ("16", 2)]

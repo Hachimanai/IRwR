@@ -94,6 +94,7 @@ body {
 .age.chiffres {
   display: inline-block;
   min-width: 8ch;
+  white-space: pre;
 }
 
 .grise {
