@@ -1047,6 +1047,10 @@ mod tests {
 
     #[test]
     fn une_surveillance_incomplete_passe_en_relecture_de_repli() {
+        // Root surveille même un dossier en 000 : le cas ne se reproduit pas.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let racine = depot("repli");
         assert!(en_repli(None));

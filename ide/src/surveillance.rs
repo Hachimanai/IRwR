@@ -246,6 +246,10 @@ mod tests {
 
     #[test]
     fn un_dossier_qu_on_ne_peut_pas_surveiller_rend_la_surveillance_incomplete() {
+        // Root surveille même un dossier en 000 : le cas ne se reproduit pas.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let racine = dossier_jetable("incomplete");
         fs::create_dir_all(racine.join("pieces")).unwrap();

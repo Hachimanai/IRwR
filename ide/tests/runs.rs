@@ -289,7 +289,7 @@ fn generer_pendant_un_run_l_annule_et_le_relance_une_seule_fois() {
     attendre(|| signaux(&racine, "exemple") == 1, "SIGTERM reçu");
     fins.extend(tourner(
         &mut runs,
-        |_| annulation.elapsed() >= ESCALADE / 2,
+        |_| annulation.elapsed() >= ESCALADE * 3 / 4,
         &mut regard,
         "pendant l'annulation",
     ));
@@ -298,7 +298,7 @@ fn generer_pendant_un_run_l_annule_et_le_relance_une_seule_fois() {
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Relance));
     fins.extend(tourner(&mut runs, |_| !vivant(pid), &mut regard, "SIGKILL"));
     let tue = annulation.elapsed();
-    // Une échéance repoussée par le second clic tomberait après 1,5 × ESCALADE.
+    // Une échéance repoussée par le second clic tomberait après 1,75 × ESCALADE.
     assert!(
         tue >= ESCALADE && tue < ESCALADE + ESCALADE / 2,
         "SIGKILL à l'échéance du premier SIGTERM : {tue:?}"
