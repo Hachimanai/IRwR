@@ -100,15 +100,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier du DOM et placé
   en haut par la feuille de style. Un bouton indisponible avec une raison reste
   focalisable (`aria-disabled`, raison par `aria-describedby`, montrée au focus clavier).
-- **Vue 3D** (`ui/vue3d.js`) :
-  - géométrie gardée par pièce (`gardes`) : `generer` vide `out/<nom>/` à chaque run, le STL
-    peut ne plus exister quand on revient sur la pièce ;
-  - WebGL 2 sondé au démarrage (`sonderWebgl` d'`etabli.js`) ; sans lui, la zone 3D montre le
-    PNG `iso_avant_droite`, avec la marque des vues PNG ;
-  - lumière liée à la vue : la lampe est portée par la caméra, cible comprise ;
-  - angle de départ lu dans `vues.iso_avant_droite` de l'état, jamais recopié de
-    `atelier/rendu.py` ; même pièce rechargée, caméra gardée ; autre pièce, retour au départ ;
-  - rendue seulement quand quelque chose change.
+- **Vue 3D** (`ui/vue3d.js`) : l'angle de départ se lit dans `vues.iso_avant_droite` de l'état,
+  jamais recopié de `atelier/rendu.py` ; comportement : `docs/ide.md`, « Écran ».
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
   d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
   importmap en ligne (`ui/three/SOURCES.md`).
@@ -124,9 +117,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     terminal, un seul run attend que le verrou se libère ;
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
-  - Arrêter un run de terminal (D21) : le groupe lu dans « en cours » n'est signalé que si le
-    verrou est tenu et que ce groupe est supérieur à 1 et différent de celui de l'appli
-    (`groupe_a_signaler`) ; l'état se relit après la sonde, la garde avant le SIGKILL ;
+  - Arrêter un run de terminal (D21) : aucun signal hors de la garde `groupe_a_signaler`
+    (`docs/ide.md`, « Arrêter ») ;
   - `runs` reçoit la commande à lancer (`Commande`) : les tests lancent un faux `generer` ;
   - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
     `<app_log_dir>/runs.log`, hors du dépôt ; un lancement impossible (« uv introuvable »)

@@ -133,8 +133,8 @@ arrête aussi, sans confirmation.
   (verrou libre) », « groupe de processus <n> refusé ». Dans le terminal, `generer` écrit
   « generer : interrompu » et sort en 130.
 - **En attente derrière un run de terminal** : Arrêter retire le run demandé par l'appli et
-  arrête le run du terminal ; si la garde refuse ce dernier, le refus n'est pas affiché, le
-  retrait suffit.
+  arrête le run du terminal. Si la garde refuse ce dernier, le premier clic n'affiche rien,
+  puisque le retrait a réussi ; un second clic affiche le refus.
 - **Risque accepté** : ce groupe est celui de la commande du terminal. Un `generer` lancé
   sans contrôle de tâches (`sh init.sh`, `make`, outil Bash d'un agent) partage le groupe de
   son lanceur, qui est coupé avec lui.

@@ -73,7 +73,7 @@ raison :
 - « en cours » sur disque avec un verrou libre se lit « interrompu » : le run a été tué avant
   d'écrire son état final.
 - `groupe` (le groupe de processus du run) sert à Arrêter un run de terminal, sous la garde
-  décrite dans `ide/CLAUDE.md` (« Runs »).
+  décrite dans `docs/ide.md` (« Arrêter »).
 - `out/<nom>.log` s'ouvre après la prise du verrou, et il est remplacé à chaque run. L'écran
   en montre la trace, dépliée d'office sur un ÉCHEC ou une erreur d'usage quand la fenêtre
   a au moins 520 px de haut ; `log` le nomme, relatif à `out/`.
