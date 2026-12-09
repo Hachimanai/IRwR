@@ -56,8 +56,8 @@ const ecran = {
   ecritureALaSortie: null,
   // Les écritures de cote partent une à une, chacune sur l'empreinte laissée par la précédente.
   fileEcritures: Promise.resolve(),
-  // Empreinte d'avant une écriture réussie → empreinte écrite.
-  empreintesSuivantes: new Map(),
+  // Demandes d'écriture qui attendent leur tour dans la file.
+  demandesEnFile: new Set(),
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -597,13 +597,6 @@ function remettre(champ) {
   poserRetour(champ.nextElementSibling, "");
 }
 
-// Empreinte du fichier après les écritures réussies parties de `empreinte`.
-function empreinteActuelle(empreinte) {
-  let suivante = empreinte;
-  while (ecran.empreintesSuivantes.has(suivante)) suivante = ecran.empreintesSuivantes.get(suivante);
-  return suivante;
-}
-
 // Écrit la saisie d'un champ ; la relance vient de la surveillance du cœur (E1), l'état ↻ de
 // l'événement qui suit. Une saisie refusée ne repart pas d'elle-même à la sortie du champ
 // (`sortie`), seulement par Entrée ou une nouvelle frappe. Rend la promesse de l'écriture
@@ -634,18 +627,21 @@ function ecrireCote(champ, sortie = false) {
     champ.aReprendre = false;
     return reprise ? ecrireCote(champ, document.activeElement !== champ) : null;
   };
+  ecran.demandesEnFile.add(demande);
   const envoi = ecran.fileEcritures.then(() => {
-    demande.empreinte = empreinteActuelle(demande.empreinte);
+    ecran.demandesEnFile.delete(demande);
     return invoquer("ecrire_cote", demande);
   });
   ecran.fileEcritures = envoi.catch(() => {});
   champ.ecriture = envoi.then(
     (reponse) => {
       champ.enVol = false;
-      // La lecture et les saisies parties du fichier d'avant suivent l'empreinte écrite, sans
-      // attendre l'événement.
-      if (reponse.empreinte !== demande.empreinte) {
-        ecran.empreintesSuivantes.set(demande.empreinte, reponse.empreinte);
+      // La lecture, les saisies et les demandes en file parties du fichier d'avant suivent
+      // l'empreinte écrite, sans attendre l'événement.
+      for (const attente of ecran.demandesEnFile) {
+        if (attente.nom === demande.nom && attente.empreinte === demande.empreinte) {
+          attente.empreinte = reponse.empreinte;
+        }
       }
       const lecture = ecran.atelier.pieces.find((p) => p.nom === demande.nom)?.cotes;
       if (lecture?.empreinte === demande.empreinte) lecture.empreinte = reponse.empreinte;
@@ -754,7 +750,11 @@ function clavier(evenement) {
   if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
-    if (!evenement.repeat && champ?.enVol) genererApres(champ.ecriture);
+    if (!evenement.repeat && champ?.enVol) {
+      // Une saisie reprise pendant l'écriture part à la réponse, puis le rendu suit.
+      if (champ.depart) champ.aReprendre = true;
+      genererApres(champ.ecriture);
+    }
     else if (!evenement.repeat && champ && modifie(champ)) genererApres(ecrireCote(champ));
     else if (!evenement.repeat) generer();
   } else if (key === "Enter" && champ) {

@@ -929,3 +929,38 @@ def test_un_champ_atteint_au_clavier_garde_son_anneau_dans_la_colonne(ecran: Ecr
         boite = page.locator(":focus").bounding_box()
         assert boite and boite["y"] - 4 >= colonne["y"] - 0.5
         assert boite["y"] + boite["height"] + 4 <= colonne["y"] + colonne["height"] + 0.5
+
+
+def test_une_cote_ramenee_a_sa_valeur_d_avant_s_ecrit_encore(ecran: Ecran) -> None:
+    cotes = lecture(("PAS", 1, "14.0", True), ("TOTAL", 2, "2 * PAS", False), ("JEU", 3, "0.2", True))
+    ouvrir(ecran, piece("ok", "exemple", cotes=cotes))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran, "PAS").fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran, "JEU").fill("0,3")
+    page.keyboard.press("Enter")
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    # La seconde écriture ramène le fichier à son contenu d'avant : même empreinte qu'au départ.
+    ecran.repondre("ecrire_cote", {"retour": {"ecriture": "écrite", "empreinte": LUE}})
+    ecran.relacher()
+    expect(page.locator(".retour-cote").nth(1)).to_have_text("✓écrite")
+    champ(ecran, "PAS").fill("16")
+    page.keyboard.press("Enter")
+    attendre_appels(ecran, "ecrire_cote", 3)
+    assert [a["empreinte"] for a in ecran.appels("ecrire_cote")] == [LUE, ECRITE, LUE]
+
+
+def test_ctrl_entree_sur_une_saisie_reprise_pendant_l_ecriture_l_ecrit(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran).fill("16")
+    page.keyboard.press("Control+Enter")
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    assert [a["saisie"] for a in ecran.appels("ecrire_cote")] == ["15,5", "16"]
+    expect(champ(ecran)).to_be_focused()
