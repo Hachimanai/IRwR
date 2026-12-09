@@ -5,6 +5,21 @@
   const ecouteurs = new Map();
   let suivant = 1;
   bouchon.appels = [];
+  // Réponses des commandes de `bouchon.retenir`, gardées jusqu'à `bouchon.relacher()`, dans
+  // l'ordre des appels : une demande « en vol » se voit.
+  const retenues = [];
+  bouchon.relacher = () => retenues.shift()?.();
+
+  // Réponse préparée de `commande`, lue au moment de répondre.
+  function repondre(commande) {
+    if (Object.hasOwn(bouchon.refus ?? {}, commande)) {
+      return Promise.reject(bouchon.refus[commande]);
+    }
+    if (!Object.hasOwn(bouchon.reponses, commande)) {
+      return Promise.reject(`Command ${commande} not found`);
+    }
+    return Promise.resolve(structuredClone(bouchon.reponses[commande]));
+  }
 
   // Pousse `payload` aux écouteurs de `evenement`, comme l'événement « affichage » du cœur.
   bouchon.emettre = (evenement, payload) => {
@@ -17,13 +32,8 @@
     core: {
       invoke(commande, arguments_ = {}) {
         bouchon.appels.push({ commande, arguments: structuredClone(arguments_) });
-        if (Object.hasOwn(bouchon.refus ?? {}, commande)) {
-          return Promise.reject(bouchon.refus[commande]);
-        }
-        if (!Object.hasOwn(bouchon.reponses, commande)) {
-          return Promise.reject(`Command ${commande} not found`);
-        }
-        return Promise.resolve(structuredClone(bouchon.reponses[commande]));
+        if (!(bouchon.retenir ?? []).includes(commande)) return repondre(commande);
+        return new Promise((fin) => retenues.push(() => fin(repondre(commande))));
       },
       // Forme http://asset.localhost de Tauri (hors Linux) : Chromium ne charge pas le schéma
       // asset:, et le banc sert ces adresses par sa route.

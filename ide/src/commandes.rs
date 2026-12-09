@@ -1068,16 +1068,16 @@ mod tests {
         }
     }
 
+    /// Source de la pièce `exemple` des sorties de référence d'`atelier` et d'`ecrire_cote` : le
+    /// banc écrit les cotes de l'une avec les réponses de l'autre.
+    const SOURCE_DE_REFERENCE: &str = "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n";
+
     /// Enveloppe de référence de la commande `atelier`, lue par le banc d'écran : écrite si elle
     /// manque, comparée sinon. `sortie` y vaut `/depot/out`, hors de tout dossier jetable.
     #[test]
     fn la_sortie_de_reference_de_l_atelier() {
         let racine = depot("atelier-reference");
-        fs::write(
-            racine.join("pieces/exemple/piece.py"),
-            "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n",
-        )
-        .unwrap();
+        fs::write(racine.join("pieces/exemple/piece.py"), SOURCE_DE_REFERENCE).unwrap();
         // Un rendu réussi, devenu périmé : son export reste ouvrable dans Bambu Studio.
         fs::copy(fixtures().join("ok.json"), racine.join("out/exemple.json")).unwrap();
         let mut atelier =
@@ -1089,11 +1089,11 @@ mod tests {
     }
 
     /// Réponses de référence de `ecrire_cote`, lues par le banc d'écran : chaque cas écrit sur la
-    /// source de la pièce `exemple` de `atelier.json`, telle qu'elle y est lue, et rend soit le
-    /// `Retour`, soit le texte du refus.
+    /// source de la pièce `exemple` de `atelier.json`, et rend soit le `Retour`, soit le texte du
+    /// refus.
     #[test]
     fn les_sorties_de_reference_de_ecrire_cote() {
-        let source = "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n";
+        let source = SOURCE_DE_REFERENCE;
         let lue = ide::etat::empreinte(source.as_bytes());
         // L'empreinte d'un fichier que Claude aurait réécrit depuis la lecture.
         let autre = "0".repeat(64);
@@ -1140,11 +1140,5 @@ mod tests {
                 "{fichier} ne correspond à aucun cas"
             );
         }
-        let lecture = serde_json::from_str::<serde_json::Value>(
-            &fs::read_to_string(fixtures().join("../atelier.json")).unwrap(),
-        )
-        .unwrap()["pieces"][0]["cotes"]["empreinte"]
-            .clone();
-        assert_eq!(lecture, lue, "atelier.json ne lit plus la même source");
     }
 }

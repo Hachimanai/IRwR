@@ -179,7 +179,8 @@ contredire ces règles.
   `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Le
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
   bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/` et
-  `atelier.json` : aucun état recalculé en JS. Son `convertFileSrc` rend la forme
+  `atelier.json` : aucun état recalculé en JS. Un test peut retenir la réponse d'une commande
+  (`Ecran.retenir`, puis `relacher`) pour voir une demande en vol. Son `convertFileSrc` rend la forme
   `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
   sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
   test, comme une erreur de la page.

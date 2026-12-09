@@ -15,11 +15,11 @@
   </nav>
   <main class="piece" aria-label="pièce">
     <div class="ligne">
-      <p id="ligne-etat" class="ligne-etat" tabindex="0"><span class="annonce" aria-live="polite"><span class="lecteur nom-annonce"></span><span class="symbole" aria-hidden="true"></span> <span class="mot"></span><span class="detail"></span></span><span class="age"></span></p>
+      <p id="ligne-etat" class="ligne-etat" tabindex="0"><span class="annonce" aria-live="polite" aria-atomic="true"><span class="lecteur nom-annonce"></span><span class="symbole" aria-hidden="true"></span> <span class="mot"></span><span class="detail"></span></span><span class="age"></span></p>
       <button id="arreter" class="bouton" type="button" title="Échap" hidden>Arrêter</button>
     </div>
     <p id="lancement" class="alerte" hidden></p>
-    <p id="refus" class="alerte" hidden></p>
+    <p id="refus" class="alerte" role="alert" hidden></p>
     <section id="zone-3d" class="zone-3d" aria-label="vue 3D">
       <div class="vue contenu-3d"><img class="repli-iso" alt="vue iso, à la place de la 3D" hidden></div>
       <div class="message-3d" hidden>

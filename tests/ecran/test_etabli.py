@@ -16,6 +16,7 @@ from banc import (
     Ecran,
     atelier,
     ligne,
+    piece,
     png,
     reponses_par_defaut,
 )
@@ -37,12 +38,6 @@ def ouvrir(ecran: Ecran, *cas: str, choisie: str | None = None, **options: Any) 
     reponses["preferences"] = {"derniere_piece": choisie or cas[0], "vues_depliees": False}
     ecran.page.clock.install(time=MAINTENANT)
     ecran.ouvrir(reponses)
-
-
-def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
-    """Une pièce de l'atelier nommée `nom`, affichée comme le cas de référence `cas`."""
-    p = atelier(cas)["pieces"][0]
-    return {**p, "nom": nom or cas, **champs}
 
 
 def bandeau(ecran: Ecran, region: str) -> str | None:

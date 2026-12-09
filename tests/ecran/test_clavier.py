@@ -3,10 +3,12 @@ run de terminal), chrono, champ de cote (✓ puis ↻, « modifié ailleurs », 
 constantes calculées) et annonces, sur les sorties de référence de `cargo test`."""
 
 import datetime
+import re
+import time
 from typing import Any
 
 import pytest
-from banc import AFFICHAGES, ECRITURES, Ecran, atelier, ligne, reponses_par_defaut
+from banc import AFFICHAGES, ECRITURES, Ecran, atelier, ligne, piece, reponses_par_defaut
 from playwright.sync_api import Locator, expect
 
 # Le chrono des runs d'exemple part à 16:30:00 ; l'horloge de la page est figée 16 s plus tard.
@@ -16,19 +18,14 @@ ECHEC = "rgb(239, 122, 114)"  # --echec
 SECONDAIRE = "rgb(163, 167, 173)"  # --secondaire
 
 
-def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
-    """Une pièce `nom` (sinon `cas`) affichée comme le cas de référence `cas` ; ses cotes sont
-    celles de la source d'`exemple` dans `atelier.json` : PAS = 14.0, TOTAL = 2 * PAS."""
-    p = atelier(cas)["pieces"][0]
-    return {**p, "nom": nom or cas, **champs}
-
-
 def ouvrir(ecran: Ecran, *pieces: dict[str, Any], bambu: bool = False) -> None:
-    """Ouvre l'Établi sur `pieces`, la première affichée, l'horloge figée à `MAINTENANT`."""
+    """Ouvre l'Établi sur `pieces`, la première affichée, l'horloge arrêtée à `MAINTENANT` :
+    elle n'avance que par `clock.run_for`."""
     reponses = reponses_par_defaut()
     reponses["atelier"] = {**atelier("ok", bambu=bambu), "pieces": list(pieces)}
     reponses["preferences"] = {"derniere_piece": pieces[0]["nom"], "vues_depliees": False}
-    ecran.page.clock.install(time=MAINTENANT)
+    ecran.page.clock.install(time=MAINTENANT - datetime.timedelta(minutes=1))
+    ecran.page.clock.pause_at(MAINTENANT)
     ecran.ouvrir(reponses)
 
 
@@ -42,6 +39,15 @@ def champ(ecran: Ecran, nom: str = "PAS") -> Locator:
 
 def retour(ecran: Ecran) -> Locator:
     return ecran.page.locator(".retour-cote").first
+
+
+def attendre_appels(ecran: Ecran, commande: str, n: int) -> None:
+    """Attend que la page ait fait `n` appels de `commande` ; l'horloge arrêtée de la page ne
+    sert pas à attendre."""
+    fin = time.monotonic() + 5
+    while len(ecran.appels(commande)) < n:
+        assert time.monotonic() < fin, ecran.appels(commande)
+        time.sleep(0.02)
 
 
 def focus(ecran: Ecran) -> str:
@@ -121,8 +127,6 @@ def test_table_focus_touche(ecran: Ecran, cas: str) -> None:
     expect(champ(ecran)).to_have_value(valeur)
     if ecrire:
         expect(retour(ecran)).to_contain_text("✓")
-    # Une demande arrivée en retard se verrait au prochain tour de la boucle de la page.
-    ecran.page.evaluate("new Promise((fin) => setTimeout(fin, 0))")
     ecran.page.clock.run_for(10)
     assert len(ecran.appels("generer")) == generer
     assert len(ecran.appels("arreter")) == arreter
@@ -288,11 +292,11 @@ def secondes(ecran: Ecran) -> int:
 def test_le_chrono_avance_et_repart_sans_clignoter(ecran: Ecran) -> None:
     ouvrir(ecran, piece("en_cours"))
     page = ecran.page
-    page.clock.pause_at(MAINTENANT + datetime.timedelta(seconds=1))
-    avant = secondes(ecran)
-    assert avant >= 16
+    assert secondes(ecran) == 16
     page.clock.run_for(5000)
-    assert secondes(ecran) == avant + 5
+    assert secondes(ecran) == 21
+    expect(page.locator("#ligne-etat .age")).to_have_class("age chiffres")
+    expect(page.locator("#ligne-etat .age")).to_have_css("font-family", re.compile("JetBrains Mono"))
     # Un run remplacé par un enregistrement reste « en cours » (8A), sans « interrompu ».
     page.evaluate(
         """() => {
@@ -310,7 +314,7 @@ def test_le_chrono_avance_et_repart_sans_clignoter(ecran: Ecran) -> None:
     relance = {**AFFICHAGES["en_cours"], "chrono": maintenant}
     emettre(ecran, piece("en_cours", affichage=relance))
     assert secondes(ecran) == 0
-    page.clock.run_for(2000)
+    page.clock.run_for(1000)
     assert secondes(ecran) == 1
     assert set(page.evaluate("window.etats")) <= {"en cours"}
     assert ligne(ecran) == "↻ en cours · 0:01"
@@ -448,6 +452,7 @@ def test_la_ligne_d_etat_s_annonce_avec_le_nom_de_la_piece(ecran: Ecran) -> None
     ouvrir(ecran, piece("ok", "gachette"))
     page = ecran.page
     annonce = page.locator("#ligne-etat [aria-live='polite']")
+    expect(annonce).to_have_attribute("aria-atomic", "true")
     expect(annonce.locator(".nom-annonce")).to_have_text("gachette : ")
     expect(annonce.locator(".symbole")).to_have_attribute("aria-hidden", "true")
     expect(annonce.locator(".mot")).to_have_text("OK")
@@ -471,3 +476,202 @@ def test_les_regions_sont_nommees(ecran: Ecran) -> None:
         ("region", "vue 3D"),
     ]:
         expect(page.get_by_role(role, name=nom)).to_have_count(1)
+
+
+def test_un_refus_se_dit_au_lecteur_d_ecran(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    expect(ecran.page.locator("#refus")).to_have_attribute("role", "alert")
+
+
+def test_l_en_tete_reste_en_haut_de_l_ecran(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    page = ecran.page
+    entete = page.locator(".entete").bounding_box()
+    etabli = page.locator(".etabli").bounding_box()
+    assert entete and etabli and entete["y"] == 0 and entete["y"] + entete["height"] <= etabli["y"]
+
+
+# -- Champ de cote : écritures en vol et saisies refusées ----------------------------------------
+
+ECRITE = ECRITURES["ecrite"]["retour"]["empreinte"]
+
+
+def lecture(*cotes: tuple[str, int, str, bool], empreinte: str = LUE) -> dict[str, Any]:
+    """Cotes reçues du cœur : (nom, ligne, texte, littérale) par constante."""
+    return {
+        "fichier": "piece.py",
+        "empreinte": empreinte,
+        "cotes": [{"nom": n, "ligne": l, "texte": x, "litterale": e} for n, l, x, e in cotes],
+    }
+
+
+def test_entree_puis_sortie_pendant_l_ecriture_n_ecrit_qu_une_fois(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    ecran.page.keyboard.press("Enter")
+    ecran.page.keyboard.press("Tab")
+    ecran.relacher()
+    expect(retour(ecran)).to_have_text("✓écrite")
+    assert len(ecran.appels("ecrire_cote")) == 1
+
+
+def test_echap_pendant_l_ecriture_ne_reecrit_pas_l_ancienne_valeur(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    expect(champ(ecran)).to_have_value("14.0")
+    ecran.relacher()
+    expect(retour(ecran)).to_have_text("✓écrite")
+    page.keyboard.press("Tab")
+    assert len(ecran.appels("ecrire_cote")) == 1
+    # L'événement qui suit l'écriture montre la valeur du fichier.
+    relue = lecture(("PAS", 1, "15.5", True), ("TOTAL", 2, "2 * PAS", False), empreinte=ECRITE)
+    emettre(ecran, piece("en_cours", "exemple", cotes=relue))
+    expect(champ(ecran)).to_have_value("15.5")
+
+
+def test_une_frappe_pendant_l_ecriture_repart_du_fichier_ecrit(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran).fill("16")
+    page.keyboard.press("Tab")
+    assert len(ecran.appels("ecrire_cote")) == 1
+    ecran.relacher()
+    # Le champ quitté pendant l'écriture : sa nouvelle saisie part dès la réponse.
+    attendre_appels(ecran, "ecrire_cote", 2)
+    assert ecran.appels("ecrire_cote")[1] == {
+        **ECRITURES["ecrite"]["demande"],
+        "saisie": "16",
+        "empreinte": ECRITE,
+    }
+
+
+def test_un_refus_apres_un_changement_de_piece_se_voit(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"), piece("echec"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    champ(ecran).fill(reference["demande"]["saisie"])
+    page.get_by_role("button", name="echec ÉCHEC").click()
+    expect(page.locator("#nom-piece")).to_have_text("echec")
+    ecran.relacher()
+    expect(page.locator("#refus")).to_have_text(f"✗ cote PAS : {reference['refus']}")
+
+
+def test_une_saisie_refusee_repart_quand_on_la_redemande(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    saisie = reference["demande"]["saisie"]
+    champ(ecran).fill(saisie)
+    page.keyboard.press("Enter")
+    expect(champ(ecran)).to_have_attribute("aria-invalid", "true")
+    # Retapée après Échap : elle repart, et le refus se redit.
+    page.keyboard.press("Escape")
+    champ(ecran).fill(saisie)
+    expect(retour(ecran)).to_have_text("")
+    page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+    assert len(ecran.appels("ecrire_cote")) == 2
+    # Entrée la renvoie telle quelle (cause passagère réparée) ; la sortie du champ, non.
+    page.keyboard.press("Enter")
+    page.keyboard.press("Tab")
+    expect(champ(ecran)).to_have_attribute("aria-invalid", "true")
+    assert len(ecran.appels("ecrire_cote")) == 3
+
+
+def test_l_ecriture_d_un_champ_recale_la_saisie_refusee_d_un_autre(ecran: Ecran) -> None:
+    cotes = lecture(("PAS", 1, "14.0", True), ("TOTAL", 2, "2 * PAS", False), ("JEU", 3, "0.2", True))
+    ouvrir(ecran, piece("ok", "exemple", cotes=cotes))
+    page = ecran.page
+    ecran.repondre("ecrire_cote", ECRITURES["saisie_invalide"])
+    champ(ecran, "PAS").fill("abc")
+    page.keyboard.press("Enter")
+    expect(champ(ecran, "PAS")).to_have_attribute("aria-invalid", "true")
+    ecran.repondre("ecrire_cote", ECRITURES["ecrite"])
+    champ(ecran, "JEU").fill("0,3")
+    page.keyboard.press("Enter")
+    expect(page.locator(".retour-cote").nth(1)).to_have_text("✓écrite")
+    champ(ecran, "PAS").fill("15")
+    page.keyboard.press("Enter")
+    appels = ecran.appels("ecrire_cote")
+    assert [a["empreinte"] for a in appels] == [LUE, LUE, ECRITE]
+    assert appels[2]["constante"] == "PAS"
+
+
+def test_une_saisie_survit_aux_lignes_decalees(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    champ(ecran).fill("15")
+    # Une ligne ajoutée en tête par une autre écriture : la liste se refait.
+    decalee = lecture(("PAS", 2, "14.0", True), ("TOTAL", 3, "2 * PAS", False), empreinte="e" * 64)
+    emettre(ecran, piece("ok", "exemple", cotes=decalee))
+    expect(champ(ecran)).to_have_value("15")
+    expect(champ(ecran)).to_be_focused()
+    page.keyboard.press("Enter")
+    # Partie de la lecture d'avant, elle est refusée par le cœur, « modifié ailleurs ».
+    appels = ecran.appels("ecrire_cote")
+    assert [(a["ligne"], a["empreinte"], a["saisie"]) for a in appels] == [(2, LUE, "15")]
+
+
+def test_un_refus_dans_la_seconde_du_coche_reste_affiche(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text("✓écrite")
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    champ(ecran).fill(reference["demande"]["saisie"])
+    page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+    page.clock.run_for(1500)
+    expect(retour(ecran)).to_have_text(reference["refus"])
+
+
+def test_ctrl_entree_tenue_ne_relance_pas(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    page.get_by_role("button", name="Relancer").focus()
+    page.evaluate(
+        """() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "Enter", ctrlKey: true, repeat: true, bubbles: true, cancelable: true }))"""
+    )
+    assert ecran.appels("generer") == []
+
+
+def test_ctrl_entree_dans_un_champ_ramene_a_la_valeur_du_fichier_genere(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    champ(ecran).fill("15")
+    champ(ecran).fill("14.0")
+    ecran.page.keyboard.press("Control+Enter")
+    assert ecran.appels("generer") == [{"nom": "ok"}]
+    assert ecran.appels("ecrire_cote") == []
+
+
+def test_le_champ_garde_sa_largeur_quand_un_refus_s_affiche(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    long = lecture(("EPAISSEUR_AILE_EMPLANTURE", 1, "3.0", True))
+    ouvrir(ecran, piece("ok", "exemple", cotes=long))
+    page = ecran.page
+    zone = champ(ecran, "EPAISSEUR_AILE_EMPLANTURE")
+    avant = zone.bounding_box()
+    reference = ECRITURES["saisie_invalide"]
+    ecran.repondre("ecrire_cote", reference)
+    zone.fill(reference["demande"]["saisie"])
+    page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text(reference["refus"])
+    apres = zone.bounding_box()
+    assert avant and apres and apres["width"] == avant["width"]
+    colonne = page.locator(".colonne").bounding_box()
+    message = retour(ecran).bounding_box()
+    assert colonne and message and message["x"] + message["width"] <= colonne["x"] + colonne["width"]

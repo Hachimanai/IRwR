@@ -569,17 +569,19 @@ body {
   cursor: text;
 }
 
+/* Le champ garde sa largeur ; le retour se place à sa droite, ou dessous s'il manque de place. */
 .liste-cotes dd:has(.champ-cote) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .champ-cote {
-  width: 12ch;
-  min-width: 0;
+  flex: none;
+  width: min(12ch, 100%);
   padding: 2px 6px;
-  border: 1px solid var(--bordure);
+  border: 1px solid var(--secondaire);
   border-radius: 4px;
   background: var(--fond);
   color: var(--texte);
@@ -587,13 +589,14 @@ body {
   font: inherit;
 }
 
-/* Saisie refusée par le cœur : le champ en rouge, la raison à sa droite. */
+/* Saisie refusée par le cœur : le bord en rouge, la raison à sa droite. */
 .champ-cote[aria-invalid="true"] {
   border-color: var(--echec);
-  color: var(--echec);
 }
 
 .retour-cote {
+  flex: 1 1 12ch;
+  min-width: 0;
   font-family: var(--police);
   font-size: var(--taille-texte);
   color: var(--avert);

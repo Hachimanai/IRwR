@@ -91,6 +91,13 @@ def atelier(
     }
 
 
+def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
+    """Une pièce de l'atelier nommée `nom` (sinon `cas`), affichée comme le cas de référence
+    `cas` ; ses cotes sont celles de la source d'`exemple` : PAS = 14.0, TOTAL = 2 * PAS."""
+    p = atelier(cas)["pieces"][0]
+    return {**p, "nom": nom or cas, **champs}
+
+
 def reponses_par_defaut() -> dict[str, Any]:
     """Une réponse par commande Tauri ; `None` est le `Ok(())` d'une commande qui ne rend rien."""
     return {
@@ -167,6 +174,14 @@ class Ecran:
         }""",
             [commande, reponse],
         )
+
+    def retenir(self, commande: str) -> None:
+        """Garde les réponses de `commande` jusqu'à `relacher` : la demande reste « en vol »."""
+        self.page.evaluate("(c) => { window.__BOUCHON__.retenir = [c]; }", commande)
+
+    def relacher(self) -> None:
+        """Rend la plus ancienne réponse retenue, telle que préparée à cet instant."""
+        self.page.evaluate("window.__BOUCHON__.relacher()")
 
     def emettre(self, payload: Any) -> None:
         """Pousse l'événement `affichage`, comme le cœur."""
