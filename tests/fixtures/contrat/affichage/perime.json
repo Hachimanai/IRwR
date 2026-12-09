@@ -1,6 +1,15 @@
 {
   "affichage": {
+    "age": "2026-12-08T16:30:04+01:00",
     "arreter": false,
+    "bandeau_3d": {
+      "meme_vide": false,
+      "texte": "périmé"
+    },
+    "bandeau_png": {
+      "meme_vide": false,
+      "texte": "périmé"
+    },
     "chrono": null,
     "detail": "jeux.py",
     "dimensions": [
@@ -12,6 +21,7 @@
     "etat": "périmé",
     "externe": false,
     "fin": "2026-12-08T16:30:04+01:00",
+    "jeton": "d3ecde582b4a1905",
     "log": "exemple.log",
     "message": null,
     "mot": "périmé",
@@ -30,8 +40,10 @@
       "exemple/droite.png",
       "exemple/gauche.png"
     ],
+    "relancer": false,
     "stl": "exemple/exemple.stl",
     "symbole": "△",
+    "trace_ouverte": false,
     "volume": 2000.0,
     "vue_3d": "périmé",
     "vues": {

@@ -1,6 +1,12 @@
 {
   "affichage": {
+    "age": "2026-12-08T16:30:01+01:00",
     "arreter": false,
+    "bandeau_3d": {
+      "meme_vide": false,
+      "texte": "dernier rendu réussi, pas la version actuelle"
+    },
+    "bandeau_png": null,
     "chrono": null,
     "detail": null,
     "dimensions": null,
@@ -8,13 +14,16 @@
     "etat": "ÉCHEC",
     "externe": false,
     "fin": "2026-12-08T16:30:01+01:00",
+    "jeton": "635960f026e44b6c",
     "log": "exemple.log",
     "message": "/chemin/du/depot/pieces/exemple/piece.py a levé une exception",
     "mot": "ÉCHEC",
     "perimes": [],
     "pngs": [],
+    "relancer": false,
     "stl": null,
     "symbole": "✗",
+    "trace_ouverte": true,
     "volume": null,
     "vue_3d": "dernier réussi",
     "vues": {

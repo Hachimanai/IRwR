@@ -43,9 +43,9 @@ def emettre(ecran: Ecran, *pieces: dict[str, Any]) -> None:
     ecran.emettre({**atelier("ok"), "pieces": list(pieces)})
 
 
-def stl(nom: str = "exemple/exemple.stl", fin: str = AFFICHAGES["ok"]["fin"]) -> str:
-    """Adresse du STL que charge la vue 3D, marquée par la fin de son run."""
-    return f"http://asset.localhost/{quote(f'{SORTIE}/{nom}', safe='')}?fin={quote(fin, safe='')}"
+def stl(nom: str = "exemple/exemple.stl", jeton: str = AFFICHAGES["ok"]["jeton"]) -> str:
+    """Adresse du STL que charge la vue 3D, marquée par le jeton de son run."""
+    return f"http://asset.localhost/{quote(f'{SORTIE}/{nom}', safe='')}?jeton={quote(jeton, safe='')}"
 
 
 def charge(page: Page, adresse: str) -> None:
@@ -115,9 +115,9 @@ def test_la_camera_reste_au_rechargement_de_la_meme_piece(ecran: Ecran) -> None:
     emettre(ecran, piece("en_cours", "ok"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     assert proche(camera(page)["direction"], bougee["direction"])
-    nouvelle = "2026-12-08T16:31:00+01:00"
-    emettre(ecran, piece("ok", "ok", fin=nouvelle))
-    charge(page, stl(fin=nouvelle))
+    nouvelle = "nouveau-run"
+    emettre(ecran, piece("ok", "ok", jeton=nouvelle))
+    charge(page, stl(jeton=nouvelle))
     apres = camera(page)
     assert proche(apres["direction"], bougee["direction"]), (apres, bougee)
     assert apres["zoom"] == bougee["zoom"]
@@ -364,18 +364,18 @@ def test_un_chargement_depasse_est_ignore(ecran: Ecran) -> None:
     page = ecran.page
     charge(page, stl())
     # Le STL du premier rendu tarde ; le second arrive d'abord.
-    lent = "2026-12-08T16:31:00+01:00"
-    seul_le_stl = re.compile(re.escape(f".stl?fin={quote(lent, safe='')}") + "$")
+    lent = "run-lent"
+    seul_le_stl = re.compile(re.escape(f".stl?jeton={quote(lent, safe='')}") + "$")
     page.route(seul_le_stl, lambda route: retenus.append(route))
     with page.expect_request(seul_le_stl):
-        emettre(ecran, piece("ok", "ok", fin=lent))
+        emettre(ecran, piece("ok", "ok", jeton=lent))
     assert len(retenus) == 1
-    rapide = "2026-12-08T16:32:00+01:00"
-    emettre(ecran, piece("ok", "ok", fin=rapide))
-    charge(page, stl(fin=rapide))
+    rapide = "run-rapide"
+    emettre(ecran, piece("ok", "ok", jeton=rapide))
+    charge(page, stl(jeton=rapide))
     retenus[0].fulfill(status=200, body=pave(100, 100, 100))
     page.evaluate("new Promise((fin) => setTimeout(fin, 100))")
-    expect(page.locator(ZONE)).to_have_attribute("data-chargee", stl(fin=rapide))
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", stl(jeton=rapide))
     assert proche(camera(page)["cible"], [10, 5, 5]), camera(page)
 
 
@@ -386,9 +386,9 @@ def test_une_piece_agrandie_reste_entre_les_plans_de_coupe(ecran: Ecran) -> None
     tourner(page)
     direction = camera(page)["direction"]
     ecran.sortie["exemple/exemple.stl"] = pave(200, 200, 150)
-    nouvelle = "2026-12-08T16:31:00+01:00"
-    emettre(ecran, piece("ok", "ok", fin=nouvelle))
-    charge(page, stl(fin=nouvelle))
+    nouvelle = "nouveau-run"
+    emettre(ecran, piece("ok", "ok", jeton=nouvelle))
+    charge(page, stl(jeton=nouvelle))
     vu = camera(page)
     assert proche(vu["direction"], direction), vu
     # Toute la pièce, à au plus sa demi-diagonale de la cible, tient entre near et far.
@@ -455,3 +455,43 @@ def test_la_lumiere_suit_la_vue_et_pas_l_origine(ecran: Ecran) -> None:
     loin = image()
     ecarts = [abs(a - b) for a, b in zip(pres.tobytes(), loin.tobytes(), strict=True)]
     assert sum(ecarts) / len(ecarts) < 2, sum(ecarts) / len(ecarts)
+
+
+def test_une_piece_jamais_montree_ne_remontre_pas_un_rendu_efface(ecran: Ecran) -> None:
+    """Une pièce jamais affichée n'a rien en mémoire : quand son run vide out/<nom>/, l'écran ne
+    redemande ni son STL ni ses PNG effacés."""
+    pngs = [chemin.replace("exemple/", "beta/") for chemin in AFFICHAGES["ok"]["pngs"]]
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "beta", stl="beta/beta.stl", pngs=pngs))
+    page = ecran.page
+    charge(page, stl())
+    for chemin in ["beta/beta.stl", *pngs]:
+        ecran.sortie[chemin] = None
+    emettre(ecran, piece("ok", "ok"), piece("en_cours", "beta"))
+    page.get_by_role("button", name="beta en cours").click()
+    expect(page.locator("#vues .vignette:not([hidden])")).to_have_count(0)
+    expect(page.locator(".texte-3d")).to_be_hidden()
+    emettre(ecran, piece("ok", "ok"), piece("echec", "beta", pngs=[]))
+    expect(page.locator(".texte-3d")).to_have_text("pas de STL : régénérer")
+
+
+def test_les_vues_repliees_ne_se_chargent_qu_une_fois_depliees(ecran: Ecran) -> None:
+    lus: list[str] = []
+    ecran.page.on("request", lambda r: lus.append(r.url) if ".png" in r.url else None)
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charges = "(sel) => [...document.querySelectorAll(sel)].every((i) => i.complete && i.naturalWidth)"
+    page.wait_for_function(charges, arg=".vignette:not([data-secondaire]) img")
+    assert not [url for url in lus if any(f"%2F{vue}.png" in url for vue in SECONDAIRES)], lus
+    page.get_by_role("button", name="+6 vues").click()
+    page.wait_for_function(charges, arg=".vignette[data-secondaire] img")
+    assert all(any(f"%2F{vue}.png" in url for url in lus) for vue in SECONDAIRES), lus
+
+
+def test_deux_runs_de_la_meme_seconde_se_relisent(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    # Même fin à la seconde, autre run : le jeton change, le STL se relit.
+    ecran.sortie["exemple/exemple.stl"] = pave(30, 10, 10)
+    emettre(ecran, piece("ok", "ok", jeton="second-run"))
+    charge(page, stl(jeton="second-run"))

@@ -1,6 +1,9 @@
 {
   "affichage": {
+    "age": "2026-12-08T16:30:04+01:00",
     "arreter": false,
+    "bandeau_3d": null,
+    "bandeau_png": null,
     "chrono": null,
     "detail": null,
     "dimensions": [
@@ -12,6 +15,7 @@
     "etat": "OK",
     "externe": false,
     "fin": "2026-12-08T16:30:04+01:00",
+    "jeton": "d3ecde582b4a1905",
     "log": "exemple.log",
     "message": null,
     "mot": "OK",
@@ -28,8 +32,10 @@
       "exemple/droite.png",
       "exemple/gauche.png"
     ],
+    "relancer": false,
     "stl": "exemple/exemple.stl",
     "symbole": "✓",
+    "trace_ouverte": false,
     "volume": 2000.0,
     "vue_3d": "nette",
     "vues": {

@@ -12,6 +12,8 @@ use std::path::Path;
 
 /// Seule version du schéma que l'appli sait lire ; une autre est refusée, jamais devinée.
 pub const VERSION: u64 = 1;
+/// Caractères hexadécimaux gardés du sha256 d'un état pour son jeton.
+const JETON: usize = 16;
 
 /// Champs de la version 1, tous présents dans chaque état, `null` quand ils n'ont pas de valeur.
 const CHAMPS: [&str; 14] = [
@@ -87,6 +89,10 @@ pub struct Etat {
     pub volume: Option<f64>,
     pub fichiers: Vec<String>,
     pub vues: Option<Vues>,
+    /// Empreinte courte du texte lu, hors contrat : distincte à chaque run, elle marque l'adresse
+    /// des PNG et du STL.
+    #[serde(skip)]
+    pub jeton: String,
 }
 
 impl Etat {
@@ -160,8 +166,9 @@ pub fn analyser(texte: &[u8], nom: &str) -> Result<Etat, Refus> {
     if let Some(champ) = objet.keys().find(|c| !CHAMPS.contains(&c.as_str())) {
         return Err(Refus::ChampInconnu(champ.clone()));
     }
-    let etat: Etat = serde_json::from_value(valeur).map_err(|e| Refus::Json(e.to_string()))?;
+    let mut etat: Etat = serde_json::from_value(valeur).map_err(|e| Refus::Json(e.to_string()))?;
     verifier_les_chemins(&etat, nom)?;
+    etat.jeton = empreinte(texte)[..JETON].to_owned();
     Ok(etat)
 }
 

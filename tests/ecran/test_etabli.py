@@ -224,8 +224,8 @@ def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
     # son run, sans le bandeau du dernier STL réussi.
     ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok")]})
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
-    fin = AFFICHAGES["echec"]["fin"]
-    assert (repli.get_attribute("src") or "").endswith(f"?fin={quote(fin, safe='')}")
+    jeton = AFFICHAGES["echec"]["jeton"]
+    assert (repli.get_attribute("src") or "").endswith(f"?jeton={quote(jeton, safe='')}")
     assert bandeau(ecran, "#zone-3d") is None
     ecran.emettre({**atelier("ok"), "pieces": [piece("echec_perime", "ok")]})
     assert bandeau(ecran, "#zone-3d") == bandeau(ecran, "#vues") == "périmé"
@@ -563,3 +563,26 @@ def test_aucun_module_de_l_ecran_n_ecrit_du_html() -> None:
     for module in modules:
         assert not interdits.search(module.read_text(encoding="utf-8")), module.name
     assert not (RACINE / "ide" / "ui" / "package.json").exists()
+
+
+def test_les_regles_d_etat_viennent_du_coeur(ecran: Ecran) -> None:
+    """Libellé de Générer, âge, trace et bandeaux suivent les champs du cœur, pas son état."""
+    regles = {
+        "relancer": True,
+        "age": None,
+        "trace_ouverte": True,
+        "bandeau_3d": {"texte": "périmé", "meme_vide": True},
+        "bandeau_png": {"texte": "en cours", "meme_vide": True},
+    }
+    reponses = reponses_par_defaut()
+    affichage = {**AFFICHAGES["ok"], **regles}
+    reponses["atelier"] = {**atelier("ok"), "pieces": [piece("ok", affichage=affichage)]}
+    reponses["preferences"] = {"derniere_piece": "ok", "vues_depliees": False}
+    ecran.page.clock.install(time=MAINTENANT)
+    ecran.ouvrir(reponses)
+    page = ecran.page
+    expect(page.locator("#generer")).to_have_text("Relancer")
+    assert page.locator("#ligne-etat .age").inner_text() == ""
+    assert page.locator("#trace").evaluate("t => t.open") is True
+    assert bandeau(ecran, "#zone-3d") == "périmé"
+    assert bandeau(ecran, "#vues") == "en cours"

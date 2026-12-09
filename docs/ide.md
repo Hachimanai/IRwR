@@ -81,8 +81,8 @@ quelque chose change.
 - **Sans WebGL 2** (sondé au démarrage) : la zone 3D montre la vue PNG `iso_avant_droite`, avec
   la marque des vues PNG.
 
-**Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres (choix gardé dans les
-préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient
+**Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres, chargées seulement
+une fois dépliées (choix gardé dans les préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient
 (Échap focalisé sur la ligne d'état pendant un run arrête d'abord le run).
 
 ## États à l'écran
@@ -104,9 +104,9 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 | ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | dernière montrée gardée, sans marque | dernières montrées gardées, sans marque |
 
 - **Vues d'un ÉCHEC ou d'un interrompu** : `generer` vide `out/<nom>/` en début de run ; la
-  3D d'un ÉCHEC, et la 3D et les PNG d'un interrompu, sont ceux que l'écran garde en mémoire
-  depuis l'ouverture de l'appli. Après un redémarrage, l'écran n'a plus que ce qui reste sur
-  disque : la 3D dit « pas de STL : régénérer ».
+  3D d'un ÉCHEC, et la 3D et les PNG d'un interrompu, sont ceux que l'écran a chargés depuis
+  l'ouverture de l'appli. Une pièce jamais affichée, ou des vues restées repliées, n'en ont
+  pas ; après un redémarrage non plus : la 3D dit « pas de STL : régénérer ».
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
   attente, Générer devient « Relancer ». Un enregistrement ne relance pas une pièce dont un

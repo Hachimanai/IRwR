@@ -1,6 +1,12 @@
 {
   "affichage": {
+    "age": "2026-12-08T16:30:04+01:00",
     "arreter": false,
+    "bandeau_3d": {
+      "meme_vide": false,
+      "texte": "dernier rendu réussi, pas la version actuelle"
+    },
+    "bandeau_png": null,
     "chrono": null,
     "detail": null,
     "dimensions": null,
@@ -8,13 +14,16 @@
     "etat": "erreur d'usage",
     "externe": false,
     "fin": "2026-12-08T16:30:04+01:00",
+    "jeton": "3f8e3123d2597286",
     "log": "exemple.log",
     "message": "/chemin/du/depot/pieces/exemple/piece.py doit exposer une fonction construire() qui rend un Part",
     "mot": "erreur d'usage",
     "perimes": [],
     "pngs": [],
+    "relancer": false,
     "stl": null,
     "symbole": "✗",
+    "trace_ouverte": true,
     "volume": null,
     "vue_3d": "dernier réussi",
     "vues": {

@@ -6,7 +6,16 @@
   "pieces": [
     {
       "affichage": {
+        "age": "2026-12-08T16:30:04+01:00",
         "arreter": false,
+        "bandeau_3d": {
+          "meme_vide": false,
+          "texte": "périmé"
+        },
+        "bandeau_png": {
+          "meme_vide": false,
+          "texte": "périmé"
+        },
         "chrono": null,
         "detail": "jeux.py, piece.py",
         "dimensions": [
@@ -18,6 +27,7 @@
         "etat": "périmé",
         "externe": false,
         "fin": "2026-12-08T16:30:04+01:00",
+        "jeton": "d3ecde582b4a1905",
         "log": "exemple.log",
         "message": null,
         "mot": "périmé",
@@ -37,8 +47,10 @@
           "exemple/droite.png",
           "exemple/gauche.png"
         ],
+        "relancer": false,
         "stl": "exemple/exemple.stl",
         "symbole": "△",
+        "trace_ouverte": false,
         "volume": 2000.0,
         "vue_3d": "périmé",
         "vues": {
@@ -190,7 +202,10 @@
     },
     {
       "affichage": {
+        "age": null,
         "arreter": false,
+        "bandeau_3d": null,
+        "bandeau_png": null,
         "chrono": null,
         "detail": null,
         "dimensions": null,
@@ -198,13 +213,16 @@
         "etat": "jamais",
         "externe": false,
         "fin": null,
+        "jeton": null,
         "log": null,
         "message": null,
         "mot": "jamais généré",
         "perimes": [],
         "pngs": null,
+        "relancer": false,
         "stl": null,
         "symbole": "○",
+        "trace_ouverte": false,
         "volume": null,
         "vue_3d": "vide",
         "vues": null,

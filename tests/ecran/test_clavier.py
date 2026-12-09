@@ -204,7 +204,7 @@ def test_une_fleche_tenue_ne_note_que_la_derniere_piece(ecran: Ecran) -> None:
 
 def test_l_ordre_de_tabulation_va_de_la_liste_a_l_en_tete(ecran: Ecran) -> None:
     # Un run en cours sur un rendu déjà là : Arrêter et les vues sont dans l'ordre.
-    pngs = {"pngs": AFFICHAGES["ok"]["pngs"], "fin": AFFICHAGES["ok"]["fin"]}
+    pngs = {"pngs": AFFICHAGES["ok"]["pngs"], "jeton": AFFICHAGES["ok"]["jeton"]}
     ouvrir(ecran, piece("en_cours", affichage={**AFFICHAGES["en_cours"], **pngs}), piece("ok"))
     page = ecran.page
     page.locator("body").focus()

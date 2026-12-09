@@ -66,6 +66,25 @@ pub enum Marque {
     Perime,
 }
 
+/// Bandeau posé sur une vue : son texte, et s'il se pose même quand la vue n'a rien à montrer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Bandeau {
+    pub texte: &'static str,
+    pub meme_vide: bool,
+}
+
+/// Le bandeau d'une vue sous sa marque : « en cours » même sur une vue vide, les autres sur une
+/// vue montrée seulement.
+fn bandeau(marque: Marque) -> Option<Bandeau> {
+    let (texte, meme_vide) = match marque {
+        Marque::Vide | Marque::Nette => return None,
+        Marque::EnCours => ("en cours", true),
+        Marque::DernierReussi => ("dernier rendu réussi, pas la version actuelle", false),
+        Marque::Perime => ("périmé", false),
+    };
+    Some(Bandeau { texte, meme_vide })
+}
+
 /// Ce que l'écran montre d'une pièce. `stl` et `pngs` à `None` : garder ce qui est affiché,
 /// sauf sous la marque `vide`. Les chemins sont relatifs à `out/`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -79,8 +98,18 @@ pub struct Affichage {
     pub arreter: bool,
     /// Début du run en cours, pour le chrono.
     pub chrono: Option<String>,
-    /// Fin du dernier run, pour l'âge du rendu.
+    /// Fin du dernier run.
     pub fin: Option<String>,
+    /// Date dont l'écran montre l'âge : la fin du dernier run, rien pendant un run.
+    pub age: Option<String>,
+    /// Générer se lit « Relancer » : un run est en cours ou en attente.
+    pub relancer: bool,
+    /// Trace dépliée d'office, si la fenêtre est assez haute.
+    pub trace_ouverte: bool,
+    pub bandeau_3d: Option<Bandeau>,
+    pub bandeau_png: Option<Bandeau>,
+    /// Jeton de l'état lu, distinct à chaque run : marque l'adresse des PNG et du STL.
+    pub jeton: Option<String>,
     pub vue_3d: Marque,
     pub vues_png: Marque,
     pub stl: Option<String>,
@@ -107,6 +136,12 @@ impl Affichage {
             arreter: false,
             chrono: None,
             fin: None,
+            age: None,
+            relancer: false,
+            trace_ouverte: false,
+            bandeau_3d: None,
+            bandeau_png: None,
+            jeton: None,
             vue_3d: Marque::Nette,
             vues_png: Marque::Nette,
             stl: None,
@@ -121,6 +156,7 @@ impl Affichage {
         };
         if let EtatLu::Lu { etat, perimes } = lu {
             affichage.fin = etat.fin.clone();
+            affichage.jeton = Some(etat.jeton.clone());
             affichage.perimes = perimes.clone();
             affichage.message = etat.message.clone();
             affichage.ecarts = etat.ecarts.clone();
@@ -137,11 +173,30 @@ impl Affichage {
         self.vues_png = vues_png;
         self
     }
+
+    /// Les règles de l'écran tirées de l'état et des marques : libellé de Générer, âge, trace,
+    /// bandeaux.
+    fn regles(mut self) -> Self {
+        self.relancer = matches!(self.etat, EtatAffiche::EnCours | EtatAffiche::EnAttente);
+        self.age = if self.relancer {
+            None
+        } else {
+            self.fin.clone()
+        };
+        self.trace_ouverte = matches!(self.etat, EtatAffiche::Echec | EtatAffiche::ErreurUsage);
+        self.bandeau_3d = bandeau(self.vue_3d);
+        self.bandeau_png = bandeau(self.vues_png);
+        self
+    }
 }
 
 /// Ce que montre une pièce. Pure : `lu` vient de `etat::lire`, `verrou` de
 /// `etat::sonder_verrou`, `demande` de la file des runs.
 pub fn affichage(lu: &EtatLu, verrou: Verrou, demande: Option<Demande>) -> Affichage {
+    selon_la_demande(lu, verrou, demande).regles()
+}
+
+fn selon_la_demande(lu: &EtatLu, verrou: Verrou, demande: Option<Demande>) -> Affichage {
     let disque = match lu {
         EtatLu::Lu { etat, .. } => Some(&**etat),
         _ => None,
@@ -446,6 +501,59 @@ mod tests {
         let illisible = affichage(&tronque(), Verrou::Libre, None);
         assert!(illisible.detail.unwrap().starts_with("JSON invalide"));
         assert!(matches!(tronque(), EtatLu::Illisible(Refus::Json(_))));
+    }
+
+    #[test]
+    fn les_regles_de_l_ecran_viennent_de_l_affichage() {
+        let regles = |a: &Affichage| (a.relancer, a.age.is_some(), a.trace_ouverte);
+        let texte = |b: Option<Bandeau>| b.map(|b| (b.texte, b.meme_vide));
+        let ok = affichage(&lu("ok.json", &[]), Verrou::Libre, None);
+        assert_eq!(regles(&ok), (false, true, false));
+        assert_eq!((ok.bandeau_3d, ok.bandeau_png), (None, None));
+        for demande in [Demande::Lance, Demande::EnAttente, Demande::Relance] {
+            let run = affichage(&lu("ok.json", &[]), Verrou::Libre, Some(demande));
+            assert_eq!(regles(&run), (true, false, false), "{demande:?}");
+            assert_eq!(
+                texte(run.bandeau_3d),
+                Some(("en cours", true)),
+                "{demande:?}"
+            );
+            assert_eq!(
+                texte(run.bandeau_png),
+                Some(("en cours", true)),
+                "{demande:?}"
+            );
+        }
+        for exemple in ["echec.json", "erreur_usage.json"] {
+            let echec = affichage(&lu(exemple, &[]), Verrou::Libre, None);
+            assert_eq!(regles(&echec), (false, true, true), "{exemple}");
+            let dernier = "dernier rendu réussi, pas la version actuelle";
+            assert_eq!(texte(echec.bandeau_3d), Some((dernier, false)), "{exemple}");
+            assert_eq!(echec.bandeau_png, None, "{exemple}");
+        }
+        let perime = affichage(&lu("ok.json", &["commun/jeux.py"]), Verrou::Libre, None);
+        assert_eq!(texte(perime.bandeau_3d), Some(("périmé", false)));
+        assert_eq!(texte(perime.bandeau_png), Some(("périmé", false)));
+        let arrete = affichage(
+            &lu("en_cours.json", &[]),
+            Verrou::Tenu,
+            Some(Demande::Arrete),
+        );
+        assert_eq!(
+            regles(&arrete),
+            (false, false, false),
+            "interrompu : pas de fin"
+        );
+        assert_eq!(texte(arrete.bandeau_3d), Some(("périmé", false)));
+    }
+
+    #[test]
+    fn le_jeton_change_avec_l_etat_lu() {
+        let jeton = |exemple| affichage(&lu(exemple, &[]), Verrou::Libre, None).jeton;
+        assert_eq!(jeton("ok.json"), jeton("ok.json"));
+        assert_ne!(jeton("ok.json"), jeton("avertissement.json"));
+        assert_eq!(jeton("ok.json").map(|j| j.len()), Some(16));
+        assert_eq!(affichage(&EtatLu::Absent, Verrou::Libre, None).jeton, None);
     }
 
     /// Sorties de référence lues par le bouchon de l'écran : écrites si elles manquent,

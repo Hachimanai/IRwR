@@ -84,9 +84,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   fenêtre, capabilities en ligne) l'y ajoute, avec son test.
 - **Écran** : le JS ne parle à Rust que par `ui/pont.js`, seul module qui touche
   `window.__TAURI__`. Il ne déduit aucun état : il dessine l'`Affichage` reçu, garde par pièce
-  le dernier STL et les derniers PNG quand le cœur envoie `null`, et pose tout texte venu du
-  cœur (messages, écarts, trace, refus) par `textContent`, jamais en HTML (testé). Aucun
-  script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP les refuse.
+  le STL et les PNG qu'il a vraiment chargés pour les remontrer quand le cœur envoie `null`, et
+  pose tout texte venu du cœur (messages, écarts, trace, refus) par `textContent`, jamais en
+  HTML (testé). Aucun script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP
+  les refuse.
   Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,
   recopiées de `DESIGN.md`.
 - **Clavier** (15A, 17A, 19A, D24) : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
@@ -142,10 +143,13 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     (`try_lock_shared`) puis relâché ; relecture toutes les 2 s tant qu'un run est en vue ;
   - surveillance impossible, ou un dossier non surveillé (limite inotify) : relecture de
     l'atelier et des sources toutes les 2 s, tracée sur stderr.
-- **Affichage** : `affichage()` (pure) est la seule source de l'écran. `cargo test` écrit ses
-  sorties de référence dans `tests/fixtures/contrat/affichage/` si elles manquent et les
-  compare sinon ; un changement voulu supprime le fichier, puis le relit au diff. `stl` et
-  `pngs` à `null` : l'écran garde ce qu'il montre, sauf sous la marque `vide`.
+- **Affichage** : `affichage()` (pure) est la seule source de l'écran : état, marques, et les
+  règles qui en découlent (Générer lu « Relancer », âge, trace dépliée, bandeaux des vues et de
+  la 3D) ; le JS ne fait que la mise en forme. Son `jeton`, tiré du texte de l'état, marque
+  l'adresse des PNG et du STL : un nouveau run se relit, même fini dans la même seconde.
+  `cargo test` écrit ses sorties de référence dans `tests/fixtures/contrat/affichage/` si elles
+  manquent et les compare sinon ; un changement voulu supprime le fichier, puis le relit au
+  diff. `stl` et `pngs` à `null` : l'écran garde ce qu'il a chargé, sauf sous la marque `vide`.
 - **Cotes** :
   - ne se réécrivent que les lignes `NOM = nombre` en tête de fichier, en gardant le
     commentaire de la ligne ;

@@ -1,6 +1,15 @@
 {
   "affichage": {
+    "age": "2026-12-08T16:30:04+01:00",
     "arreter": false,
+    "bandeau_3d": {
+      "meme_vide": false,
+      "texte": "dernier rendu réussi, pas la version actuelle"
+    },
+    "bandeau_png": {
+      "meme_vide": false,
+      "texte": "périmé"
+    },
     "chrono": null,
     "detail": "1 écart",
     "dimensions": [
@@ -17,6 +26,7 @@
     "etat": "ÉCHEC",
     "externe": false,
     "fin": "2026-12-08T16:30:04+01:00",
+    "jeton": "474b56010738d987",
     "log": "exemple.log",
     "message": "rien n'est exporté",
     "mot": "ÉCHEC",
@@ -35,8 +45,10 @@
       "exemple/droite.png",
       "exemple/gauche.png"
     ],
+    "relancer": false,
     "stl": null,
     "symbole": "✗",
+    "trace_ouverte": true,
     "volume": 30000.0,
     "vue_3d": "dernier réussi",
     "vues": {

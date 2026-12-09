@@ -1,6 +1,15 @@
 {
   "affichage": {
+    "age": null,
     "arreter": true,
+    "bandeau_3d": {
+      "meme_vide": true,
+      "texte": "en cours"
+    },
+    "bandeau_png": {
+      "meme_vide": true,
+      "texte": "en cours"
+    },
     "chrono": null,
     "detail": null,
     "dimensions": null,
@@ -8,13 +17,16 @@
     "etat": "en cours",
     "externe": false,
     "fin": "2026-12-08T16:30:04+01:00",
+    "jeton": "550024e402587b96",
     "log": "exemple.log",
     "message": null,
     "mot": "en cours",
     "perimes": [],
     "pngs": null,
+    "relancer": true,
     "stl": null,
     "symbole": "↻",
+    "trace_ouverte": false,
     "volume": null,
     "vue_3d": "en cours",
     "vues": {

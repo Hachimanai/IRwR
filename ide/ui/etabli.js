@@ -17,15 +17,7 @@ const DUREE_COCHE = 1000;
 const DELAI_DE_NOTE = 300;
 // Début du refus d'`ecrire_cote` quand le fichier a changé depuis sa lecture : le champ se relit.
 const MODIFIE_AILLEURS = "modifié ailleurs";
-const BANDEAUX = {
-  "en cours": "en cours",
-  "dernier réussi": "dernier rendu réussi, pas la version actuelle",
-  "périmé": "périmé",
-};
 const FILIERES = { build123d: "build123d", blender: "Blender", deux: "deux sources" };
-// États d'un run : pas d'âge du rendu, et Générer se lit « Relancer » (7A).
-const RUN = ["en cours", "en attente"];
-const ECHECS = ["ÉCHEC", "erreur d'usage"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,8 +32,8 @@ const ecran = {
   recu: false,
   // Préférences lues : l'atelier reçu avant elles attend, la pièce à rouvrir n'est pas connue.
   pret: false,
-  // Par pièce : le dernier STL, les derniers PNG et les directions des vues reçus, gardés quand
-  // le cœur envoie null.
+  // Par pièce : le STL et les PNG que l'écran a vraiment chargés, et les directions des vues ;
+  // montrés quand le cœur envoie null.
   memoire: new Map(),
   // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
   trace: "",
@@ -92,32 +84,24 @@ function refuser(quoi) {
   };
 }
 
+// La mémoire de la pièce `nom` : STL chargé (chemin et jeton), PNG chargés par vue, directions.
+function memoireDe(nom) {
+  if (!ecran.memoire.has(nom)) ecran.memoire.set(nom, { stl: null, pngs: new Map(), vues: null });
+  return ecran.memoire.get(nom);
+}
+
+// Sous la marque `vide`, la pièce n'a plus de rendu : sa mémoire s'efface.
 function retenir(atelier) {
   for (const p of atelier.pieces) {
-    const garde = ecran.memoire.get(p.nom) ?? {
-      stl: null,
-      versionStl: "",
-      vues: null,
-      pngs: null,
-      version: "",
-    };
+    const garde = memoireDe(p.nom);
     const a = p.affichage;
     if (a.vue_3d === "vide") {
       garde.stl = null;
       garde.vues = null;
-    } else {
-      if (a.stl !== null) {
-        garde.stl = a.stl;
-        garde.versionStl = a.fin ?? "";
-      }
-      if (a.vues) garde.vues = a.vues;
+    } else if (a.vues) {
+      garde.vues = a.vues;
     }
-    if (a.vues_png === "vide") garde.pngs = null;
-    else if (a.pngs !== null) {
-      garde.pngs = a.pngs;
-      garde.version = a.fin ?? "";
-    }
-    ecran.memoire.set(p.nom, garde);
+    if (a.vues_png === "vide") garde.pngs.clear();
   }
 }
 
@@ -153,7 +137,7 @@ function dessinerAge() {
   const a = piece()?.affichage;
   let valeur = "";
   if (a?.chrono) valeur = chrono(a.chrono);
-  else if (a?.fin && !RUN.includes(a.etat)) valeur = age(a.fin);
+  else if (a?.age) valeur = age(a.age);
   const element = document.querySelector("#ligne-etat .age");
   element.classList.toggle("chiffres", Boolean(a?.chrono));
   texte(element, valeur ? ` · ${valeur}` : "");
@@ -251,7 +235,7 @@ function dessinerPiece() {
   if (!a?.arreter && document.activeElement === $("arreter")) ligne.focus();
   $("arreter").hidden = !a?.arreter;
   $("generer").disabled = !p;
-  texte($("generer"), a && RUN.includes(a.etat) ? "Relancer" : "Générer");
+  texte($("generer"), a?.relancer ? "Relancer" : "Générer");
   // Grisé mais focalisable : sa raison se lit au clavier par aria-describedby.
   const raison = !ecran.atelier?.bambu
     ? "Bambu Studio introuvable"
@@ -274,38 +258,57 @@ function dessinerPiece() {
   }
 }
 
-function bandeau(element, mot) {
+// Pose le bandeau `b` décidé par le cœur sur une vue montrée, ou même vide s'il le dit.
+function bandeau(element, b, montre) {
+  const mot = b && (b.meme_vide || montre) ? b.texte : "";
   element.hidden = !mot;
-  texte(element, mot ? BANDEAUX[mot] : "");
+  texte(element, mot);
 }
 
-// Adresse d'un fichier de out/, marquée par la fin de son run : un nouveau rendu se relit.
-function adresseVersionnee(chemin, version) {
+// Adresse d'un fichier de out/, marquée par le jeton de son run : un nouveau rendu se relit.
+function adresseVersionnee(chemin, jeton) {
   const adresse = adresseDeSortie(ecran.atelier.sortie, chemin);
-  return `${adresse}?fin=${encodeURIComponent(version)}`;
+  return `${adresse}?jeton=${encodeURIComponent(jeton ?? "")}`;
 }
 
-function adressePng(garde, vue) {
-  const chemin = garde?.pngs?.find((f) => f.endsWith(`/${vue}.png`));
-  return chemin ? adresseVersionnee(chemin, garde.version) : null;
+// STL à montrer (chemin et jeton) : celui du dernier rendu, sinon le dernier chargé.
+function stlMontre(p) {
+  const a = p?.affichage;
+  if (!a || a.vue_3d === "vide") return null;
+  if (a.stl) return { chemin: a.stl, jeton: a.jeton };
+  return ecran.memoire.get(p.nom)?.stl ?? null;
 }
 
-function poserImage(image, adresse) {
+// Adresse du PNG de la vue `vue` : celui du dernier rendu, sinon le dernier chargé.
+function adressePng(p, vue) {
+  const a = p?.affichage;
+  if (!a || a.vues_png === "vide") return null;
+  if (!a.pngs) return ecran.memoire.get(p.nom)?.pngs.get(vue) ?? null;
+  const chemin = a.pngs.find((f) => f.endsWith(`/${vue}.png`));
+  return chemin ? adresseVersionnee(chemin, a.jeton) : null;
+}
+
+// Montre le PNG `adresse` de la vue `vue` de la pièce `nom` ; chargé, il entre en mémoire.
+function poserImage(image, adresse, nom = "", vue = "") {
   image.hidden = !adresse;
+  image.dataset.pngPiece = nom;
+  image.dataset.pngVue = vue;
   if (!adresse) image.removeAttribute("src");
   else if (image.getAttribute("src") !== adresse) image.src = adresse;
 }
 
-// Bandeau des vues PNG : en cours, ou périmé ; un ÉCHEC montre les PNG de son run, sans bandeau.
-function bandeauDesVues(marque, montre) {
-  return marque === "en cours" || (montre && marque === "périmé") ? marque : null;
+// Un PNG chargé reste montrable quand un run vide out/<nom>/.
+function noterPng(image) {
+  const { pngPiece: nom, pngVue: vue } = image.dataset;
+  if (nom && vue && image.getAttribute("src")) {
+    memoireDe(nom).pngs.set(vue, image.getAttribute("src"));
+  }
 }
 
 // Vue PNG ouverte en grand, à la place de la 3D, avec la marque des vues PNG ; rend vrai si
 // elle est ouverte. Sans son PNG, elle se ferme.
 function dessinerEnGrand(p) {
-  const garde = p ? ecran.memoire.get(p.nom) : null;
-  const adresse = ecran.grande ? adressePng(garde, ecran.grande) : null;
+  const adresse = ecran.grande ? adressePng(p, ecran.grande) : null;
   const vignette = adresse ? $("vues").querySelector(`[data-vue="${ecran.grande}"]`) : null;
   const vueGrande = $("zone-3d").querySelector(".grand");
   if (!adresse && ecran.grande) {
@@ -315,33 +318,37 @@ function dessinerEnGrand(p) {
   }
   vueGrande.hidden = !adresse;
   const image = vueGrande.querySelector(".image-grand");
-  poserImage(image, adresse);
+  poserImage(image, adresse, p?.nom, ecran.grande);
   image.alt = vignette?.querySelector("img").alt ?? "";
   image.classList.toggle("grise", p?.affichage.vues_png === "en cours");
   texte(vueGrande.querySelector(".legende-grand"), vignette?.querySelector("figcaption").textContent);
   return Boolean(adresse);
 }
 
-// Zone 3D : le STL gardé de la pièce, sa marque et les messages de 7A. Sans WebGL, l'iso PNG
-// la remplace, avec la marque et le bandeau des vues PNG, comme une vue ouverte en grand.
+// Zone 3D : le STL de la pièce, sa marque et ses messages. Sans WebGL, l'iso PNG la remplace,
+// avec la marque et le bandeau des vues PNG, comme une vue ouverte en grand.
 function dessinerVue3d(p) {
   const zone = $("zone-3d");
-  const marque = p?.affichage.vue_3d ?? "vide";
-  const marquePng = p?.affichage.vues_png ?? "vide";
+  const a = p?.affichage;
+  const marque = a?.vue_3d ?? "vide";
+  const marquePng = a?.vues_png ?? "vide";
   const garde = p ? ecran.memoire.get(p.nom) : null;
+  const montre3d = stlMontre(p);
   zone.dataset.marque = marque;
-  zone.dataset.stl = garde?.stl ?? "";
-  const stl = garde?.stl ? adresseVersionnee(garde.stl, garde.versionStl) : null;
+  zone.dataset.stl = montre3d?.chemin ?? "";
+  const stl = montre3d ? adresseVersionnee(montre3d.chemin, montre3d.jeton) : null;
   if (webgl) {
     vue3d.montrer(p?.nom ?? null, stl, garde?.vues?.iso_avant_droite ?? null, (erreur) => {
+      // Seul un STL que la vue 3D a lu se remontre quand un run vide out/<nom>/.
+      if (!erreur && p) memoireDe(p.nom).stl = montre3d;
       const illisible = erreur ? stl : null;
       if (ecran.stlIllisible === illisible) return;
       ecran.stlIllisible = illisible;
       dessinerVue3d(piece());
     });
   }
-  const repli = webgl ? null : adressePng(garde, "iso_avant_droite");
-  poserImage(zone.querySelector(".repli-iso"), repli);
+  const repli = webgl ? null : adressePng(p, "iso_avant_droite");
+  poserImage(zone.querySelector(".repli-iso"), repli, p?.nom, "iso_avant_droite");
   const montree = webgl ? marque : marquePng;
   zone.querySelector(".contenu-3d").classList.toggle("grise", montree === "en cours");
   const enGrand = dessinerEnGrand(p);
@@ -358,30 +365,30 @@ function dessinerVue3d(p) {
   texte(zone.querySelector(".texte-3d"), message);
   zone.querySelector(".generer-3d").hidden = !p || marque !== "vide";
   $("recadrer").hidden = !webgl || !montre || enGrand;
-  const bandeau3d = marque === "en cours" || (montre && marque !== "nette" && marque !== "vide");
-  let mot = webgl ? (bandeau3d ? marque : null) : bandeauDesVues(montree, Boolean(repli));
-  if (enGrand) mot = bandeauDesVues(marquePng, true);
-  bandeau(zone.querySelector(".bandeau"), mot);
+  if (enGrand) bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, true);
+  else if (webgl) bandeau(zone.querySelector(".bandeau"), a?.bandeau_3d, montre);
+  else bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, Boolean(repli));
 }
 
 function dessinerVues(p) {
   const section = $("vues");
   const marque = p?.affichage.vues_png ?? "vide";
-  const garde = p ? ecran.memoire.get(p.nom) : null;
   section.dataset.marque = marque;
   let montre = false;
   for (const figure of section.querySelectorAll(".vignette")) {
     // Seule l'image se grise : sa légende garde son contraste.
     const image = figure.querySelector("img");
-    const adresse = adressePng(garde, figure.dataset.vue);
+    const adresse = adressePng(p, figure.dataset.vue);
+    const depliee = !figure.hasAttribute("data-secondaire") || ecran.depliees;
     montre ||= Boolean(adresse);
     image.classList.toggle("grise", marque === "en cours");
-    poserImage(image, adresse);
-    figure.hidden = !adresse || (figure.hasAttribute("data-secondaire") && !ecran.depliees);
+    // Une vue repliée ne se charge pas.
+    poserImage(image, depliee ? adresse : null, p?.nom, figure.dataset.vue);
+    figure.hidden = !adresse || !depliee;
     const ouvrir = figure.querySelector(".ouvrir");
     ouvrir.setAttribute("aria-pressed", String(figure.dataset.vue === ecran.grande));
   }
-  bandeau(section.querySelector(".bandeau"), bandeauDesVues(marque, montre));
+  bandeau(section.querySelector(".bandeau"), p?.affichage.bandeau_png, montre);
   const plus = $("plus-de-vues");
   plus.hidden = !montre;
   plus.setAttribute("aria-expanded", String(ecran.depliees));
@@ -401,12 +408,12 @@ function dessinerTrace(p) {
     ecran.trace = "";
     return;
   }
-  const cle = `${p.nom}|${a.etat}|${a.fin ?? ""}`;
+  const cle = `${p.nom}|${a.etat}|${a.jeton ?? ""}`;
   if (cle !== ecran.trace) {
     ecran.trace = cle;
     ecran.journal = "";
     texte(trace.querySelector(".journal"), "");
-    trace.open = ECHECS.includes(a.etat) && window.innerHeight >= HAUTEUR_TRACE;
+    trace.open = a.trace_ouverte && window.innerHeight >= HAUTEUR_TRACE;
   }
   const resume = a.ecarts.length ? `${compte(a.ecarts.length)} · trace` : "trace";
   texte(trace.querySelector(".resume"), resume);
@@ -822,6 +829,9 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
+  for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
+    image.addEventListener("load", () => noterPng(image));
+  }
   document.addEventListener("keydown", clavier);
   $("trace").addEventListener("toggle", () => {
     ecran.journal = "";

@@ -1,6 +1,12 @@
 {
   "affichage": {
+    "age": null,
     "arreter": false,
+    "bandeau_3d": {
+      "meme_vide": false,
+      "texte": "périmé"
+    },
+    "bandeau_png": null,
     "chrono": null,
     "detail": null,
     "dimensions": null,
@@ -8,13 +14,16 @@
     "etat": "interrompu",
     "externe": false,
     "fin": null,
+    "jeton": "235cd1601c227ef9",
     "log": "exemple.log",
     "message": null,
     "mot": "interrompu",
     "perimes": [],
     "pngs": null,
+    "relancer": false,
     "stl": null,
     "symbole": "■",
+    "trace_ouverte": false,
     "volume": null,
     "vue_3d": "périmé",
     "vues": null,
