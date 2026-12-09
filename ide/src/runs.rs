@@ -423,8 +423,8 @@ impl Runs {
         &self.racine
     }
 
-    /// Demande un run. Un bouton pendant un run de l'appli ne lance rien de plus ; un
-    /// enregistrement annule ce run et le relance après l'attente, qui regroupe les suivants.
+    /// Demande un run. Pendant un run de l'appli, l'annule et le relance : tout de suite pour un
+    /// bouton, après l'attente pour un enregistrement, qui regroupe les suivants.
     pub fn demander(&mut self, nom: &str, declencheur: Declencheur, maintenant: Instant) {
         let echeance = match declencheur {
             Declencheur::Bouton => maintenant,
@@ -447,7 +447,6 @@ impl Runs {
                 (sonder(&self.sortie, nom) == Verrou::Tenu).then_some(Blocage::Verrou(prochaine));
         }
         let relance = match &mut suivi.run {
-            Some(run) if run.sigterm.is_none() && declencheur == Declencheur::Bouton => return,
             Some(_) => true,
             None => suivi.voulu.as_ref().is_some_and(|v| v.relance),
         };

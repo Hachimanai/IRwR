@@ -4,6 +4,7 @@ contraste par état et le texte non fiable, sur les sorties de référence d'`af
 import datetime
 import re
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from banc import AFFICHAGES, PREFERENCES, RACINE, TRACE, UI, Ecran, atelier, reponses_par_defaut
@@ -102,7 +103,7 @@ def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
     assert bandeau(ecran, "#vues") == bandeau_png
     texte_3d = page.locator(".texte-3d")
     assert (texte_3d.inner_text() if texte_3d.is_visible() else None) == message
-    grises = page.locator(".vue.grise")
+    grises = page.locator(".grise")
     assert grises.count() == (5 if marque_3d == "en cours" else 0)
     # Vide : la zone 3D propose Générer (4A), et aucune vue n'est montrée.
     expect(page.locator(".generer-3d")).to_be_visible(visible=cas == "jamais")
@@ -146,7 +147,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     expect(dessus).to_be_visible()
-    assert page.locator(".vue.grise").count() == 5
+    assert page.locator(".grise").count() == 5
     assert not page.locator(".texte-3d").is_visible()
 
     # ÉCHEC : la 3D garde le dernier STL réussi sous son bandeau, les PNG sont ceux du run.
@@ -155,7 +156,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     assert bandeau(ecran, "#zone-3d") == DERNIER_REUSSI
     assert bandeau(ecran, "#vues") is None
-    assert page.locator(".vue.grise").count() == 0
+    assert page.locator(".grise").count() == 0
 
     # Jamais généré (état supprimé) : la marque vide efface tout.
     ecran.emettre({**atelier("ok"), "pieces": [piece("jamais", "ok")]})
@@ -212,6 +213,20 @@ def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
     repli = page.locator(".repli-iso")
     expect(repli).to_be_visible()
     assert "iso_avant_droite.png" in (repli.get_attribute("src") or "")
+    assert bandeau(ecran, "#zone-3d") is None
+
+    # L'iso PNG suit la marque des vues PNG, pas celle du STL : un ÉCHEC montre l'iso de
+    # son run, sans le bandeau du dernier STL réussi.
+    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok")]})
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
+    fin = AFFICHAGES["echec"]["fin"]
+    assert (repli.get_attribute("src") or "").endswith(f"?fin={quote(fin, safe='')}")
+    assert bandeau(ecran, "#zone-3d") is None
+    ecran.emettre({**atelier("ok"), "pieces": [piece("echec_perime", "ok")]})
+    assert bandeau(ecran, "#zone-3d") == bandeau(ecran, "#vues") == "périmé"
+    ecran.emettre({**atelier("ok"), "pieces": [piece("en_cours", "ok")]})
+    assert bandeau(ecran, "#zone-3d") == "en cours"
+    expect(page.locator(".contenu-3d")).to_have_class(re.compile(r"\bgrise\b"))
 
 
 def test_7a_stl_absent_au_redemarrage(ecran: Ecran) -> None:
@@ -241,6 +256,16 @@ def test_7a_bambu_studio_sur_une_piece_en_echec(ecran: Ecran) -> None:
     bouton = ecran.page.get_by_role("button", name="Bambu Studio")
     expect(bouton).to_be_disabled()
     expect(bouton).to_have_attribute("title", "pas d'export")
+
+
+def test_un_refus_de_bambu_studio_s_affiche(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok", bambu=True, exports={"ok": "exemple/exemple.step"})
+    reponses["preferences"] = {"derniere_piece": "ok", "vues_depliees": False}
+    ecran.ouvrir(reponses, refus={"ouvrir_bambu": PIEGE})
+    ecran.page.get_by_role("button", name="Bambu Studio").click()
+    expect(ecran.page.locator("#refus")).to_have_text(f"✗ Bambu Studio : {PIEGE}")
+    assert ecran.page.locator("#piege").count() == 0
 
 
 def test_bambu_studio_ouvre_l_export_de_la_piece(ecran: Ecran) -> None:
@@ -325,6 +350,7 @@ CONTRASTES = """() => {
     "#ligne-etat .symbole", "#ligne-etat .mot", "#ligne-etat .detail", "#ligne-etat .age",
     ".ligne-piece .symbole", ".ligne-piece .nom", ".bandeau", ".texte-3d", "#lancement",
     ".trace .resume", ".trace .niveau", "#generer", "#bambu", "#nouvelle", ".liste-cotes dd",
+    ".vignette figcaption", ".cotes .intitule", "#nom-piece", "#filiere",
   ];
   return choisis.flatMap((s) => [...document.querySelectorAll(s)])
     .filter((el) => el.offsetParent !== null && el.textContent.trim())
@@ -424,6 +450,27 @@ def test_un_refus_au_demarrage_s_affiche(ecran: Ecran) -> None:
     expect(ecran.page.locator("#refus")).to_have_text("✗ démarrage : atelier illisible")
 
 
+def test_des_preferences_illisibles_n_empechent_pas_de_dessiner(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok", "echec")
+    ecran.ouvrir(reponses, refus={"preferences": "préférences illisibles"})
+    page = ecran.page
+    expect(page.locator("#refus")).to_have_text("✗ préférences : préférences illisibles")
+    assert page.locator("#nom-piece").inner_text() == "ok"
+    assert page.locator(".ligne-piece").count() == 2
+
+
+def test_l_age_du_rendu_reste_hors_de_la_region_annoncee(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok")
+    page = ecran.page
+    annonce = page.locator("#ligne-etat [aria-live]")
+    assert annonce.count() == 1
+    assert annonce.locator(".mot").inner_text() == "OK"
+    assert annonce.locator(".age").count() == 0
+    assert page.locator("#ligne-etat .age").inner_text().strip().startswith("· il y a")
+    expect(page.locator("#nom-piece")).to_have_attribute("title", "ok")
+
+
 def test_la_trace_lit_la_fin_du_log_par_le_protocole_asset(ecran: Ecran) -> None:
     ouvrir(ecran, "ok", "echec", choisie="echec")
     page = ecran.page
@@ -432,6 +479,8 @@ def test_la_trace_lit_la_fin_du_log_par_le_protocole_asset(ecran: Ecran) -> None
     # Une pièce OK : trace repliée, lue seulement quand on la déplie.
     page.get_by_role("button", name="ok OK").click()
     assert page.locator("#trace").evaluate("t => t.open") is False
+    # La trace d'une autre pièce ne reste jamais sous ce résumé.
+    expect(page.locator(".journal")).to_have_text("")
     ecran.sortie["exemple.log"] = b"autre run\n"
     page.locator(".trace .resume").click()
     expect(page.locator(".journal")).to_have_text("autre run\n")

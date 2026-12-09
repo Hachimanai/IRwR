@@ -87,8 +87,9 @@ contredire ces règles.
   `window.__TAURI__`. Il ne déduit aucun état : il dessine l'`Affichage` reçu, garde par pièce
   le dernier STL et les derniers PNG quand le cœur envoie `null`, et pose tout texte venu du
   cœur (messages, écarts, trace, refus) par `textContent`, jamais en HTML (testé). Aucun
-  script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP les refuse. Couleurs, polices et tailles de texte : seulement les variables de
-  `ui/styles.css`, recopiées de `DESIGN.md`.
+  script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP les refuse.
+  Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,
+  recopiées de `DESIGN.md`.
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
   d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
   importmap en ligne (`ui/three/SOURCES.md`).
@@ -99,7 +100,8 @@ contredire ces règles.
   - un seul run de l'appli à la fois, toutes pièces confondues ; les autres attendent dans
     la file, dans l'ordre des demandes. Un enregistrement (source ou dépendance relevée) en
     plein run annule le run et le relance après 1 s, qui regroupe les enregistrements
-    rapprochés ; Générer pendant un run de l'appli ne lance rien de plus ; derrière un run de
+    rapprochés ; Générer pendant un run de l'appli l'annule et le relance tout de suite (un
+    second clic pendant l'annulation ne renvoie aucun signal) ; derrière un run de
     terminal, un seul run attend que le verrou se libère ;
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;

@@ -2,8 +2,6 @@
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
 import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
 
-// Les 4 vues de la colonne de droite, dans l'ordre de la grille (1A).
-const VUES = ["dessus", "face", "droite", "iso_avant_droite"];
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
 const COPIE = "/nouvelle-piece";
 // Durée de « copié ✓ » sur le bouton (7A), en ms.
@@ -27,9 +25,10 @@ const $ = (id) => document.getElementById(id);
 const ecran = {
   atelier: null,
   choisie: null,
-  choixFait: false,
   depliees: false,
   recu: false,
+  // Préférences lues : l'atelier reçu avant elles attend, la pièce à rouvrir n'est pas connue.
+  pret: false,
   // Par pièce : le dernier STL et les derniers PNG reçus, gardés quand le cœur envoie null.
   memoire: new Map(),
   // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
@@ -110,7 +109,6 @@ function dessiner() {
 
 function choisir(nom) {
   ecran.choisie = nom;
-  ecran.choixFait = true;
   $("refus").hidden = true;
   dessiner();
   invoquer("noter_preferences", {
@@ -165,6 +163,7 @@ function dessinerPiece() {
   const p = piece();
   const a = p?.affichage;
   texte($("nom-piece"), p?.nom ?? "aucune pièce");
+  $("nom-piece").title = p?.nom ?? "";
   texte($("filiere"), p ? `· ${FILIERES[p.filiere] ?? p.filiere}` : "");
 
   const ligne = $("ligne-etat");
@@ -212,7 +211,13 @@ function poserImage(image, adresse) {
   else if (image.getAttribute("src") !== adresse) image.src = adresse;
 }
 
-// Zone 3D réservée : la marque, le STL à montrer (`data-stl`) et les messages de 7A.
+// Bandeau des vues PNG : en cours, ou périmé ; un ÉCHEC montre les PNG de son run, sans bandeau.
+function bandeauDesVues(marque, montre) {
+  return marque === "en cours" || (montre && marque === "périmé") ? marque : null;
+}
+
+// Zone 3D réservée : la marque, le STL à montrer (`data-stl`) et les messages de 7A. Sans
+// WebGL, l'iso PNG la remplace, avec la marque et le bandeau des vues PNG.
 function dessinerVue3d(p) {
   const zone = $("zone-3d");
   const marque = p?.affichage.vue_3d ?? "vide";
@@ -221,8 +226,8 @@ function dessinerVue3d(p) {
   zone.dataset.stl = garde?.stl ?? "";
   const repli = webgl ? null : adressePng(garde, "iso_avant_droite");
   poserImage(zone.querySelector(".repli-iso"), repli);
-  const montre = Boolean(garde?.stl) || Boolean(repli);
-  zone.querySelector(".contenu-3d").classList.toggle("grise", marque === "en cours");
+  const montree = webgl ? marque : (p?.affichage.vues_png ?? "vide");
+  zone.querySelector(".contenu-3d").classList.toggle("grise", montree === "en cours");
 
   let message = "";
   if (!p) message = "aucune pièce dans pieces/";
@@ -232,9 +237,11 @@ function dessinerVue3d(p) {
   zone.querySelector(".message-3d").hidden = !message;
   texte(zone.querySelector(".texte-3d"), message);
   zone.querySelector(".generer-3d").hidden = !p || marque !== "vide";
+  const montre = Boolean(garde?.stl);
+  const bandeau3d = marque === "en cours" || (montre && marque !== "nette" && marque !== "vide");
   bandeau(
     zone.querySelector(".bandeau"),
-    marque === "en cours" || (montre && marque !== "nette" && marque !== "vide") ? marque : null,
+    webgl ? (bandeau3d ? marque : null) : bandeauDesVues(montree, Boolean(repli)),
   );
 }
 
@@ -243,11 +250,16 @@ function dessinerVues(p) {
   const marque = p?.affichage.vues_png ?? "vide";
   const garde = p ? ecran.memoire.get(p.nom) : null;
   section.dataset.marque = marque;
+  let montre = false;
   for (const figure of section.querySelectorAll(".vignette")) {
-    figure.classList.toggle("grise", marque === "en cours");
-    poserImage(figure.querySelector("img"), adressePng(garde, figure.dataset.vue));
+    // Seule l'image se grise : sa légende garde son contraste.
+    const image = figure.querySelector("img");
+    const adresse = adressePng(garde, figure.dataset.vue);
+    montre ||= Boolean(adresse);
+    image.classList.toggle("grise", marque === "en cours");
+    poserImage(image, adresse);
   }
-  bandeau(section.querySelector(".bandeau"), BANDEAUX[marque] && marque !== "dernier réussi" ? marque : null);
+  bandeau(section.querySelector(".bandeau"), bandeauDesVues(marque, montre));
 }
 
 function compte(n) {
@@ -259,13 +271,19 @@ function dessinerTrace(p) {
   const a = p?.affichage;
   const visible = Boolean(a && (a.log || a.message || a.ecarts.length));
   trace.hidden = !visible;
-  if (!visible) return;
+  if (!visible) {
+    ecran.trace = "";
+    return;
+  }
   const cle = `${p.nom}|${a.etat}|${a.fin ?? ""}`;
   if (cle !== ecran.trace) {
     ecran.trace = cle;
+    ecran.journal = "";
+    texte(trace.querySelector(".journal"), "");
     trace.open = ECHECS.includes(a.etat) && window.innerHeight >= HAUTEUR_TRACE;
   }
-  texte(trace.querySelector(".resume"), [a.ecarts.length ? compte(a.ecarts.length) : "", "trace"].filter(Boolean).join(" · "));
+  const resume = a.ecarts.length ? `${compte(a.ecarts.length)} · trace` : "trace";
+  texte(trace.querySelector(".resume"), resume);
   const message = trace.querySelector(".message");
   message.hidden = !a.message;
   texte(message, a.message);
@@ -283,7 +301,8 @@ function dessinerTrace(p) {
   lireJournal();
 }
 
-// Lit la fin de out/<nom>.log par le protocole asset, quand la trace est dépliée.
+// Lit la fin de out/<nom>.log par le protocole asset, quand la trace est dépliée ; relue à
+// chaque dépli.
 function lireJournal() {
   const trace = $("trace");
   const p = piece();
@@ -296,7 +315,7 @@ function lireJournal() {
   const cle = ecran.trace;
   if (ecran.journal === cle) return;
   ecran.journal = cle;
-  fetch(adresseDeSortie(ecran.atelier.sortie, log))
+  fetch(adresseDeSortie(ecran.atelier.sortie, log), { cache: "no-store" })
     .then((reponse) => {
       if (!reponse.ok) throw new Error(`${reponse.status}`);
       return reponse.text();
@@ -350,13 +369,19 @@ function brancher() {
   });
   const nouvelle = $("nouvelle");
   nouvelle.addEventListener("click", () => {
-    navigator.clipboard.writeText(COPIE).then(() => {
-      clearTimeout(ecran.copie);
-      texte(nouvelle, "copié ✓");
-      ecran.copie = setTimeout(() => texte(nouvelle, "+ Nouvelle pièce"), DUREE_COPIE);
-    }, refuser("copie"));
+    // Sans presse-papiers (contexte non sûr), l'erreur passe aussi par le refus.
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(COPIE))
+      .then(() => {
+        clearTimeout(ecran.copie);
+        texte(nouvelle, "copié ✓");
+        ecran.copie = setTimeout(() => texte(nouvelle, "+ Nouvelle pièce"), DUREE_COPIE);
+      }, refuser("copie"));
   });
-  $("trace").addEventListener("toggle", lireJournal);
+  $("trace").addEventListener("toggle", () => {
+    ecran.journal = "";
+    lireJournal();
+  });
   setInterval(dessinerAge, 1000);
 }
 
@@ -365,25 +390,26 @@ function recevoir(atelier) {
     ecran.recu = true;
     invoquer("tracer_ecran", { etape: "recu" }).catch(refuser("trace"));
   }
-  appliquer(atelier);
+  if (ecran.pret) appliquer(atelier);
+  else ecran.atelier = atelier;
 }
 
-// Écoute d'abord, puis demande l'atelier : un événement arrivé entre-temps l'emporte.
+// Écoute d'abord, lit les préférences, puis demande l'atelier : un événement arrivé
+// entre-temps l'emporte. Des préférences illisibles n'empêchent pas de dessiner.
 async function demarrer() {
   brancher();
   try {
     await ecouter("affichage", recevoir);
+    const preferences = await invoquer("preferences").catch((erreur) => {
+      refuser("préférences")(erreur);
+      return null;
+    });
+    ecran.depliees = preferences?.vues_depliees ?? false;
+    if (preferences?.derniere_piece) ecran.choisie = preferences.derniere_piece;
+    ecran.pret = true;
     invoquer("tracer_ecran", { etape: "ecoute" }).catch(refuser("trace"));
-    const [atelier, preferences] = await Promise.all([
-      invoquer("atelier"),
-      invoquer("preferences"),
-    ]);
-    ecran.depliees = preferences.vues_depliees;
-    if (!ecran.choixFait && preferences.derniere_piece) {
-      ecran.choisie = preferences.derniere_piece;
-    }
-    if (ecran.recu) appliquer(ecran.atelier);
-    else appliquer(atelier);
+    const atelier = await invoquer("atelier");
+    appliquer(ecran.recu ? ecran.atelier : atelier);
   } catch (erreur) {
     refuser("démarrage")(erreur);
   } finally {

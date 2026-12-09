@@ -12,7 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Le faux `generer` : `python3 -I faux.py [--avale] <nom>`, lancé depuis la racine du dépôt.
-/// `--avale` : ignore SIGTERM, comme une pièce qui avale KeyboardInterrupt.
+/// `--avale` : ignore SIGTERM, comme une pièce qui avale KeyboardInterrupt, et note chacun dans
+/// `synchro/<nom>.signaux`.
 const FAUX: &str = r#"
 import fcntl, hashlib, json, os, signal, subprocess, sys, time
 from datetime import datetime, timezone
@@ -40,11 +41,15 @@ def arret(*_):
     ecrire("interrompu", 130, maintenant())
     sys.exit(130)
 
+def avaler(*_):
+    with open(synchro / f"{nom}.signaux", "a") as signaux:
+        signaux.write("TERM\n")
+
 verrou = open(sortie / f"{nom}.lock", "a")
 fcntl.flock(verrou, fcntl.LOCK_EX)
 empreintes = {source: hashlib.sha256((racine / source).read_bytes()).hexdigest()}
 debut = maintenant()
-signal.signal(signal.SIGTERM, signal.SIG_IGN if "--avale" in sys.argv else arret)
+signal.signal(signal.SIGTERM, avaler if "--avale" in sys.argv else arret)
 petit_fils = subprocess.Popen(["sh", "-c", "trap '' TERM; exec sleep 300"])
 ecrire("en cours", None, None)
 with open(synchro / f"{nom}.runs", "a") as runs:
@@ -94,6 +99,14 @@ fn lances(racine: &Path, nom: &str) -> Vec<(i32, i32)> {
             (pid.parse().unwrap(), petit_fils.parse().unwrap())
         })
         .collect()
+}
+
+/// SIGTERM reçus par les runs du faux `generer --avale` sur `nom`.
+fn signaux(racine: &Path, nom: &str) -> usize {
+    fs::read_to_string(racine.join("synchro").join(format!("{nom}.signaux")))
+        .unwrap_or_default()
+        .lines()
+        .count()
 }
 
 fn suite(racine: &Path, nom: &str) {
@@ -249,6 +262,76 @@ fn l_ordre_suit_la_derniere_version_sans_jamais_afficher_interrompu() {
 }
 
 #[test]
+fn generer_pendant_un_run_l_annule_et_le_relance_une_seule_fois() {
+    let racine = depot("relance");
+    let mut runs = Runs::new(&racine, faux(&racine, true));
+    let mut regard = |runs: &Runs| {
+        assert_ne!(
+            affiche(&racine, runs, "exemple"),
+            EtatAffiche::Interrompu,
+            "8A : un run relancé s'affiche en cours"
+        );
+    };
+    runs.demander("exemple", Declencheur::Bouton, Instant::now());
+    let mut fins = tourner(
+        &mut runs,
+        |_| lances(&racine, "exemple").len() == 1,
+        &mut regard,
+        "lancé",
+    );
+    let (pid, _) = lances(&racine, "exemple")[0];
+
+    let annulation = Instant::now();
+    runs.demander("exemple", Declencheur::Bouton, annulation);
+    assert_eq!(runs.file().demande("exemple"), Some(Demande::Relance));
+    attendre(|| signaux(&racine, "exemple") == 1, "SIGTERM reçu");
+    fins.extend(tourner(
+        &mut runs,
+        |_| annulation.elapsed() >= ESCALADE / 2,
+        &mut regard,
+        "pendant l'annulation",
+    ));
+    // Second clic pendant l'annulation : ni signal, ni délai repoussé avant le SIGKILL.
+    runs.demander("exemple", Declencheur::Bouton, Instant::now());
+    assert_eq!(runs.file().demande("exemple"), Some(Demande::Relance));
+    fins.extend(tourner(&mut runs, |_| !vivant(pid), &mut regard, "SIGKILL"));
+    let tue = annulation.elapsed();
+    assert!(
+        tue >= ESCALADE && tue < ESCALADE + ESCALADE / 4,
+        "SIGKILL à l'échéance du premier SIGTERM : {tue:?}"
+    );
+    assert_eq!(signaux(&racine, "exemple"), 1, "un seul SIGTERM");
+
+    fins.extend(tourner(
+        &mut runs,
+        |_| lances(&racine, "exemple").len() == 2,
+        &mut regard,
+        "relancé",
+    ));
+    suite(&racine, "exemple");
+    fins.extend(tourner(
+        &mut runs,
+        |runs| !runs.actif() && runs.file().demande("exemple").is_none(),
+        &mut regard,
+        "relance finie",
+    ));
+    assert_eq!(lances(&racine, "exemple").len(), 2, "un seul run relancé");
+    let issues: Vec<_> = fins
+        .iter()
+        .map(|f| (f.declencheur, f.issue.clone()))
+        .collect();
+    assert_eq!(
+        issues,
+        [
+            (Declencheur::Bouton, Issue::Signal(libc::SIGKILL)),
+            (Declencheur::Bouton, Issue::Code(0))
+        ]
+    );
+    assert_eq!(affiche(&racine, &runs, "exemple"), EtatAffiche::Ok);
+    fs::remove_dir_all(racine).unwrap();
+}
+
+#[test]
 fn une_annulation_ne_laisse_aucun_petit_fils() {
     let racine = depot("annulation");
     let mut runs = Runs::new(&racine, faux(&racine, false));
@@ -259,10 +342,6 @@ fn une_annulation_ne_laisse_aucun_petit_fils() {
         rien,
         "lancé",
     );
-    // Un second clic pendant le run ne lance rien de plus.
-    runs.demander("exemple", Declencheur::Bouton, Instant::now());
-    assert_eq!(runs.file().demande("exemple"), Some(Demande::Lance));
-
     let (pid, petit_fils) = lances(&racine, "exemple")[0];
     assert!(vivant(petit_fils));
     let arret = Instant::now();

@@ -315,8 +315,10 @@ pub fn tracer_ecran<R: Runtime>(
     match etape {
         EtapeEcran::Ecoute => {
             eprintln!("ide : écran à l'écoute de « {EVENEMENT} »");
-            let atelier = verrouiller(&ecran).atelier.clone();
-            if let Err(erreur) = app.emit(EVENEMENT, atelier) {
+            // Verrou tenu jusqu'à l'envoi, comme dans `rafraichir` : pas d'atelier ancien après
+            // un plus récent.
+            let ecran = verrouiller(&ecran);
+            if let Err(erreur) = app.emit(EVENEMENT, ecran.atelier.clone()) {
                 eprintln!("ide : événement {EVENEMENT} non envoyé : {erreur}");
             }
         }
