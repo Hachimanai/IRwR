@@ -488,3 +488,16 @@ def test_deux_runs_de_la_meme_seconde_se_relisent(ecran: Ecran) -> None:
     ecran.sortie["exemple/exemple.stl"] = pave(30, 10, 10)
     emettre(ecran, piece("ok", "ok", affichage={"jeton": "second-run"}))
     charge(page, stl(jeton="second-run"))
+
+
+def test_un_run_sans_png_efface_les_png_gardes_du_run_precedent(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charges = "(sel) => [...document.querySelectorAll(sel)].every((i) => i.complete && i.naturalWidth)"
+    page.wait_for_function(charges, arg=".vignette:not([data-secondaire]) img")
+    # Un run fini sans PNG, puis un nouveau run : rien du premier rendu ne revient.
+    emettre(ecran, piece("echec_exception", "ok"))
+    expect(page.locator(".vignette:visible")).to_have_count(0)
+    emettre(ecran, piece("en_cours", "ok"))
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
+    expect(page.locator(".vignette:visible")).to_have_count(0)

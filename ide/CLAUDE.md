@@ -118,9 +118,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     terminal, un seul run attend que le verrou se libère ; une demande derrière un autre run
     se lit « en attente » dès la demande ;
   - un run demandé par un enregistrement ne part pas si l'état sur disque est un état final
-    produit (OK, AVERTISSEMENT, ÉCHEC, erreur d'usage) dont aucune empreinte n'a changé : un
-    run de terminal a déjà rendu la version courante. Interrompu ou en cours relance ; Générer
-    lance toujours ;
+    produit (OK, AVERTISSEMENT, ÉCHEC, erreur d'usage) qui a haché la source de la pièce et
+    dont aucune empreinte n'a changé : un run de terminal a déjà rendu la version courante.
+    Interrompu ou en cours relance ; Générer lance toujours ;
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
   - Arrêter un run de terminal : aucun signal hors de la garde `groupe_a_signaler`

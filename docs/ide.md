@@ -82,8 +82,9 @@ quelque chose change.
   la marque des vues PNG.
 
 **Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres, chargées seulement
-une fois dépliées (choix gardé dans les préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient
-(Échap focalisé sur la ligne d'état pendant un run arrête d'abord le run).
+une fois dépliées (choix gardé dans les préférences). Une vignette s'ouvre en grand à la place
+de la 3D ; « ← 3D » ou Échap y revient (Échap focalisé sur la ligne d'état pendant un run
+arrête d'abord le run).
 
 ## États à l'écran
 
@@ -110,7 +111,8 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
   attente, Générer devient « Relancer ». Un enregistrement ne relance pas une pièce dont un
-  run de terminal a déjà rendu la version courante (état final, empreintes à jour).
+  run de terminal a déjà rendu la version courante (état final, source hachée, empreintes à
+  jour).
 - **Bambu Studio cherché** au démarrage, sans retenir la fenêtre : grisé « Bambu Studio
   introuvable » le temps de la recherche.
 - **Lancement impossible** : un run qui ne part pas (« uv introuvable ») ou qui sort sans écrire

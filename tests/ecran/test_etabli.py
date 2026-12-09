@@ -96,7 +96,7 @@ ETATS = {
 
 
 @pytest.mark.parametrize("cas", ETATS)
-def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
+def test_chaque_etat_montre_ses_marques(ecran: Ecran, cas: str) -> None:
     attendu_ligne, marque_3d, bandeau_3d, marque_png, bandeau_png, message = ETATS[cas]
     ouvrir(ecran, cas)
     page = ecran.page

@@ -86,11 +86,14 @@ function refuser(quoi) {
 
 // La mémoire de la pièce `nom` : STL chargé (chemin et jeton), PNG chargés par vue, directions.
 function memoireDe(nom) {
-  if (!ecran.memoire.has(nom)) ecran.memoire.set(nom, { stl: null, pngs: new Map(), vues: null });
+  if (!ecran.memoire.has(nom)) {
+    ecran.memoire.set(nom, { stl: null, pngs: new Map(), jetonPngs: null, vues: null });
+  }
   return ecran.memoire.get(nom);
 }
 
-// Sous la marque `vide`, la pièce n'a plus de rendu : sa mémoire s'efface.
+// Sous la marque `vide`, la mémoire de la pièce s'efface ; les PNG gardés sont ceux du dernier run
+// qui en a rendu.
 function retenir(atelier) {
   for (const p of atelier.pieces) {
     const garde = memoireDe(p.nom);
@@ -101,7 +104,10 @@ function retenir(atelier) {
     } else if (a.vues) {
       garde.vues = a.vues;
     }
-    if (a.vues_png === "vide") garde.pngs.clear();
+    if (a.vues_png === "vide" || (a.pngs !== null && a.jeton !== garde.jetonPngs)) {
+      garde.pngs.clear();
+      garde.jetonPngs = a.vues_png === "vide" ? null : a.jeton;
+    }
   }
 }
 
@@ -297,11 +303,14 @@ function poserImage(image, adresse, nom = "", vue = "") {
   else if (image.getAttribute("src") !== adresse) image.src = adresse;
 }
 
-// Un PNG chargé reste montrable quand un run vide out/<nom>/.
+// Un PNG chargé du dernier rendu reste montrable quand un run vide out/<nom>/.
 function noterPng(image) {
   const { pngPiece: nom, pngVue: vue } = image.dataset;
-  if (nom && vue && image.getAttribute("src")) {
-    memoireDe(nom).pngs.set(vue, image.getAttribute("src"));
+  const adresse = image.getAttribute("src");
+  if (!nom || !vue || !adresse) return;
+  const garde = memoireDe(nom);
+  if (adresse.endsWith(`?jeton=${encodeURIComponent(garde.jetonPngs ?? "")}`)) {
+    garde.pngs.set(vue, adresse);
   }
 }
 

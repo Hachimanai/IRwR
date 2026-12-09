@@ -769,15 +769,18 @@ fn sonder(sortie: &Path, nom: &str) -> Verrou {
     etat::sonder_verrou(&sortie.join(format!("{nom}.lock")))
 }
 
-/// Vrai si `out/<nom>.json` est un état final produit (ni en cours, ni interrompu) dont aucune
-/// empreinte n'a changé : un run de terminal a déjà rendu la version courante.
+/// Vrai si `out/<nom>.json` est un état final produit, qui a haché la source de la pièce, et dont
+/// aucune empreinte n'a changé : un run de terminal a déjà rendu la version courante.
 fn deja_produit(racine: &Path, sortie: &Path, nom: &str) -> bool {
+    let source = format!("pieces/{nom}/");
     matches!(
         etat::lire(racine, sortie, nom),
-        EtatLu::Lu { etat, perimes } if perimes.is_empty() && matches!(
-            etat.etat,
-            NomEtat::Ok | NomEtat::Avertissement | NomEtat::Echec | NomEtat::ErreurUsage
-        )
+        EtatLu::Lu { etat, perimes } if perimes.is_empty()
+            && etat.empreintes.keys().any(|chemin| chemin.starts_with(&source))
+            && matches!(
+                etat.etat,
+                NomEtat::Ok | NomEtat::Avertissement | NomEtat::Echec | NomEtat::ErreurUsage
+            )
     )
 }
 
@@ -1266,6 +1269,19 @@ mod tests {
                 source_seule,
                 Declencheur::Enregistrement
             ),
+            1
+        );
+        // Un ÉCHEC sans la source dans ses empreintes (source disparue) ne dit rien d'à jour.
+        for exemple in ["echec_source_disparue.json", "echec.json"] {
+            assert_eq!(
+                lance(&mut runs, exemple, &[], Declencheur::Enregistrement),
+                1,
+                "{exemple}"
+            );
+        }
+        let kit_seul = &a_jour[1..];
+        assert_eq!(
+            lance(&mut runs, "ok.json", kit_seul, Declencheur::Dependance),
             1
         );
         fs::remove_dir_all(racine).unwrap();

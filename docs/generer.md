@@ -92,9 +92,9 @@ chargement et `construire()`, directement ou par un autre module (`pieces/range_
 `commun/jeux.py`, `commun/__init__.py`), dans les deux filières. Chacun est haché quand il est
 trouvé, avant que son code s'exécute (un module déjà chargé avant le run : à son premier import
 par la pièce) : un fichier enregistré pendant le run garde l'empreinte de la version exécutée.
-Seuls les fichiers de `pieces/` et `commun/` sont lus pour être hachés. Un import qui échoue (erreur de syntaxe dans `commun/jeux.py`) reste listé :
-c'est sa correction qui rendra la vue juste. Hors du relevé : `atelier/`, `.venv/`, le Python de
-Blender.
+Seuls les fichiers de `pieces/` et `commun/` sont lus pour être hachés. Un import qui échoue
+(erreur de syntaxe dans `commun/jeux.py`) reste listé : c'est sa correction qui rendra la vue
+juste. Hors du relevé : `atelier/`, `.venv/`, le Python de Blender.
 
 Limites du relevé :
 - un fichier de données lu par la pièce (un `.3mf`) n'y figure pas, ni un module déjà chargé
