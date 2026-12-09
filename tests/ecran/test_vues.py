@@ -145,9 +145,11 @@ def test_la_camera_revient_au_depart_au_changement_de_piece(ecran: Ecran) -> Non
     charge(page, stl())
     tourner(page)
     page.get_by_role("button", name="autre périmé").click()
+    charge(page, stl())
     assert proche(camera(page)["direction"], unitaire(AUTRE_ISO[0])), camera(page)
     tourner(page)
     page.get_by_role("button", name="ok OK").click()
+    charge(page, stl())
     direction = AFFICHAGES["ok"]["vues"]["iso_avant_droite"][0]
     assert proche(camera(page)["direction"], unitaire(direction)), camera(page)
 
@@ -365,8 +367,8 @@ def test_un_chargement_depasse_est_ignore(ecran: Ecran) -> None:
     lent = "2026-12-08T16:31:00+01:00"
     seul_le_stl = re.compile(re.escape(f".stl?fin={quote(lent, safe='')}") + "$")
     page.route(seul_le_stl, lambda route: retenus.append(route))
-    emettre(ecran, piece("ok", "ok", fin=lent))
-    page.wait_for_function("true")
+    with page.expect_request(seul_le_stl):
+        emettre(ecran, piece("ok", "ok", fin=lent))
     assert len(retenus) == 1
     rapide = "2026-12-08T16:32:00+01:00"
     emettre(ecran, piece("ok", "ok", fin=rapide))
@@ -422,7 +424,8 @@ def test_le_focus_ne_se_perd_pas_quand_le_coeur_ferme_la_vue_en_grand(ecran: Ecr
     expect(page.get_by_role("button", name="← 3D")).to_be_focused()
     emettre(ecran, piece("jamais", "ok"))
     expect(page.locator(".grand")).to_be_hidden()
-    assert page.evaluate("document.activeElement !== document.body")
+    # Plus aucune vignette ni « +6 vues » : le focus va à Générer, visible.
+    expect(page.locator("#generer")).to_be_focused()
 
 
 def test_le_grise_des_vues_png_passe_par_un_fondu(ecran: Ecran) -> None:
@@ -432,3 +435,23 @@ def test_le_grise_des_vues_png_passe_par_un_fondu(ecran: Ecran) -> None:
     for selecteur in (".vignette img", ".image-grand", ".contenu-3d"):
         duree = page.locator(selecteur).first.evaluate("(e) => getComputedStyle(e).transition")
         assert "opacity 0.15s ease-out" in duree, (selecteur, duree)
+
+
+def test_la_lumiere_suit_la_vue_et_pas_l_origine(ecran: Ecran) -> None:
+    """Le même pavé, à l'origine puis à 100 mm de là, se cadre à l'identique : la lumière portée
+    par la caméra l'éclaire de la même façon, faces comprises."""
+    ecran.sortie["loin/loin.stl"] = pave(20, 10, 10, origine=(100, 100))
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "loin", stl="loin/loin.stl"))
+    page = ecran.page
+    charge(page, stl())
+
+    def image() -> Image.Image:
+        return Image.open(io.BytesIO(page.locator(".toile-3d").screenshot())).convert("L")
+
+    pres = image()
+    page.get_by_role("button", name="loin OK").click()
+    charge(page, stl("loin/loin.stl"))
+    assert proche(camera(page)["cible"], [110, 105, 5]), camera(page)
+    loin = image()
+    ecarts = [abs(a - b) for a, b in zip(pres.tobytes(), loin.tobytes(), strict=True)]
+    assert sum(ecarts) / len(ecarts) < 2, sum(ecarts) / len(ecarts)

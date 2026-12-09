@@ -41,6 +41,9 @@ const ecran = {
   trace: "",
   journal: "",
   copie: null,
+  // Vue fermée par le cœur pendant que la vue en grand avait le focus : il se rend une fois
+  // l'écran redessiné.
+  focusARendre: null,
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -224,6 +227,10 @@ function dessinerPiece() {
   dessinerVues(p);
   dessinerTrace(p);
   dessinerCotes(p);
+  if (ecran.focusARendre) {
+    rendreLeFocus(ecran.focusARendre);
+    ecran.focusARendre = null;
+  }
 }
 
 function bandeau(element, mot) {
@@ -263,7 +270,7 @@ function dessinerEnGrand(p) {
   if (!adresse && ecran.grande) {
     const vue = ecran.grande;
     ecran.grande = null;
-    if (vueGrande.contains(document.activeElement)) rendreLeFocus(vue);
+    if (vueGrande.contains(document.activeElement)) ecran.focusARendre = vue;
   }
   vueGrande.hidden = !adresse;
   const image = vueGrande.querySelector(".image-grand");
@@ -436,11 +443,15 @@ function ouvrirEnGrand(vue) {
   $("retour-3d").focus();
 }
 
-// Rend le focus à la vignette de la vue `vue`, ou à « +6 vues » si elle est repliée.
+// Rend le focus à la vignette de la vue `vue` ; repliée ou sans PNG, à « +6 vues », sinon à
+// Générer.
 function rendreLeFocus(vue) {
-  const vignette = document.querySelector(`.vignette[data-vue="${vue}"]`);
-  const cible = vignette && !vignette.hidden ? vignette.querySelector(".ouvrir") : $("plus-de-vues");
-  cible.focus();
+  const candidats = [
+    document.querySelector(`.vignette[data-vue="${vue}"] .ouvrir`),
+    $("plus-de-vues"),
+    $("generer"),
+  ];
+  candidats.find((element) => element?.offsetParent)?.focus();
 }
 
 // Revient à la 3D ; le focus retourne à la vignette qui avait ouvert la vue.

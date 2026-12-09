@@ -48,9 +48,10 @@ def png(largeur: int, hauteur: int) -> bytes:
     return tampon.getvalue()
 
 
-def pave(x: float, y: float, z: float) -> bytes:
-    """STL binaire d'un pavé de `x` × `y` × `z` mm posé sur Z = 0, à partir de l'origine."""
-    coins = list(itertools.product((0.0, x), (0.0, y), (0.0, z)))
+def pave(x: float, y: float, z: float, origine: tuple[float, float] = (0.0, 0.0)) -> bytes:
+    """STL binaire d'un pavé de `x` × `y` × `z` mm posé sur Z = 0, son coin bas à `origine`."""
+    ox, oy = origine
+    coins = list(itertools.product((ox, ox + x), (oy, oy + y), (0.0, z)))
     # Deux triangles par face, dans l'ordre direct vu de l'extérieur.
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     triangles = [t for a, b, c, d in faces for t in ((a, b, c), (a, c, d))]
