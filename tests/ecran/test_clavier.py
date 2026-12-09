@@ -178,7 +178,24 @@ def test_les_fleches_passent_d_une_piece_a_l_autre(ecran: Ecran) -> None:
     # Une seule pièce de la liste dans l'ordre de tabulation : celle qui est affichée.
     roving = page.locator(".ligne-piece[tabindex='0']")
     assert roving.evaluate_all("(b) => b.map((x) => x.dataset.nom)") == ["echec"]
+    page.clock.run_for(300)
     assert ecran.appels("noter_preferences")[-1]["preferences"]["derniere_piece"] == "echec"
+
+
+def test_une_fleche_tenue_ne_note_que_la_derniere_piece(ecran: Ecran) -> None:
+    cas = ["ok", "echec", "jamais", "en_cours", "perime", "interrompu"]
+    ouvrir(ecran, *(piece(c) for c in cas))
+    page = ecran.page
+    page.get_by_role("button", name="ok OK").focus()
+    avant = len(ecran.appels("noter_preferences"))
+    for _ in range(5):
+        page.keyboard.press("ArrowDown")
+    expect(page.locator("#nom-piece")).to_have_text("interrompu")
+    page.clock.run_for(299)
+    assert len(ecran.appels("noter_preferences")) == avant
+    page.clock.run_for(1)
+    notes = ecran.appels("noter_preferences")[avant:]
+    assert [n["preferences"]["derniere_piece"] for n in notes] == ["interrompu"]
 
 
 # -- Ordre de tabulation (15A, q033) -----------------------------------------------------------
@@ -231,6 +248,20 @@ def test_bambu_grise_reste_focalisable_et_dit_sa_raison(ecran: Ecran) -> None:
     emettre(ecran, piece("echec"))
     expect(bouton).to_have_accessible_description("Bambu Studio introuvable")
     assert ecran.appels("ouvrir_bambu") == []
+
+
+def test_la_raison_de_bambu_grise_se_lit_au_focus_clavier(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"), bambu=False)
+    page = ecran.page
+    raison = page.locator("#raison-bambu")
+    expect(raison).to_be_hidden()
+    page.get_by_role("button", name="Générer").focus()
+    page.keyboard.press("Tab")
+    expect(raison).to_be_visible()
+    expect(raison).to_have_text("Bambu Studio introuvable")
+    expect(raison).to_have_css("color", SECONDAIRE)
+    page.keyboard.press("Shift+Tab")
+    expect(raison).to_be_hidden()
 
 
 def test_bambu_sans_export_le_dit_et_s_ouvre_des_qu_il_y_en_a_un(ecran: Ecran) -> None:
@@ -682,3 +713,35 @@ def test_le_champ_garde_sa_largeur_quand_un_refus_s_affiche(ecran: Ecran) -> Non
     colonne = page.locator(".colonne").bounding_box()
     message = retour(ecran).bounding_box()
     assert colonne and message and message["x"] + message["width"] <= colonne["x"] + colonne["width"]
+
+
+def test_l_anneau_de_la_colonne_reste_dans_sa_case(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    ouvrir(ecran, piece("ok"))
+    page = ecran.page
+    colonne = page.get_by_role("complementary", name="vues et cotes")
+    colonne.focus()
+    anneau = page.evaluate(
+        """() => {
+      const s = getComputedStyle(document.querySelector(".colonne"));
+      return parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+    }"""
+    )
+    boite = colonne.bounding_box()
+    piece_ = page.get_by_role("main", name="pièce").bounding_box()
+    assert anneau == 4 and boite and piece_
+    assert boite["x"] - anneau >= piece_["x"] + piece_["width"]
+    assert boite["x"] + boite["width"] + anneau <= 1100
+    assert boite["y"] + boite["height"] + anneau <= 480
+
+
+def test_cliquer_generer_apres_une_saisie_ne_lance_qu_un_run(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    champ(ecran).fill("15,5")
+    page.get_by_role("button", name="Générer").click()
+    # La sortie du champ écrit la cote ; l'écriture relance le rendu, sans Générer en plus.
+    assert ecran.appels("ecrire_cote") == [ECRITURES["ecrite"]["demande"]]
+    assert ecran.appels("generer") == []
+    page.get_by_role("button", name="Générer").click()
+    assert ecran.appels("generer") == [{"nom": "exemple"}]

@@ -198,6 +198,17 @@ body {
   cursor: default;
 }
 
+/* Raison du bouton Bambu Studio grisé : lue par aria-describedby, montrée au focus clavier. */
+.raison-bambu {
+  display: none;
+  color: var(--secondaire);
+  font-size: var(--taille-texte);
+}
+
+#bambu[aria-disabled="true"]:focus-visible + .raison-bambu {
+  display: inline;
+}
+
 .action {
   background: var(--action);
   border-color: var(--action);
@@ -478,12 +489,15 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* La colonne défile et prend le focus : la marge garde son anneau de focus dans sa case,
+   ni rogné par le bord de la fenêtre, ni couvert par la zone 3D. */
 .colonne {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
   min-height: 0;
+  margin: calc(var(--focus-epaisseur) + var(--focus-decalage));
   overflow-y: auto;
   padding: 12px 14px;
   background: var(--panneau);

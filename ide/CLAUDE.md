@@ -94,9 +94,11 @@ contredire ces règles.
   qui agit selon le focus. Ctrl+Entrée valide un champ de cote modifié, Générer ailleurs ;
   Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
   d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
-  tabulation. Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier du DOM
-  et placé en haut par la feuille de style. Un bouton indisponible avec une raison reste
-  focalisable (`aria-disabled`, raison par `aria-describedby`).
+  tabulation et ne note la pièce affichée qu'après 300 ms sans nouveau pas. Un clic sur
+  Générer qui quitte un champ de cote modifié écrit la cote sans Générer en plus : l'écriture
+  relance le rendu. Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier
+  du DOM et placé en haut par la feuille de style. Un bouton indisponible avec une raison reste
+  focalisable (`aria-disabled`, raison par `aria-describedby`, montrée au focus clavier).
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
   d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
   importmap en ligne (`ui/three/SOURCES.md`).

@@ -13,6 +13,8 @@ const HAUTEUR_TRACE = 520;
 const FIN_DU_JOURNAL = 65536;
 // Durée du ✓ à droite d'un champ de cote après une écriture réussie (17A), en ms.
 const DUREE_COCHE = 1000;
+// Pause après le dernier pas de ↑↓ avant de noter la pièce affichée, en ms.
+const DELAI_DE_NOTE = 300;
 // Début du refus d'`ecrire_cote` quand le fichier a changé depuis sa lecture : le champ se relit.
 const MODIFIE_AILLEURS = "modifié ailleurs";
 const BANDEAUX = {
@@ -48,6 +50,10 @@ const ecran = {
   // Vue fermée par le cœur pendant que la vue en grand avait le focus : il se rend une fois
   // l'écran redessiné.
   focusARendre: null,
+  // Note des préférences attendue après les pas de ↑↓.
+  noteDifferee: null,
+  // Un clic de souris sur Générer a pris le focus à un champ de cote modifié.
+  saisieAuClic: false,
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -155,17 +161,25 @@ function dessiner() {
 }
 
 function noterPreferences() {
+  clearTimeout(ecran.noteDifferee);
   invoquer("noter_preferences", {
     preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees },
   }).catch(refuser("préférences"));
 }
 
-function choisir(nom) {
+// Affiche la pièce `nom` et la note, tout de suite ou, en parcourant la liste, une fois le
+// parcours arrêté.
+function choisir(nom, differee = false) {
   ecran.choisie = nom;
   ecran.grande = null;
   $("refus").hidden = true;
   dessiner();
-  noterPreferences();
+  if (!differee) {
+    noterPreferences();
+    return;
+  }
+  clearTimeout(ecran.noteDifferee);
+  ecran.noteDifferee = setTimeout(noterPreferences, DELAI_DE_NOTE);
 }
 
 function ligneDePiece(nom) {
@@ -679,7 +693,7 @@ function voisine(bouton, pas) {
   const boutons = [...$("liste").querySelectorAll(".ligne-piece")];
   const suivant = boutons[boutons.indexOf(bouton) + pas];
   if (!suivant) return;
-  choisir(suivant.dataset.nom);
+  choisir(suivant.dataset.nom, true);
   suivant.focus();
 }
 
@@ -709,9 +723,23 @@ function clavier(evenement) {
   evenement.preventDefault();
 }
 
+// Générer à la souris : si le clic quitte un champ de cote modifié, la sortie du champ écrit la
+// cote, et l'écriture relance le rendu (E1) : un seul run, comme Ctrl+Entrée.
+function brancherGenerer(bouton) {
+  bouton.addEventListener("mousedown", () => {
+    const champ = document.activeElement;
+    ecran.saisieAuClic = Boolean(champ?.classList.contains("champ-cote") && modifie(champ));
+  });
+  bouton.addEventListener("click", (evenement) => {
+    const parLaCote = evenement.detail > 0 && ecran.saisieAuClic;
+    ecran.saisieAuClic = false;
+    if (!parLaCote) generer();
+  });
+}
+
 function brancher() {
-  $("generer").addEventListener("click", generer);
-  document.querySelector(".generer-3d").addEventListener("click", generer);
+  brancherGenerer($("generer"));
+  brancherGenerer(document.querySelector(".generer-3d"));
   $("arreter").addEventListener("click", arreter);
   $("bambu").addEventListener("click", () => {
     if ($("bambu").getAttribute("aria-disabled") === "true") return;
