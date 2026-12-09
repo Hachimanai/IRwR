@@ -4,6 +4,7 @@ pub mod affichage;
 pub mod cotes;
 pub mod etat;
 pub mod inventaire;
+pub mod preferences;
 pub mod runs;
 pub mod surveillance;
 

@@ -1,11 +1,12 @@
-//! Colle Tauri : les commandes `atelier`, `generer`, `arreter` et `ecrire_cote`, l'événement
-//! `affichage` poussé à chaque changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
-//! surveillance et des runs.
+//! Colle Tauri : les commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences` et
+//! `noter_preferences`, l'événement `affichage` poussé à chaque changement, la portée du protocole
+//! asset, limitée à `<racine>/out/`, et les fils de la surveillance et des runs.
 
 use ide::affichage::{Affichage, EtatAffiche, affichage};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
 use ide::inventaire::{Filiere, inventaire, nom_valide};
+use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
 use serde::{Serialize, Serializer};
@@ -85,11 +86,17 @@ pub struct Ecran {
     atelier: Atelier,
 }
 
-/// Ce que l'appli lance et où elle note ses runs ; les tests y mettent un faux `generer`.
+/// Ce que l'appli lance, où elle note ses runs et où elle garde les préférences de l'écran ; les
+/// tests y mettent un faux `generer` et un dossier jetable.
 pub struct Reglage {
     pub commande: Commande,
     pub journal: Option<Journal>,
+    pub preferences: Option<PathBuf>,
 }
+
+/// `preferences.json` dans le dossier de configuration de l'appli, `None` sans ce dossier ; le
+/// verrou sérialise les écritures.
+pub struct FichierDePreferences(Mutex<Option<PathBuf>>);
 
 /// Le fil des runs : son réveil et le journal où il note chaque run terminé.
 pub struct Pilote {
@@ -121,6 +128,7 @@ pub enum ErreurDeCommande {
     PieceInconnue(String),
     Arret(RefusDArret),
     Cote(RefusDeCote),
+    Preferences(String),
 }
 
 impl fmt::Display for ErreurDeCommande {
@@ -130,6 +138,9 @@ impl fmt::Display for ErreurDeCommande {
             ErreurDeCommande::PieceInconnue(nom) => write!(f, "pièce inconnue : {nom}"),
             ErreurDeCommande::Arret(refus) => write!(f, "rien à arrêter : {refus}"),
             ErreurDeCommande::Cote(refus) => write!(f, "{refus}"),
+            ErreurDeCommande::Preferences(raison) => {
+                write!(f, "préférences non enregistrées : {raison}")
+            }
         }
     }
 }
@@ -215,6 +226,40 @@ pub fn ecrire_cote(
     cotes::ecrire(&racine, &nom, &demande).map_err(ErreurDeCommande::Cote)
 }
 
+/// Les préférences à l'ouverture : la dernière pièce affichée, ou la plus récemment modifiée si
+/// elle a disparu ; fichier absent ou illisible, les défauts.
+#[tauri::command]
+pub fn preferences(
+    runs: State<'_, Mutex<Runs>>,
+    fichier: State<'_, FichierDePreferences>,
+) -> Preferences {
+    let racine = verrouiller(&runs).racine().to_path_buf();
+    let lues = verrouiller(&fichier.0)
+        .as_deref()
+        .map(preferences::lire)
+        .unwrap_or_default();
+    preferences::a_ouvrir(lues, &racine, &inventaire(&racine).pieces)
+}
+
+/// Note la pièce affichée et le dépli des vues ; une pièce hors de l'inventaire est refusée.
+#[tauri::command]
+pub fn noter_preferences(
+    runs: State<'_, Mutex<Runs>>,
+    fichier: State<'_, FichierDePreferences>,
+    preferences: Preferences,
+) -> Result<(), ErreurDeCommande> {
+    let racine = verrouiller(&runs).racine().to_path_buf();
+    if let Some(nom) = &preferences.derniere_piece {
+        verifier(&racine, nom)?;
+    }
+    let fichier = verrouiller(&fichier.0);
+    let chemin = fichier.as_deref().ok_or_else(|| {
+        ErreurDeCommande::Preferences("dossier de configuration introuvable".to_owned())
+    })?;
+    preferences::ecrire(chemin, &preferences)
+        .map_err(|e| ErreurDeCommande::Preferences(e.to_string()))
+}
+
 /// Ouvre `out/` au protocole asset, lance la surveillance du dépôt, prend l'instantané des
 /// sources (ouvrir l'appli ne relance rien), puis pose l'écran : un changement survenu pendant la
 /// première lecture reste vu.
@@ -238,6 +283,7 @@ pub fn preparer<R: Runtime>(
         reveil,
         journal: reglage.journal,
     });
+    app.manage(FichierDePreferences(Mutex::new(reglage.preferences)));
     let veille = surveillance
         .inspect_err(|erreur| {
             eprintln!("ide : surveillance impossible, relecture toutes les 2 s : {erreur}")
@@ -394,7 +440,8 @@ mod tests {
         racine
     }
 
-    /// Réglage des tests : un `generer` introuvable, aucun journal ; rien ne se lance vraiment.
+    /// Réglage des tests : un `generer` introuvable, aucun journal, les préférences dans le dépôt
+    /// jetable ; rien ne se lance vraiment.
     fn reglage(racine: &Path) -> Reglage {
         Reglage {
             commande: Commande {
@@ -402,6 +449,7 @@ mod tests {
                 ..Commande::generer()
             },
             journal: None,
+            preferences: Some(racine.join("config/preferences.json")),
         }
     }
 
@@ -703,5 +751,120 @@ mod tests {
             }
         }
         fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn noter_preferences_ecrit_et_preferences_rouvre_la_piece_notee() {
+        let racine = depot("preferences");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let fichier = racine.join("config/preferences.json");
+        assert!(!fichier.exists());
+        let notees = Preferences {
+            derniere_piece: Some("neuve".to_owned()),
+            vues_depliees: true,
+        };
+        noter_preferences(app.state(), app.state(), notees.clone()).unwrap();
+        assert_eq!(preferences::lire(&fichier), notees);
+        assert_eq!(preferences(app.state(), app.state()), notees);
+        let sans_piece = Preferences {
+            derniere_piece: None,
+            vues_depliees: false,
+        };
+        noter_preferences(app.state(), app.state(), sans_piece.clone()).unwrap();
+        assert_eq!(preferences::lire(&fichier), sans_piece);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn preferences_rouvre_la_plus_recente_si_la_piece_notee_a_disparu() {
+        let racine = depot("preferences-disparue");
+        let date = std::time::SystemTime::now() - Duration::from_secs(600);
+        fs::File::options()
+            .write(true)
+            .open(racine.join("pieces/exemple/piece.py"))
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(date))
+            .unwrap();
+        let fichier = racine.join("config/preferences.json");
+        preferences::ecrire(
+            &fichier,
+            &Preferences {
+                derniere_piece: Some("supprimee".to_owned()),
+                vues_depliees: true,
+            },
+        )
+        .unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        assert_eq!(
+            preferences(app.state(), app.state()),
+            Preferences {
+                derniere_piece: Some("neuve".to_owned()),
+                vues_depliees: true,
+            }
+        );
+        fs::write(&fichier, "pas du JSON").unwrap();
+        assert_eq!(
+            preferences(app.state(), app.state()),
+            Preferences {
+                derniere_piece: Some("neuve".to_owned()),
+                vues_depliees: false,
+            }
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn noter_preferences_refuse_un_nom_hors_de_l_inventaire_sans_rien_ecrire() {
+        let racine = depot("preferences-refus");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        for (nom, refus) in [
+            ("../exemple", "nom de pièce invalide : \"../exemple\""),
+            ("Mauvais", "nom de pièce invalide : \"Mauvais\""),
+            ("absente", "pièce inconnue : absente"),
+            ("", "nom de pièce invalide : \"\""),
+        ] {
+            let demande = Preferences {
+                derniere_piece: Some(nom.to_owned()),
+                vues_depliees: true,
+            };
+            let obtenu = noter_preferences(app.state(), app.state(), demande).unwrap_err();
+            assert_eq!(obtenu.to_string(), refus);
+        }
+        assert!(!racine.join("config").exists());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn sans_dossier_de_configuration_les_preferences_valent_les_defauts() {
+        let racine = depot("preferences-sans-dossier");
+        let app = tauri::test::mock_app();
+        let sans = Reglage {
+            preferences: None,
+            ..reglage(&racine)
+        };
+        preparer(app.handle(), &racine, sans).unwrap();
+        assert!(
+            !preferences(app.state(), app.state()).vues_depliees,
+            "défauts"
+        );
+        assert_eq!(
+            noter_preferences(app.state(), app.state(), Preferences::default())
+                .unwrap_err()
+                .to_string(),
+            "préférences non enregistrées : dossier de configuration introuvable"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn la_demande_de_l_ecran_refuse_un_champ_inconnu() {
+        let refus = serde_json::from_value::<Preferences>(serde_json::json!({
+            "derniere_piece": "exemple",
+            "chemin": "/etc/passwd"
+        }));
+        assert!(refus.is_err());
     }
 }

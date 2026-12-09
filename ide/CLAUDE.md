@@ -13,7 +13,7 @@ contredire ces règles.
 | --- | --- |
 | `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`) |
 | `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; arrête les runs à la fermeture |
-| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter` et `ecrire_cote`, événement `affichage` (cotes de chaque pièce comprises), portée du protocole asset, fils de surveillance et des runs |
+| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences` et `noter_preferences`, événement `affichage` (cotes de chaque pièce comprises), portée du protocole asset, fils de surveillance et des runs |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
@@ -42,7 +42,9 @@ contredire ces règles.
 - **Sécurité Tauri** :
   - CSP sans aucune origine distante ;
   - permissions (capabilities) limitées au dépôt ;
-  - une seule commande écrit, et seulement dans `pieces/<nom>/piece.py` ou `scene.py` ;
+  - une seule commande écrit dans le dépôt (`ecrire_cote`), et seulement dans
+    `pieces/<nom>/piece.py` ou `scene.py` ; `noter_preferences` écrit hors du dépôt, dans
+    `preferences.json` du dossier de configuration de l'appli ;
   - `<nom>` validé par la règle de nom avant tout usage ;
   - `uv` lancé directement, jamais à travers un shell.
 - **Commandes Tauri** : toute commande `#[tauri::command]` figure dans `COMMANDES`
@@ -129,6 +131,16 @@ contredire ces règles.
     commande rend la nouvelle empreinte : la saisie suivante n'attend pas l'événement ;
   - le lecteur suit les fins de ligne de Python (`\n`, `\r\n`, `\r` seul), la marque
     d'ordre des octets et les f-strings imbriquées de Python 3.12.
+- **Préférences** (`preferences`) : dernière pièce affichée et dépli « +6 vues », dans
+  `<app_config_dir>/preferences.json`, hors du dépôt :
+  - absent, illisible, trop gros, pas un fichier régulier ou JSON faux (champ inconnu compris) :
+    les défauts, l'erreur tracée une fois ; ouvert sans attente, comme la sonde du verrou ;
+  - `preferences` rouvre la dernière pièce si elle est dans l'inventaire, sinon celle dont la
+    source a l'heure de modification la plus récente (égalité : la première par nom) ;
+  - `noter_preferences` refuse une pièce hors de l'inventaire et écrit par un temporaire du
+    même dossier, puis un renommage ;
+  - `cargo test` écrit et compare ses réponses de référence dans
+    `tests/fixtures/contrat/preferences/`, que lit le bouchon du banc d'écran.
 - **Noms en français**, comme le Python du dépôt (`inventaire`, `etat`, `cotes`, `runs`).
 
 ## Vérifier avant de conclure

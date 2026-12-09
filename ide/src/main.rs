@@ -87,7 +87,9 @@ fn main() {
             commandes::atelier,
             commandes::generer,
             commandes::arreter,
-            commandes::ecrire_cote
+            commandes::ecrire_cote,
+            commandes::preferences,
+            commandes::noter_preferences
         ])
         .setup(move |app| {
             let reglage = commandes::Reglage {
@@ -97,6 +99,11 @@ fn main() {
                     .app_log_dir()
                     .ok()
                     .map(|dossier| Journal(dossier.join("runs.log"))),
+                preferences: app
+                    .path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|dossier| dossier.join(ide::preferences::FICHIER)),
             };
             Ok(commandes::preparer(app.handle(), &racine, reglage)?)
         })

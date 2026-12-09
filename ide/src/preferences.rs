@@ -1,0 +1,318 @@
+//! Préférences de l'écran : dernière pièce affichée et dépli « +6 vues », dans le dossier de
+//! configuration de l'appli, hors du dépôt. Absentes ou illisibles, elles valent les défauts.
+
+use crate::inventaire::{FICHIERS, Piece};
+use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+/// Nom du fichier dans le dossier de configuration de l'appli.
+pub const FICHIER: &str = "preferences.json";
+
+/// Taille au-delà de laquelle le fichier est tenu pour illisible, en octets.
+const TAILLE_MAXIMALE: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preferences {
+    pub derniere_piece: Option<String>,
+    pub vues_depliees: bool,
+}
+
+/// Les préférences de `fichier`. Absent : les défauts. Illisible (pas un fichier régulier, trop
+/// gros, JSON faux) : les défauts, tracés sur stderr. Ouvert sans attente : un tube nommé à sa
+/// place ne fige pas l'appli.
+pub fn lire(fichier: &Path) -> Preferences {
+    match lire_le_texte(fichier).and_then(|texte| {
+        serde_json::from_slice(&texte).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))
+    }) {
+        Ok(preferences) => preferences,
+        Err(e) => {
+            if e.kind() != ErrorKind::NotFound {
+                crate::tracer_une_fois(fichier, &e);
+            }
+            Preferences::default()
+        }
+    }
+}
+
+fn lire_le_texte(fichier: &Path) -> io::Result<Vec<u8>> {
+    let ouvert = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(fichier)?;
+    let meta = ouvert.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "pas un fichier régulier",
+        ));
+    }
+    if meta.len() > TAILLE_MAXIMALE {
+        return Err(io::Error::new(ErrorKind::FileTooLarge, "trop gros"));
+    }
+    let mut texte = Vec::new();
+    ouvert.take(TAILLE_MAXIMALE + 1).read_to_end(&mut texte)?;
+    if texte.len() as u64 > TAILLE_MAXIMALE {
+        return Err(io::Error::new(ErrorKind::FileTooLarge, "trop gros"));
+    }
+    Ok(texte)
+}
+
+/// Écrit les préférences par un fichier temporaire du même dossier puis un renommage ; crée le
+/// dossier s'il manque.
+pub fn ecrire(fichier: &Path, preferences: &Preferences) -> io::Result<()> {
+    let dossier = fichier
+        .parent()
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "fichier sans dossier"))?;
+    fs::create_dir_all(dossier)?;
+    let temporaire = dossier.join(format!(".{FICHIER}.tmp"));
+    let texte = serde_json::to_string_pretty(preferences)
+        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
+    fs::write(&temporaire, texte + "\n")?;
+    fs::rename(&temporaire, fichier)
+}
+
+/// Ce que l'écran rouvre : la dernière pièce si elle est encore dans l'inventaire, sinon la
+/// pièce dont la source a été modifiée le plus récemment (égalité : la première par nom).
+pub fn a_ouvrir(lues: Preferences, racine: &Path, pieces: &[Piece]) -> Preferences {
+    let presente = lues
+        .derniere_piece
+        .as_ref()
+        .is_some_and(|nom| pieces.iter().any(|p| &p.nom == nom));
+    if presente {
+        return lues;
+    }
+    let plus_recente = pieces
+        .iter()
+        .max_by_key(|p| (modifiee(racine, &p.nom), Reverse(&p.nom)))
+        .map(|p| p.nom.clone());
+    Preferences {
+        derniere_piece: plus_recente,
+        ..lues
+    }
+}
+
+/// Date de modification la plus récente des sources de la pièce, `None` si aucune ne se lit.
+fn modifiee(racine: &Path, nom: &str) -> Option<std::time::SystemTime> {
+    FICHIERS
+        .iter()
+        .filter_map(|(fichier, _)| {
+            fs::metadata(racine.join("pieces").join(nom).join(fichier))
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventaire::inventaire;
+    use crate::tests::{dossier_jetable, fixtures};
+    use std::fs::FileTimes;
+    use std::time::{Duration, SystemTime};
+
+    fn piece(racine: &Path, nom: &str, fichier: &str, il_y_a: u64) {
+        let dossier = racine.join("pieces").join(nom);
+        fs::create_dir_all(&dossier).unwrap();
+        let source = fs::File::create(dossier.join(fichier)).unwrap();
+        let date = SystemTime::now() - Duration::from_secs(il_y_a);
+        source
+            .set_times(FileTimes::new().set_modified(date))
+            .unwrap();
+    }
+
+    /// Dépôt où `recente` a la source la plus récente, et `ancienne` la plus vieille.
+    fn depot(nom: &str) -> std::path::PathBuf {
+        let racine = dossier_jetable(nom);
+        piece(&racine, "ancienne", "piece.py", 3000);
+        piece(&racine, "recente", "scene.py", 10);
+        piece(&racine, "moyenne", "piece.py", 2000);
+        racine
+    }
+
+    fn ouvrir(racine: &Path, fichier: &Path) -> Preferences {
+        a_ouvrir(lire(fichier), racine, &inventaire(racine).pieces)
+    }
+
+    #[test]
+    fn un_fichier_absent_rouvre_la_piece_la_plus_recente() {
+        let racine = depot("prefs-absent");
+        let fichier = racine.join("config/preferences.json");
+        assert_eq!(lire(&fichier), Preferences::default());
+        assert_eq!(
+            ouvrir(&racine, &fichier),
+            Preferences {
+                derniere_piece: Some("recente".to_owned()),
+                vues_depliees: false
+            }
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_fichier_illisible_vaut_les_defauts() {
+        let racine = depot("prefs-illisible");
+        let fichier = racine.join(FICHIER);
+        let defaut = Preferences {
+            derniere_piece: Some("recente".to_owned()),
+            vues_depliees: false,
+        };
+        for texte in [
+            "",
+            "{",
+            "null",
+            "[]",
+            "{\"derniere_piece\": 3}",
+            "{\"vues_depliees\": \"oui\"}",
+            "{\"inconnue\": true}",
+        ] {
+            fs::write(&fichier, texte).unwrap();
+            assert_eq!(lire(&fichier), Preferences::default(), "{texte}");
+            assert_eq!(ouvrir(&racine, &fichier), defaut, "{texte}");
+        }
+        fs::write(&fichier, b"\xff\xfe").unwrap();
+        assert_eq!(lire(&fichier), Preferences::default());
+        let gros = format!(
+            "{{\"derniere_piece\": \"ancienne\"{}}}",
+            " ".repeat(TAILLE_MAXIMALE as usize)
+        );
+        fs::write(&fichier, gros).unwrap();
+        assert_eq!(lire(&fichier), Preferences::default(), "trop gros");
+        fs::remove_file(&fichier).unwrap();
+        fs::create_dir(&fichier).unwrap();
+        assert_eq!(ouvrir(&racine, &fichier), defaut, "dossier");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_tube_nomme_a_la_place_du_fichier_ne_fige_pas_la_lecture() {
+        let racine = dossier_jetable("prefs-tube");
+        let fichier = racine.join(FICHIER);
+        let chemin = std::ffi::CString::new(fichier.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY : chemin terminé par un zéro, valable le temps de l'appel.
+        assert_eq!(unsafe { libc::mkfifo(chemin.as_ptr(), 0o600) }, 0);
+        assert_eq!(lire(&fichier), Preferences::default());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_piece_disparue_rouvre_la_plus_recente_et_garde_le_depli() {
+        let racine = depot("prefs-disparue");
+        let fichier = racine.join(FICHIER);
+        for citee in ["supprimee", "../recente", "Recente", ""] {
+            ecrire(
+                &fichier,
+                &Preferences {
+                    derniere_piece: Some(citee.to_owned()),
+                    vues_depliees: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                ouvrir(&racine, &fichier),
+                Preferences {
+                    derniere_piece: Some("recente".to_owned()),
+                    vues_depliees: true
+                },
+                "{citee}"
+            );
+        }
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_piece_presente_se_rouvre() {
+        let racine = depot("prefs-presente");
+        let fichier = racine.join("config/sous/preferences.json");
+        let ecrites = Preferences {
+            derniere_piece: Some("ancienne".to_owned()),
+            vues_depliees: true,
+        };
+        ecrire(&fichier, &ecrites).unwrap();
+        assert_eq!(lire(&fichier), ecrites);
+        assert_eq!(ouvrir(&racine, &fichier), ecrites);
+        let restes: Vec<_> = fs::read_dir(fichier.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(restes, [FICHIER], "aucun temporaire ne reste");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn la_plus_recente_se_departage_par_le_nom_et_un_depot_vide_ne_rouvre_rien() {
+        let racine = dossier_jetable("prefs-egalite");
+        let date = SystemTime::now() - Duration::from_secs(60);
+        for nom in ["b", "a", "c"] {
+            let dossier = racine.join("pieces").join(nom);
+            fs::create_dir_all(&dossier).unwrap();
+            fs::File::create(dossier.join("piece.py"))
+                .unwrap()
+                .set_times(FileTimes::new().set_modified(date))
+                .unwrap();
+        }
+        let lues = Preferences::default();
+        let pieces = inventaire(&racine).pieces;
+        assert_eq!(
+            a_ouvrir(lues.clone(), &racine, &pieces).derniere_piece,
+            Some("a".to_owned())
+        );
+        assert_eq!(a_ouvrir(lues.clone(), &racine, &[]), lues);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_piece_a_deux_sources_prend_la_plus_recente_des_deux() {
+        let racine = depot("prefs-deux");
+        piece(&racine, "double", "piece.py", 5000);
+        piece(&racine, "double", "scene.py", 1);
+        let ouverte = ouvrir(&racine, &racine.join(FICHIER));
+        assert_eq!(ouverte.derniere_piece.as_deref(), Some("double"));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Réponses de référence de la commande `preferences`, lues par le bouchon de l'écran :
+    /// écrites si elles manquent, comparées sinon. Changée exprès : supprimer et relancer.
+    #[test]
+    fn les_sorties_de_reference_des_preferences() {
+        let dossier = fixtures().join("preferences");
+        fs::create_dir_all(&dossier).unwrap();
+        let cas = [
+            ("defaut", Preferences::default()),
+            (
+                "exemple_deplie",
+                Preferences {
+                    derniere_piece: Some("exemple".to_owned()),
+                    vues_depliees: true,
+                },
+            ),
+        ];
+        for (nom, preferences) in &cas {
+            let texte = serde_json::to_string_pretty(preferences).unwrap() + "\n";
+            let fichier = dossier.join(format!("{nom}.json"));
+            match fs::read_to_string(&fichier) {
+                Ok(ecrit) => assert_eq!(
+                    ecrit,
+                    texte,
+                    "{} diffère : le supprimer pour le réécrire",
+                    fichier.display()
+                ),
+                Err(e) if e.kind() == ErrorKind::NotFound => fs::write(&fichier, texte).unwrap(),
+                Err(e) => panic!("{} : {e}", fichier.display()),
+            }
+        }
+        for entree in fs::read_dir(&dossier).unwrap() {
+            let nom = entree.unwrap().file_name().to_string_lossy().into_owned();
+            let sans = nom.strip_suffix(".json").unwrap_or(&nom);
+            assert!(
+                cas.iter().any(|(c, _)| *c == sans),
+                "{nom} ne correspond à aucun cas"
+            );
+        }
+    }
+}

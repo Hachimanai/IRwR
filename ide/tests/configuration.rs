@@ -11,6 +11,8 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-generer",
     "allow-arreter",
     "allow-ecrire-cote",
+    "allow-preferences",
+    "allow-noter-preferences",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];
