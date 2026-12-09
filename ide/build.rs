@@ -8,6 +8,8 @@ const COMMANDES: &[&str] = &[
     "ecrire_cote",
     "preferences",
     "noter_preferences",
+    "ouvrir_bambu",
+    "tracer_ecran",
 ];
 
 fn main() {

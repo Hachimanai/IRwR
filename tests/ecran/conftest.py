@@ -2,14 +2,16 @@
 `window.__TAURI__` nourri par les sorties de référence de `tests/fixtures/contrat/`."""
 
 import functools
+import mimetypes
 import re
 import threading
+import urllib.parse
 from collections.abc import Iterator
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
-from banc import CONFIGURATION, UI, Ecran
+from banc import CONFIGURATION, SORTIE, UI, Ecran
 from playwright.sync_api import Browser, Error, Route, sync_playwright
 
 # Navigateurs essayés dans l'ordre, par un vrai lancement ; le premier qui démarre sert.
@@ -17,6 +19,8 @@ NAVIGATEURS = ("webkit", "chromium")
 DELAI_DE_LANCEMENT = 15_000  # ms
 LONGUEUR_D_UNE_RAISON = 320  # caractères
 COMMANDE_D_INSTALLATION = "uv run playwright install chromium"
+# Origine des fichiers de out/ que rend le `convertFileSrc` du bouchon.
+ASSET = "http://asset.localhost/"
 
 # Clé du navigateur qui a tourné et des raisons des autres, pour le résumé de pytest.
 VU = pytest.StashKey[tuple[str | None, dict[str, str]]]()
@@ -79,8 +83,20 @@ def ecran(navigateur: Browser, serveur: str) -> Iterator[Ecran]:
     vu = Ecran(page, serveur)
 
     def filtrer(route: Route) -> None:
-        if route.request.url.startswith(f"{serveur}/"):
+        url = route.request.url
+        if url.startswith(f"{serveur}/"):
             route.continue_()
+        elif url.startswith(ASSET):
+            # Le protocole asset de la fenêtre réelle : un fichier de `vu.sortie`, sinon 404.
+            chemin = urllib.parse.unquote(urllib.parse.urlsplit(url).path[1:])
+            relatif = chemin.removeprefix(f"{SORTIE}/")
+            corps = vu.lire(relatif) if relatif != chemin else None
+            route.fulfill(
+                status=200 if corps is not None else 404,
+                body=corps or b"",
+                content_type=mimetypes.guess_type(relatif)[0] or "text/plain",
+                headers={"Access-Control-Allow-Origin": "*"},
+            )
         else:
             vu.distantes.append(route.request.url)
             route.abort()

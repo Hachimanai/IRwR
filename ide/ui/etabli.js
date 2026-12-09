@@ -1,0 +1,394 @@
+// Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
+// `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
+import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
+
+// Les 4 vues de la colonne de droite, dans l'ordre de la grille (1A).
+const VUES = ["dessus", "face", "droite", "iso_avant_droite"];
+// Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
+const COPIE = "/nouvelle-piece";
+// Durée de « copié ✓ » sur le bouton (7A), en ms.
+const DUREE_COPIE = 2000;
+// Hauteur de fenêtre, en px, sous laquelle la trace d'un ÉCHEC reste repliée (14A).
+const HAUTEUR_TRACE = 520;
+// Caractères gardés de la fin de out/<nom>.log.
+const FIN_DU_JOURNAL = 65536;
+const BANDEAUX = {
+  "en cours": "en cours",
+  "dernier réussi": "dernier rendu réussi, pas la version actuelle",
+  "périmé": "périmé",
+};
+const FILIERES = { build123d: "build123d", blender: "Blender", deux: "deux sources" };
+// États d'un run : pas d'âge du rendu, et Générer se lit « Relancer » (7A).
+const RUN = ["en cours", "en attente"];
+const ECHECS = ["ÉCHEC", "erreur d'usage"];
+
+const $ = (id) => document.getElementById(id);
+
+const ecran = {
+  atelier: null,
+  choisie: null,
+  choixFait: false,
+  depliees: false,
+  recu: false,
+  // Par pièce : le dernier STL et les derniers PNG reçus, gardés quand le cœur envoie null.
+  memoire: new Map(),
+  // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
+  trace: "",
+  journal: "",
+  copie: null,
+};
+
+const webgl = (() => {
+  try {
+    const toile = document.createElement("canvas");
+    return Boolean(toile.getContext("webgl2") || toile.getContext("webgl"));
+  } catch {
+    return false;
+  }
+})();
+
+function piece() {
+  return ecran.atelier?.pieces.find((p) => p.nom === ecran.choisie) ?? null;
+}
+
+function texte(element, valeur) {
+  element.textContent = valeur ?? "";
+}
+
+// Affiche un refus d'une commande ou d'une copie, tel quel.
+function refuser(quoi) {
+  return (erreur) => {
+    texte($("refus"), `✗ ${quoi} : ${String(erreur)}`);
+    $("refus").hidden = false;
+  };
+}
+
+function retenir(atelier) {
+  for (const p of atelier.pieces) {
+    const garde = ecran.memoire.get(p.nom) ?? { stl: null, pngs: null, version: "" };
+    const a = p.affichage;
+    if (a.vue_3d === "vide") garde.stl = null;
+    else if (a.stl !== null) garde.stl = a.stl;
+    if (a.vues_png === "vide") garde.pngs = null;
+    else if (a.pngs !== null) {
+      garde.pngs = a.pngs;
+      garde.version = a.fin ?? "";
+    }
+    ecran.memoire.set(p.nom, garde);
+  }
+}
+
+function appliquer(atelier) {
+  ecran.atelier = atelier;
+  retenir(atelier);
+  if (!atelier.pieces.some((p) => p.nom === ecran.choisie)) {
+    ecran.choisie = atelier.pieces[0]?.nom ?? null;
+  }
+  dessiner();
+}
+
+function age(fin) {
+  const secondes = Math.floor((Date.now() - Date.parse(fin)) / 1000);
+  if (Number.isNaN(secondes)) return "";
+  if (secondes < 1) return "à l'instant";
+  if (secondes < 60) return `il y a ${secondes} s`;
+  if (secondes < 3600) return `il y a ${Math.floor(secondes / 60)} min`;
+  if (secondes < 86400) return `il y a ${Math.floor(secondes / 3600)} h`;
+  return `il y a ${Math.floor(secondes / 86400)} j`;
+}
+
+function dessinerAge() {
+  const a = piece()?.affichage;
+  const montre = a?.fin && !RUN.includes(a.etat);
+  texte(document.querySelector("#ligne-etat .age"), montre ? ` · ${age(a.fin)}` : "");
+}
+
+function dessiner() {
+  dessinerListe();
+  dessinerPiece();
+}
+
+function choisir(nom) {
+  ecran.choisie = nom;
+  ecran.choixFait = true;
+  $("refus").hidden = true;
+  dessiner();
+  invoquer("noter_preferences", {
+    preferences: { derniere_piece: nom, vues_depliees: ecran.depliees },
+  }).catch(refuser("préférences"));
+}
+
+function ligneDePiece(nom) {
+  const bouton = document.createElement("button");
+  bouton.type = "button";
+  bouton.className = "ligne-piece";
+  bouton.dataset.nom = nom;
+  const symbole = document.createElement("span");
+  symbole.className = "symbole";
+  symbole.setAttribute("aria-hidden", "true");
+  const libelle = document.createElement("span");
+  libelle.className = "nom";
+  const mot = document.createElement("span");
+  mot.className = "lecteur";
+  bouton.append(symbole, libelle, mot);
+  bouton.addEventListener("click", () => choisir(bouton.dataset.nom));
+  const ligne = document.createElement("li");
+  ligne.append(bouton);
+  return ligne;
+}
+
+function dessinerListe() {
+  const liste = $("liste");
+  const pieces = ecran.atelier?.pieces ?? [];
+  const noms = pieces.map((p) => p.nom);
+  const presents = [...liste.querySelectorAll(".ligne-piece")].map((b) => b.dataset.nom);
+  // Les boutons restent en place tant que les pièces ne changent pas : le focus ne saute pas.
+  if (noms.join("/") !== presents.join("/")) {
+    liste.replaceChildren(...noms.map(ligneDePiece));
+  }
+  for (const [i, bouton] of [...liste.querySelectorAll(".ligne-piece")].entries()) {
+    const p = pieces[i];
+    bouton.dataset.etat = p.affichage.etat;
+    bouton.title = `${p.nom} · ${p.affichage.mot}`;
+    bouton.setAttribute("aria-current", String(p.nom === ecran.choisie));
+    texte(bouton.querySelector(".symbole"), p.affichage.symbole);
+    texte(bouton.querySelector(".nom"), p.nom);
+    texte(bouton.querySelector(".lecteur"), ` ${p.affichage.mot}`);
+  }
+  const ecartes = ecran.atelier?.ecartes ?? [];
+  $("ecartes").hidden = ecartes.length === 0;
+  $("ecartes").title = "nom de pièce invalide : minuscules, chiffres et _";
+  texte($("ecartes"), `écartés : ${ecartes.join(", ")}`);
+}
+
+function dessinerPiece() {
+  const p = piece();
+  const a = p?.affichage;
+  texte($("nom-piece"), p?.nom ?? "aucune pièce");
+  texte($("filiere"), p ? `· ${FILIERES[p.filiere] ?? p.filiere}` : "");
+
+  const ligne = $("ligne-etat");
+  if (a) ligne.dataset.etat = a.etat;
+  else delete ligne.dataset.etat;
+  texte(ligne.querySelector(".symbole"), a?.symbole);
+  texte(ligne.querySelector(".mot"), a?.mot);
+  texte(ligne.querySelector(".detail"), a?.detail ? ` · ${a.detail}` : "");
+  dessinerAge();
+
+  $("arreter").hidden = !a?.arreter;
+  $("generer").disabled = !p;
+  texte($("generer"), a && RUN.includes(a.etat) ? "Relancer" : "Générer");
+  const bambu = $("bambu");
+  bambu.disabled = !p || !ecran.atelier.bambu || !p.export;
+  bambu.title = !ecran.atelier?.bambu
+    ? "Bambu Studio introuvable"
+    : !p?.export
+      ? "pas d'export"
+      : `ouvre ${p.export}`;
+  $("lancement").hidden = !p?.lancement;
+  texte($("lancement"), p?.lancement ? `✗ lancement impossible : ${p.lancement}` : "");
+
+  dessinerVue3d(p);
+  dessinerVues(p);
+  dessinerTrace(p);
+  dessinerCotes(p);
+}
+
+function bandeau(element, mot) {
+  element.hidden = !mot;
+  texte(element, mot ? BANDEAUX[mot] : "");
+}
+
+function adressePng(garde, vue) {
+  const chemin = garde?.pngs?.find((f) => f.endsWith(`/${vue}.png`));
+  if (!chemin) return null;
+  const adresse = adresseDeSortie(ecran.atelier.sortie, chemin);
+  return `${adresse}?fin=${encodeURIComponent(garde.version)}`;
+}
+
+function poserImage(image, adresse) {
+  image.hidden = !adresse;
+  if (!adresse) image.removeAttribute("src");
+  else if (image.getAttribute("src") !== adresse) image.src = adresse;
+}
+
+// Zone 3D réservée : la marque, le STL à montrer (`data-stl`) et les messages de 7A.
+function dessinerVue3d(p) {
+  const zone = $("zone-3d");
+  const marque = p?.affichage.vue_3d ?? "vide";
+  const garde = p ? ecran.memoire.get(p.nom) : null;
+  zone.dataset.marque = marque;
+  zone.dataset.stl = garde?.stl ?? "";
+  const repli = webgl ? null : adressePng(garde, "iso_avant_droite");
+  poserImage(zone.querySelector(".repli-iso"), repli);
+  const montre = Boolean(garde?.stl) || Boolean(repli);
+  zone.querySelector(".contenu-3d").classList.toggle("grise", marque === "en cours");
+
+  let message = "";
+  if (!p) message = "aucune pièce dans pieces/";
+  else if (marque === "vide") message = "jamais générée";
+  else if (!webgl) message = "vue 3D indisponible (WebGL)";
+  else if (!garde?.stl && marque !== "en cours") message = "pas de STL : régénérer";
+  zone.querySelector(".message-3d").hidden = !message;
+  texte(zone.querySelector(".texte-3d"), message);
+  zone.querySelector(".generer-3d").hidden = !p || marque !== "vide";
+  bandeau(
+    zone.querySelector(".bandeau"),
+    marque === "en cours" || (montre && marque !== "nette" && marque !== "vide") ? marque : null,
+  );
+}
+
+function dessinerVues(p) {
+  const section = $("vues");
+  const marque = p?.affichage.vues_png ?? "vide";
+  const garde = p ? ecran.memoire.get(p.nom) : null;
+  section.dataset.marque = marque;
+  for (const figure of section.querySelectorAll(".vignette")) {
+    figure.classList.toggle("grise", marque === "en cours");
+    poserImage(figure.querySelector("img"), adressePng(garde, figure.dataset.vue));
+  }
+  bandeau(section.querySelector(".bandeau"), BANDEAUX[marque] && marque !== "dernier réussi" ? marque : null);
+}
+
+function compte(n) {
+  return n === 1 ? "1 écart" : `${n} écarts`;
+}
+
+function dessinerTrace(p) {
+  const trace = $("trace");
+  const a = p?.affichage;
+  const visible = Boolean(a && (a.log || a.message || a.ecarts.length));
+  trace.hidden = !visible;
+  if (!visible) return;
+  const cle = `${p.nom}|${a.etat}|${a.fin ?? ""}`;
+  if (cle !== ecran.trace) {
+    ecran.trace = cle;
+    trace.open = ECHECS.includes(a.etat) && window.innerHeight >= HAUTEUR_TRACE;
+  }
+  texte(trace.querySelector(".resume"), [a.ecarts.length ? compte(a.ecarts.length) : "", "trace"].filter(Boolean).join(" · "));
+  const message = trace.querySelector(".message");
+  message.hidden = !a.message;
+  texte(message, a.message);
+  trace.querySelector(".ecarts").replaceChildren(
+    ...a.ecarts.map((ecart) => {
+      const ligne = document.createElement("li");
+      ligne.dataset.etat = ecart.niveau;
+      const niveau = document.createElement("span");
+      niveau.className = "niveau";
+      texte(niveau, ecart.niveau);
+      ligne.append(niveau, document.createTextNode(` : ${ecart.message}`));
+      return ligne;
+    }),
+  );
+  lireJournal();
+}
+
+// Lit la fin de out/<nom>.log par le protocole asset, quand la trace est dépliée.
+function lireJournal() {
+  const trace = $("trace");
+  const p = piece();
+  const log = p?.affichage.log;
+  const journal = trace.querySelector(".journal");
+  if (!trace.open || !log) {
+    if (!log) texte(journal, "");
+    return;
+  }
+  const cle = ecran.trace;
+  if (ecran.journal === cle) return;
+  ecran.journal = cle;
+  fetch(adresseDeSortie(ecran.atelier.sortie, log))
+    .then((reponse) => {
+      if (!reponse.ok) throw new Error(`${reponse.status}`);
+      return reponse.text();
+    })
+    .then(
+      (lu) => ecran.trace === cle && texte(journal, lu.slice(-FIN_DU_JOURNAL)),
+      (erreur) => ecran.trace === cle && texte(journal, `trace illisible : ${String(erreur)}`),
+    );
+}
+
+function dessinerCotes(p) {
+  const liste = $("cotes");
+  if (!p?.cotes) {
+    const vide = document.createElement("dd");
+    texte(vide, p ? "cotes illisibles" : "");
+    liste.replaceChildren(vide);
+    return;
+  }
+  liste.replaceChildren(
+    ...p.cotes.cotes.flatMap((cote) => {
+      const nom = document.createElement("dt");
+      texte(nom, cote.nom);
+      const valeur = document.createElement("dd");
+      texte(valeur, cote.texte);
+      if (!cote.litterale) {
+        valeur.className = "calculee";
+        valeur.title = cote.texte;
+      }
+      return [nom, valeur];
+    }),
+  );
+}
+
+function generer() {
+  const p = piece();
+  if (!p) return;
+  $("refus").hidden = true;
+  invoquer("generer", { nom: p.nom }).catch(refuser("Générer"));
+}
+
+function brancher() {
+  $("generer").addEventListener("click", generer);
+  document.querySelector(".generer-3d").addEventListener("click", generer);
+  $("arreter").addEventListener("click", () => {
+    $("refus").hidden = true;
+    invoquer("arreter", { nom: ecran.choisie }).catch(refuser("Arrêter"));
+  });
+  $("bambu").addEventListener("click", () => {
+    $("refus").hidden = true;
+    invoquer("ouvrir_bambu", { nom: ecran.choisie }).catch(refuser("Bambu Studio"));
+  });
+  const nouvelle = $("nouvelle");
+  nouvelle.addEventListener("click", () => {
+    navigator.clipboard.writeText(COPIE).then(() => {
+      clearTimeout(ecran.copie);
+      texte(nouvelle, "copié ✓");
+      ecran.copie = setTimeout(() => texte(nouvelle, "+ Nouvelle pièce"), DUREE_COPIE);
+    }, refuser("copie"));
+  });
+  $("trace").addEventListener("toggle", lireJournal);
+  setInterval(dessinerAge, 1000);
+}
+
+function recevoir(atelier) {
+  if (!ecran.recu) {
+    ecran.recu = true;
+    invoquer("tracer_ecran", { etape: "recu" }).catch(refuser("trace"));
+  }
+  appliquer(atelier);
+}
+
+// Écoute d'abord, puis demande l'atelier : un événement arrivé entre-temps l'emporte.
+async function demarrer() {
+  brancher();
+  try {
+    await ecouter("affichage", recevoir);
+    invoquer("tracer_ecran", { etape: "ecoute" }).catch(refuser("trace"));
+    const [atelier, preferences] = await Promise.all([
+      invoquer("atelier"),
+      invoquer("preferences"),
+    ]);
+    ecran.depliees = preferences.vues_depliees;
+    if (!ecran.choixFait && preferences.derniere_piece) {
+      ecran.choisie = preferences.derniere_piece;
+    }
+    if (ecran.recu) appliquer(ecran.atelier);
+    else appliquer(atelier);
+  } catch (erreur) {
+    refuser("démarrage")(erreur);
+  } finally {
+    document.body.dataset.pret = "oui";
+  }
+}
+
+demarrer();

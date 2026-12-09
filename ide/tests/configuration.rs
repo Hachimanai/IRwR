@@ -13,6 +13,8 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-ecrire-cote",
     "allow-preferences",
     "allow-noter-preferences",
+    "allow-ouvrir-bambu",
+    "allow-tracer-ecran",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];

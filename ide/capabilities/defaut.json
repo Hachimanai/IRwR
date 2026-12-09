@@ -1,6 +1,6 @@
 {
   "identifier": "defaut",
-  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer, Arrêter, écriture vérifiée d'une cote, lecture et écriture des préférences de l'écran.",
+  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer, Arrêter, écriture vérifiée d'une cote, lecture et écriture des préférences de l'écran, ouverture de l'export dans Bambu Studio, trace du démarrage de l'écran.",
   "local": true,
   "windows": ["main"],
   "permissions": [
@@ -10,6 +10,8 @@
     "allow-ecrire-cote",
     "allow-preferences",
     "allow-noter-preferences",
+    "allow-ouvrir-bambu",
+    "allow-tracer-ecran",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

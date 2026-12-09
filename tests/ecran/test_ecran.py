@@ -19,12 +19,14 @@ from playwright.sync_api import Error, expect
 CSP = CONFIGURATION["app"]["security"]["csp"]
 
 PONT = """async () => {
+  const debut = window.__BOUCHON__.appels.length;
   const pont = await import("./pont.js");
   const recus = [];
   const arreter = await pont.ecouter("affichage", (payload) => recus.push(payload));
-  window.__BOUCHON__.emettre("affichage", { vu: 1 });
+  const atelier = window.__BOUCHON__.reponses.atelier;
+  window.__BOUCHON__.emettre("affichage", atelier);
   arreter();
-  window.__BOUCHON__.emettre("affichage", { vu: 2 });
+  window.__BOUCHON__.emettre("affichage", { ...atelier, ecartes: [] });
   let refus = null;
   try {
     await pont.invoquer("inconnue");
@@ -38,7 +40,7 @@ PONT = """async () => {
     adresse: pont.adresseDeSortie("/depot/out", "ok/face.png"),
     recus,
     refus,
-    appels: window.__BOUCHON__.appels,
+    appels: window.__BOUCHON__.appels.slice(debut).filter((a) => a.commande !== "tracer_ecran"),
   };
 }"""
 
@@ -56,6 +58,7 @@ def test_le_pont_recoit_les_reponses_de_reference(ecran: Ecran) -> None:
         "atelier": atelier("ok", "echec_perime", "echec"),
         "preferences": PREFERENCES["piece_notee"],
         "noter_preferences": None,
+        "tracer_ecran": None,
     }
     ecran.ouvrir(reponses)
     vu = ecran.page.evaluate(PONT)
@@ -64,8 +67,8 @@ def test_le_pont_recoit_les_reponses_de_reference(ecran: Ecran) -> None:
     assert vu["preferences"] == {"derniere_piece": "echec", "vues_depliees": True}
     assert vu["preferences"]["derniere_piece"] in [p["nom"] for p in vu["atelier"]["pieces"]]
     assert vu["noter"] is None
-    assert vu["adresse"] == "asset://localhost/" + f"{SORTIE}/ok/face.png".replace("/", "%2F")
-    assert vu["recus"] == [{"vu": 1}]
+    assert vu["adresse"] == "http://asset.localhost/" + f"{SORTIE}/ok/face.png".replace("/", "%2F")
+    assert vu["recus"] == [reponses["atelier"]]
     assert vu["refus"] == "Command inconnue not found"
     assert [appel["commande"] for appel in vu["appels"]] == [
         "inconnue",

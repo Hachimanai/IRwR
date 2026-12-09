@@ -4,12 +4,59 @@
 <meta charset="utf-8">
 <title>Établi</title>
 <link rel="stylesheet" href="styles.css">
-<script type="module" src="pont.js"></script>
+<script type="module" src="etabli.js"></script>
 </head>
 <body>
 <header class="entete">
   <h1 class="titre">Établi</h1>
+  <p class="courante"><span id="nom-piece" class="nom-piece"></span> <span id="filiere" class="filiere"></span></p>
+  <span class="espace"></span>
+  <button id="generer" class="bouton action" type="button" disabled>Générer</button>
+  <button id="bambu" class="bouton" type="button" disabled>Bambu Studio</button>
 </header>
-<main class="contenu" aria-label="pièce"></main>
+<div class="etabli">
+  <nav class="pieces" aria-label="pièces">
+    <ul id="liste" class="liste"></ul>
+    <button id="nouvelle" class="bouton nouvelle" type="button" title="copie /nouvelle-piece, à coller dans Claude">+ Nouvelle pièce</button>
+    <p id="ecartes" class="ecartes" hidden></p>
+  </nav>
+  <main class="piece" aria-label="pièce">
+    <div class="ligne">
+      <p id="ligne-etat" class="ligne-etat" aria-live="polite"><span class="symbole"></span> <span class="mot"></span><span class="detail"></span><span class="age"></span></p>
+      <button id="arreter" class="bouton" type="button" hidden>Arrêter</button>
+    </div>
+    <p id="lancement" class="alerte" hidden></p>
+    <p id="refus" class="alerte" hidden></p>
+    <section id="zone-3d" class="zone-3d" aria-label="vue 3D">
+      <div class="vue contenu-3d"><img class="repli-iso" alt="vue iso, à la place de la 3D" hidden></div>
+      <p class="bandeau" hidden></p>
+      <div class="message-3d" hidden>
+        <p class="texte-3d"></p>
+        <button class="bouton action generer-3d" type="button" hidden>Générer</button>
+      </div>
+    </section>
+    <details id="trace" class="trace" hidden>
+      <summary class="resume"></summary>
+      <p class="message"></p>
+      <ul class="ecarts"></ul>
+      <pre class="journal"></pre>
+    </details>
+  </main>
+  <aside class="colonne">
+    <section id="vues" class="vues" aria-label="vues">
+      <div class="grille">
+        <figure class="vue vignette" data-vue="dessus"><img alt="vue dessus" hidden><figcaption>dessus</figcaption></figure>
+        <figure class="vue vignette" data-vue="face"><img alt="vue face" hidden><figcaption>face</figcaption></figure>
+        <figure class="vue vignette" data-vue="droite"><img alt="vue droite" hidden><figcaption>droite</figcaption></figure>
+        <figure class="vue vignette" data-vue="iso_avant_droite"><img alt="vue iso avant droite" hidden><figcaption>iso</figcaption></figure>
+      </div>
+      <p class="bandeau" hidden></p>
+    </section>
+    <section class="cotes" aria-label="cotes">
+      <h2 class="intitule">Cotes</h2>
+      <dl id="cotes" class="liste-cotes"></dl>
+    </section>
+  </aside>
+</div>
 </body>
 </html>

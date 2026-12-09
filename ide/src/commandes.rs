@@ -1,15 +1,17 @@
-//! Colle Tauri : les commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences` et
-//! `noter_preferences`, l'événement `affichage` poussé à chaque changement, la portée du protocole
-//! asset, limitée à `<racine>/out/`, et les fils de la surveillance et des runs.
+//! Colle Tauri : les commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`,
+//! `noter_preferences`, `ouvrir_bambu` et `tracer_ecran`, l'événement `affichage` poussé à chaque
+//! changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
+//! surveillance et des runs.
 
 use ide::affichage::{Affichage, EtatAffiche, affichage};
+use ide::bambu::{self, Lanceur, RefusBambu};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
 use ide::inventaire::{Filiere, inventaire, nom_valide};
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -33,15 +35,18 @@ pub struct PieceAffichee {
     pub lancement: Option<String>,
     /// Les cotes de la source, `None` sans source unique lisible.
     pub cotes: Option<Lecture>,
+    /// L'export qu'ouvre Bambu Studio, relatif à `out/` ; `None` sans rendu réussi.
+    pub export: Option<String>,
 }
 
 /// Tout ce que l'écran montre ; `sortie` est le chemin absolu de `out/`, base des fichiers
-/// servis par le protocole asset.
+/// servis par le protocole asset ; `bambu` dit si Bambu Studio a été trouvé au démarrage.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Atelier {
     pub sortie: String,
     pub pieces: Vec<PieceAffichee>,
     pub ecartes: Vec<String>,
+    pub bambu: bool,
 }
 
 impl Atelier {
@@ -55,8 +60,8 @@ impl Atelier {
     }
 }
 
-/// Lit l'inventaire, l'état et le verrou de chaque pièce, et en déduit l'affichage.
-pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
+/// Lit l'inventaire, l'état et le verrou de chaque pièce, et en déduit l'affichage et l'export.
+pub fn photographier(racine: &Path, file: &FileDesRuns, bambu: bool) -> Atelier {
     let sortie = racine.join("out");
     let trouve = inventaire(racine);
     let pieces = trouve
@@ -64,8 +69,10 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
         .into_iter()
         .map(|piece| {
             let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &piece.nom);
+            let vu = affichage(&lu, verrou, file.demande(&piece.nom));
             PieceAffichee {
-                affichage: affichage(&lu, verrou, file.demande(&piece.nom)),
+                export: bambu::export(&lu, &vu, piece.filiere),
+                affichage: vu,
                 lancement: file.erreur(&piece.nom).map(str::to_owned),
                 cotes: cotes::lire(racine, &piece.nom),
                 nom: piece.nom,
@@ -77,13 +84,15 @@ pub fn photographier(racine: &Path, file: &FileDesRuns) -> Atelier {
         sortie: sortie.to_string_lossy().into_owned(),
         pieces,
         ecartes: trouve.ecartes,
+        bambu,
     }
 }
 
-/// Le dernier `Atelier` envoyé à l'écran.
+/// Le dernier `Atelier` envoyé à l'écran, et Bambu Studio tel que trouvé au démarrage.
 pub struct Ecran {
     racine: PathBuf,
     atelier: Atelier,
+    bambu: Option<Lanceur>,
 }
 
 /// Ce que l'appli lance, où elle note ses runs et où elle garde les préférences de l'écran ; les
@@ -92,6 +101,7 @@ pub struct Reglage {
     pub commande: Commande,
     pub journal: Option<Journal>,
     pub preferences: Option<PathBuf>,
+    pub bambu: Option<Lanceur>,
 }
 
 /// `preferences.json` dans le dossier de configuration de l'appli, `None` sans ce dossier ; le
@@ -129,6 +139,7 @@ pub enum ErreurDeCommande {
     Arret(RefusDArret),
     Cote(RefusDeCote),
     Preferences(String),
+    Bambu(RefusBambu),
 }
 
 impl fmt::Display for ErreurDeCommande {
@@ -141,6 +152,7 @@ impl fmt::Display for ErreurDeCommande {
             ErreurDeCommande::Preferences(raison) => {
                 write!(f, "préférences non enregistrées : {raison}")
             }
+            ErreurDeCommande::Bambu(refus) => write!(f, "{refus}"),
         }
     }
 }
@@ -260,6 +272,58 @@ pub fn noter_preferences(
         .map_err(|e| ErreurDeCommande::Preferences(e.to_string()))
 }
 
+/// Ouvre l'export de la pièce dans Bambu Studio. L'écran ne donne que le nom : le fichier est
+/// l'export de l'atelier affiché, validé dans `out/<nom>/` avant le lancement.
+#[tauri::command]
+pub fn ouvrir_bambu(ecran: State<'_, Mutex<Ecran>>, nom: String) -> Result<(), ErreurDeCommande> {
+    let (racine, lanceur, export) = {
+        let ecran = verrouiller(&ecran);
+        let export = ecran
+            .atelier
+            .pieces
+            .iter()
+            .find(|p| p.nom == nom)
+            .and_then(|p| p.export.clone());
+        (ecran.racine.clone(), ecran.bambu.clone(), export)
+    };
+    verifier(&racine, &nom)?;
+    let lanceur = lanceur.ok_or(ErreurDeCommande::Bambu(RefusBambu::Introuvable))?;
+    let export = export.ok_or(ErreurDeCommande::Bambu(RefusBambu::PasDExport))?;
+    let fichier =
+        bambu::valider(&racine.join("out"), &nom, &export).map_err(ErreurDeCommande::Bambu)?;
+    bambu::lancer(&lanceur, &fichier).map_err(ErreurDeCommande::Bambu)
+}
+
+/// Étape du démarrage de l'écran, tracée sur stderr après « page chargée ».
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EtapeEcran {
+    /// L'écran écoute `affichage` : l'atelier lui est poussé tout de suite.
+    Ecoute,
+    /// Le premier `affichage` est arrivé à l'écran.
+    Recu,
+}
+
+/// Trace le démarrage de l'écran ; à l'écoute, lui pousse l'atelier par l'événement, pour que sa
+/// livraison se voie à chaque ouverture.
+#[tauri::command]
+pub fn tracer_ecran<R: Runtime>(
+    app: AppHandle<R>,
+    ecran: State<'_, Mutex<Ecran>>,
+    etape: EtapeEcran,
+) {
+    match etape {
+        EtapeEcran::Ecoute => {
+            eprintln!("ide : écran à l'écoute de « {EVENEMENT} »");
+            let atelier = verrouiller(&ecran).atelier.clone();
+            if let Err(erreur) = app.emit(EVENEMENT, atelier) {
+                eprintln!("ide : événement {EVENEMENT} non envoyé : {erreur}");
+            }
+        }
+        EtapeEcran::Recu => eprintln!("ide : premier « {EVENEMENT} » reçu par l'écran"),
+    }
+}
+
 /// Ouvre `out/` au protocole asset, lance la surveillance du dépôt, prend l'instantané des
 /// sources (ouvrir l'appli ne relance rien), puis pose l'écran : un changement survenu pendant la
 /// première lecture reste vu.
@@ -272,11 +336,12 @@ pub fn preparer<R: Runtime>(
         .allow_directory(racine.join("out"), true)?;
     let surveillance = Surveillance::demarrer(racine);
     let runs = Runs::new(racine, reglage.commande);
-    let atelier = photographier(racine, &runs.file());
+    let atelier = photographier(racine, &runs.file(), reglage.bambu.is_some());
     app.manage(Mutex::new(runs));
     app.manage(Mutex::new(Ecran {
         racine: racine.to_path_buf(),
         atelier,
+        bambu: reglage.bambu,
     }));
     let (reveil, reception) = mpsc::channel();
     app.manage(Pilote {
@@ -405,7 +470,7 @@ pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
     let etat = app.state::<Mutex<Ecran>>();
     let mut ecran = verrouiller(&etat);
     let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
-    let nouveau = photographier(&ecran.racine, &file);
+    let nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some());
     if nouveau == ecran.atelier {
         return;
     }
@@ -450,6 +515,7 @@ mod tests {
             },
             journal: None,
             preferences: Some(racine.join("config/preferences.json")),
+            bambu: None,
         }
     }
 
@@ -469,7 +535,7 @@ mod tests {
             racine.join("out/exemple.json"),
         )
         .unwrap();
-        let atelier = photographier(&racine, &FileDesRuns::default());
+        let atelier = photographier(&racine, &FileDesRuns::default(), false);
         assert_eq!(
             etats(&atelier),
             [
@@ -485,7 +551,7 @@ mod tests {
             demandes: [("neuve".to_owned(), ide::runs::Demande::Lance)].into(),
             erreurs: [("neuve".to_owned(), "uv introuvable".to_owned())].into(),
         };
-        let atelier = photographier(&racine, &file);
+        let atelier = photographier(&racine, &file, false);
         assert_eq!(atelier.pieces[1].affichage.etat, EtatAffiche::EnCours);
         assert_eq!(
             atelier.pieces[1].lancement.as_deref(),
@@ -868,6 +934,121 @@ mod tests {
         assert!(refus.is_err());
     }
 
+    /// Un faux Bambu Studio qui note ses arguments dans `argv` du dépôt jetable.
+    fn faux_bambu(racine: &Path) -> Lanceur {
+        let programme = racine.join("faux-bambu");
+        let note = racine.join("argv");
+        fs::write(
+            &programme,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{n}.tmp'; mv '{n}.tmp' '{n}'\n",
+                n = note.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&programme, fs::Permissions::from_mode(0o755)).unwrap();
+        Lanceur {
+            programme,
+            arguments: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ouvrir_bambu_ouvre_l_export_valide_de_la_piece_seulement() {
+        let racine = depot("bambu");
+        fs::copy(fixtures().join("ok.json"), racine.join("out/exemple.json")).unwrap();
+        fs::create_dir_all(racine.join("out/exemple")).unwrap();
+        fs::write(racine.join("out/exemple/exemple.step"), "step").unwrap();
+        let app = tauri::test::mock_app();
+        let reglage = Reglage {
+            bambu: Some(faux_bambu(&racine)),
+            ..reglage(&racine)
+        };
+        preparer(app.handle(), &racine, reglage).unwrap();
+        let atelier = atelier(app.state());
+        assert!(atelier.bambu);
+        assert_eq!(
+            atelier.pieces[0].export.as_deref(),
+            Some("exemple/exemple.step")
+        );
+        assert_eq!(atelier.pieces[1].export, None, "jamais générée");
+
+        for (nom, refus) in [
+            ("../exemple", "nom de pièce invalide : \"../exemple\""),
+            ("absente", "pièce inconnue : absente"),
+            ("neuve", "pas d'export à ouvrir"),
+        ] {
+            let obtenu = ouvrir_bambu(app.state(), nom.to_owned()).unwrap_err();
+            assert_eq!(obtenu.to_string(), refus);
+        }
+        ouvrir_bambu(app.state(), "exemple".to_owned()).unwrap();
+        let attendu = racine
+            .canonicalize()
+            .unwrap()
+            .join("out/exemple/exemple.step");
+        let note = racine.join("argv");
+        let fin = Instant::now() + Duration::from_secs(10);
+        while !note.exists() {
+            assert!(Instant::now() < fin, "faux Bambu Studio jamais lancé");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            fs::read_to_string(note).unwrap(),
+            format!("{}\n", attendu.display())
+        );
+
+        // L'export remplacé par un lien vers un fichier hors de out/exemple/ : refusé.
+        fs::remove_file(racine.join("out/exemple/exemple.step")).unwrap();
+        symlink(
+            racine.join("pieces/exemple/piece.py"),
+            racine.join("out/exemple/exemple.step"),
+        )
+        .unwrap();
+        let obtenu = ouvrir_bambu(app.state(), "exemple".to_owned()).unwrap_err();
+        assert_eq!(
+            obtenu.to_string(),
+            "export refusé, hors de son dossier de out/ : exemple/exemple.step"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn ouvrir_bambu_sans_bambu_studio_est_refuse() {
+        let racine = depot("sans-bambu");
+        fs::copy(fixtures().join("ok.json"), racine.join("out/exemple.json")).unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        assert!(!atelier(app.state()).bambu);
+        let obtenu = ouvrir_bambu(app.state(), "exemple".to_owned()).unwrap_err();
+        assert_eq!(obtenu, ErreurDeCommande::Bambu(RefusBambu::Introuvable));
+        assert_eq!(obtenu.to_string(), "Bambu Studio introuvable");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn l_ecran_a_l_ecoute_recoit_l_atelier_par_l_evenement() {
+        let racine = depot("ecoute");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (envoi, reception) = std::sync::mpsc::channel();
+        app.listen_any(EVENEMENT, move |evenement| {
+            let _ = envoi.send(evenement.payload().to_owned());
+        });
+        tracer_ecran(app.handle().clone(), app.state(), EtapeEcran::Recu);
+        assert!(reception.recv_timeout(Duration::from_millis(200)).is_err());
+        tracer_ecran(app.handle().clone(), app.state(), EtapeEcran::Ecoute);
+        let recu = reception.recv_timeout(Duration::from_secs(5)).unwrap();
+        let recu: serde_json::Value = serde_json::from_str(&recu).unwrap();
+        assert_eq!(recu, serde_json::to_value(atelier(app.state())).unwrap());
+        assert_eq!(
+            serde_json::from_value::<EtapeEcran>("ecoute".into()).unwrap(),
+            EtapeEcran::Ecoute
+        );
+        assert!(serde_json::from_value::<EtapeEcran>("autre".into()).is_err());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
     /// Enveloppe de référence de la commande `atelier`, lue par le banc d'écran : écrite si elle
     /// manque, comparée sinon. `sortie` y vaut `/depot/out`, hors de tout dossier jetable.
     #[test]
@@ -878,8 +1059,10 @@ mod tests {
             "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n",
         )
         .unwrap();
+        // Un rendu réussi, devenu périmé : son export reste ouvrable dans Bambu Studio.
+        fs::copy(fixtures().join("ok.json"), racine.join("out/exemple.json")).unwrap();
         let mut atelier =
-            serde_json::to_value(photographier(&racine, &FileDesRuns::default())).unwrap();
+            serde_json::to_value(photographier(&racine, &FileDesRuns::default(), false)).unwrap();
         atelier["sortie"] = "/depot/out".into();
         let texte = serde_json::to_string_pretty(&atelier).unwrap() + "\n";
         let fichier = fixtures().join("../atelier.json");

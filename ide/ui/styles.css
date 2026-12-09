@@ -104,9 +104,45 @@ body {
   }
 }
 
+[hidden] {
+  display: none !important;
+}
+
+body {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Ton d'un état : sa couleur, toujours avec son symbole et son mot. */
+[data-etat] {
+  --ton: var(--cours);
+}
+
+[data-etat="OK"] {
+  --ton: var(--ok);
+}
+
+[data-etat="AVERTISSEMENT"] {
+  --ton: var(--avert);
+}
+
+[data-etat="ÉCHEC"],
+[data-etat="erreur d'usage"],
+[data-etat="illisible"] {
+  --ton: var(--echec);
+}
+
+.symbole {
+  font-family: var(--police);
+}
+
 .entete {
+  flex: none;
   display: flex;
   align-items: center;
+  gap: 12px;
   padding: 0 16px;
   border-bottom: 1px solid var(--bordure);
   background: var(--panneau);
@@ -117,4 +153,358 @@ body {
   padding: 12px 0;
   font-size: var(--taille-etat);
   font-weight: 600;
+}
+
+.courante {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nom-piece {
+  font-family: var(--police-mono);
+}
+
+.filiere {
+  color: var(--secondaire);
+}
+
+.espace {
+  flex: 1;
+}
+
+.bouton {
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  color: var(--texte);
+  background: transparent;
+  border: 1px solid var(--bordure);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bouton:disabled {
+  color: var(--secondaire);
+  cursor: default;
+}
+
+.action {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--sur-action);
+  font-weight: 600;
+}
+
+.action:disabled {
+  background: transparent;
+  border-color: var(--bordure);
+  color: var(--secondaire);
+}
+
+/* Liste des pièces | pièce (3D au centre) | vues et cotes : la 3D garde au moins la moitié de
+   la largeur, jusqu'à 1100 px. */
+.etabli {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) 470px;
+}
+
+.pieces {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0;
+  border-right: 1px solid var(--bordure);
+  background: var(--panneau);
+}
+
+.liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ligne-piece {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 14px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--texte);
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ligne-piece[aria-current="true"] {
+  border-left-color: var(--texte);
+  background: var(--fond);
+  font-weight: 600;
+}
+
+.ligne-piece .symbole {
+  flex: none;
+  color: var(--ton);
+}
+
+.ligne-piece .nom {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lu par le lecteur d'écran, caché à l'œil : le mot de l'état de chaque pièce. */
+.lecteur {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.nouvelle {
+  margin: 0 14px;
+  text-align: left;
+}
+
+.ecartes {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
+}
+
+.piece {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--bordure);
+  background: var(--fond);
+}
+
+.ligne {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+}
+
+.ligne-etat {
+  margin: 0;
+  font-size: var(--taille-etat);
+}
+
+.ligne-etat .symbole,
+.ligne-etat .mot {
+  color: var(--ton);
+}
+
+.ligne-etat .detail,
+.ligne-etat .age {
+  color: var(--secondaire);
+  font-variant-numeric: tabular-nums;
+}
+
+.alerte {
+  flex: none;
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--echec);
+  overflow-wrap: anywhere;
+}
+
+.zone-3d {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--bordure);
+}
+
+.contenu-3d {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.repli-iso {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* Marque d'une vue : un bandeau opaque posé à côté de la vue grisée, jamais dedans. */
+.bandeau {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--bordure);
+  border-radius: 6px;
+  background: var(--panneau);
+  color: var(--texte);
+}
+
+.zone-3d .bandeau {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.message-3d {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.message-3d > * {
+  pointer-events: auto;
+}
+
+.texte-3d {
+  margin: 0;
+  padding: 4px 10px;
+  background: var(--fond);
+  color: var(--secondaire);
+}
+
+.trace {
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 8px 16px;
+  border-top: 1px solid var(--bordure);
+  background: var(--panneau);
+}
+
+.resume {
+  cursor: pointer;
+}
+
+.message {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.ecarts {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: var(--taille-etat);
+}
+
+.ecarts [data-etat] .niveau {
+  color: var(--ton);
+}
+
+.journal {
+  margin: 8px 0 0;
+  font-family: var(--police-mono);
+  font-size: var(--taille-etat);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.colonne {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--panneau);
+}
+
+.vues {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.grille {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.vignette {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+
+.vignette img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+.vignette figcaption {
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
+}
+
+.intitule {
+  margin: 0 0 8px;
+  font-size: var(--taille-texte);
+  font-weight: 600;
+}
+
+.liste-cotes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.liste-cotes dt {
+  font-family: var(--police-mono);
+  overflow-wrap: anywhere;
+}
+
+.liste-cotes dd {
+  margin: 0;
+  font-family: var(--police-mono);
+  font-size: var(--taille-etat);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.liste-cotes .calculee {
+  color: var(--secondaire);
+}
+
+/* Sous 1400 px de large, les 4 vues passent en une rangée au-dessus des cotes. */
+@media (max-width: 1399px) {
+  .etabli {
+    grid-template-columns: 190px minmax(0, 1fr) 340px;
+  }
+
+  .grille {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }

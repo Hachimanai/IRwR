@@ -1,6 +1,7 @@
 //! Cœur de l'IDE de l'atelier : modules purs, testés sans le runtime Tauri.
 
 pub mod affichage;
+pub mod bambu;
 pub mod cotes;
 pub mod etat;
 pub mod inventaire;

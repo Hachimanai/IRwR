@@ -1,0 +1,458 @@
+"""Établi : chaque état du tableau 4A et chaque cas du tableau 7A, les mises en page de 14A, le
+contraste par état et le texte non fiable, sur les sorties de référence d'`affichage()`."""
+
+import datetime
+import re
+from typing import Any
+
+import pytest
+from banc import AFFICHAGES, PREFERENCES, RACINE, TRACE, UI, Ecran, atelier, reponses_par_defaut
+from playwright.sync_api import expect
+
+# Fin du run dans les états d'exemple, plus 12 s : « il y a 12 s ».
+MAINTENANT = datetime.datetime.fromisoformat("2026-12-08T16:30:16+01:00")
+DERNIER_REUSSI = "dernier rendu réussi, pas la version actuelle"
+SEUIL_DE_CONTRASTE = 6.0  # DESIGN.md, 12A
+
+
+def ouvrir(ecran: Ecran, *cas: str, choisie: str | None = None, **options: Any) -> None:
+    """Ouvre l'Établi sur les pièces `cas`, la pièce `choisie` (sinon la première) affichée,
+    l'horloge figée à `MAINTENANT`."""
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier(*cas, **options)
+    reponses["preferences"] = {"derniere_piece": choisie or cas[0], "vues_depliees": False}
+    ecran.page.clock.install(time=MAINTENANT)
+    ecran.ouvrir(reponses)
+
+
+def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
+    """Une pièce de l'atelier nommée `nom`, affichée comme le cas de référence `cas`."""
+    p = atelier(cas)["pieces"][0]
+    return {**p, "nom": nom or cas, **champs}
+
+
+def ligne(ecran: Ecran) -> str:
+    return re.sub(r"\s+", " ", ecran.page.locator("#ligne-etat").inner_text()).strip()
+
+
+def bandeau(ecran: Ecran, region: str) -> str | None:
+    element = ecran.page.locator(f"{region} .bandeau")
+    return element.inner_text() if element.is_visible() else None
+
+
+# Tableau 4A, une ligne par état, depuis un démarrage à froid : ligne d'état, marque et bandeau
+# de la 3D, marque et bandeau des PNG, message de la zone 3D.
+TABLEAU_4A = {
+    "jamais": ("○ jamais généré", "vide", None, "vide", None, "jamais générée"),
+    "en_cours": ("↻ en cours", "en cours", "en cours", "en cours", "en cours", None),
+    "en_attente_terminal": (
+        "… en attente · terminal",
+        "en cours",
+        "en cours",
+        "en cours",
+        "en cours",
+        None,
+    ),
+    "ok": ("✓ OK · il y a 12 s", "nette", None, "nette", None, None),
+    "avertissement": (
+        "! AVERTISSEMENT · 1 écart · il y a 12 s",
+        "nette",
+        None,
+        "nette",
+        None,
+        None,
+    ),
+    "echec": (
+        "✗ ÉCHEC · 1 écart · il y a 12 s",
+        "dernier réussi",
+        None,
+        "nette",
+        None,
+        "pas de STL : régénérer",
+    ),
+    "interrompu": (
+        "■ interrompu · il y a 12 s",
+        "périmé",
+        None,
+        "nette",
+        None,
+        "pas de STL : régénérer",
+    ),
+    "perime": ("△ périmé · jeux.py · il y a 12 s", "périmé", "périmé", "périmé", "périmé", None),
+    "illisible": (
+        "? état illisible · champ manquant : fin",
+        "nette",
+        None,
+        "nette",
+        None,
+        "pas de STL : régénérer",
+    ),
+}
+
+
+@pytest.mark.parametrize("cas", TABLEAU_4A)
+def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
+    attendu_ligne, marque_3d, bandeau_3d, marque_png, bandeau_png, message = TABLEAU_4A[cas]
+    ouvrir(ecran, cas)
+    page = ecran.page
+    assert ligne(ecran) == attendu_ligne
+    expect(page.locator("#zone-3d")).to_have_attribute("data-marque", marque_3d)
+    expect(page.locator("#vues")).to_have_attribute("data-marque", marque_png)
+    assert bandeau(ecran, "#zone-3d") == bandeau_3d
+    assert bandeau(ecran, "#vues") == bandeau_png
+    texte_3d = page.locator(".texte-3d")
+    assert (texte_3d.inner_text() if texte_3d.is_visible() else None) == message
+    grises = page.locator(".vue.grise")
+    assert grises.count() == (5 if marque_3d == "en cours" else 0)
+    # Vide : la zone 3D propose Générer (4A), et aucune vue n'est montrée.
+    expect(page.locator(".generer-3d")).to_be_visible(visible=cas == "jamais")
+    images = page.locator(".vignette img:visible")
+    assert images.count() == (4 if AFFICHAGES[cas]["pngs"] else 0)
+    # Symbole de la liste (5A), mot en infobulle et pour le lecteur d'écran.
+    bouton = page.locator(".ligne-piece").first
+    assert bouton.locator(".symbole").inner_text() == AFFICHAGES[cas]["symbole"]
+    expect(bouton).to_have_attribute("title", f"{cas} · {AFFICHAGES[cas]['mot']}")
+    expect(page.get_by_role("button", name=f"{cas} {AFFICHAGES[cas]['mot']}")).to_be_visible()
+
+
+@pytest.mark.parametrize("cas", sorted(AFFICHAGES))
+def test_chaque_sortie_de_reference_se_dessine_telle_quelle(ecran: Ecran, cas: str) -> None:
+    reference = AFFICHAGES[cas]
+    ouvrir(ecran, cas)
+    assert ligne(ecran).startswith(f"{reference['symbole']} {reference['mot']}")
+    if reference["detail"]:
+        assert f" · {reference['detail']}" in ligne(ecran)
+    expect(ecran.page.locator("#ligne-etat")).to_have_attribute("data-etat", reference["etat"])
+    expect(ecran.page.locator("#zone-3d")).to_have_attribute("data-marque", reference["vue_3d"])
+    expect(ecran.page.locator("#vues")).to_have_attribute("data-marque", reference["vues_png"])
+    expect(ecran.page.get_by_role("button", name="Arrêter")).to_be_visible(
+        visible=reference["arreter"]
+    )
+    if reference["vue_3d"] == "en cours":
+        assert bandeau(ecran, "#zone-3d") == "en cours"
+
+
+def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok")
+    page = ecran.page
+    zone = page.locator("#zone-3d")
+    expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
+    dessus = page.locator('[data-vue="dessus"] img')
+    adresse = dessus.get_attribute("src")
+    assert adresse and "dessus.png" in adresse
+
+    # Un run : pngs et stl à null, les dernières vues restent, grisées.
+    ecran.emettre({**atelier("ok"), "pieces": [piece("en_cours", "ok")]})
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
+    expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
+    expect(dessus).to_be_visible()
+    assert page.locator(".vue.grise").count() == 5
+    assert not page.locator(".texte-3d").is_visible()
+
+    # ÉCHEC : la 3D garde le dernier STL réussi sous son bandeau, les PNG sont ceux du run.
+    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok")]})
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
+    expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
+    assert bandeau(ecran, "#zone-3d") == DERNIER_REUSSI
+    assert bandeau(ecran, "#vues") is None
+    assert page.locator(".vue.grise").count() == 0
+
+    # Jamais généré (état supprimé) : la marque vide efface tout.
+    ecran.emettre({**atelier("ok"), "pieces": [piece("jamais", "ok")]})
+    expect(zone).to_have_attribute("data-stl", "")
+    assert page.locator(".vignette img:visible").count() == 0
+
+
+def test_l_evenement_l_emporte_et_le_premier_recu_est_trace(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", "echec")
+    assert ecran.appels("tracer_ecran") == [{"etape": "ecoute"}]
+    ecran.emettre(atelier("echec", "ok"))
+    expect(ecran.page.locator(".ligne-piece").first).to_have_attribute("data-nom", "echec")
+    ecran.emettre(atelier("ok", "echec"))
+    expect(ecran.page.locator(".ligne-piece").first).to_have_attribute("data-nom", "ok")
+    assert ecran.appels("tracer_ecran") == [{"etape": "ecoute"}, {"etape": "recu"}]
+    # La pièce affichée ne suit pas l'ordre de la liste (10A).
+    assert ecran.page.locator("#nom-piece").inner_text() == "ok"
+
+
+def test_l_ouverture_reprend_la_derniere_piece_sans_rien_relancer(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok", "echec_perime", "echec")
+    reponses["preferences"] = PREFERENCES["piece_notee"]
+    ecran.ouvrir(reponses)
+    page = ecran.page
+    expect(page.locator('.ligne-piece[aria-current="true"]')).to_have_attribute(
+        "data-nom", "echec"
+    )
+    assert page.locator("#nom-piece").inner_text() == "echec"
+    assert ecran.appels("generer") == []
+    assert ecran.appels("noter_preferences") == []
+    page.get_by_role("button", name="ok OK").click()
+    assert page.locator("#nom-piece").inner_text() == "ok"
+    assert ecran.appels("noter_preferences") == [
+        {"preferences": {"derniere_piece": "ok", "vues_depliees": True}}
+    ]
+
+
+def test_une_piece_notee_disparue_ouvre_la_premiere(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["preferences"] = {"derniere_piece": "disparue", "vues_depliees": False}
+    ecran.ouvrir(reponses)
+    assert ecran.page.locator("#nom-piece").inner_text() == "ok"
+
+
+# Tableau 7A, une ligne par cas.
+
+
+def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
+    ecran.page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
+    ouvrir(ecran, "ok")
+    page = ecran.page
+    assert page.locator(".texte-3d").inner_text() == "vue 3D indisponible (WebGL)"
+    repli = page.locator(".repli-iso")
+    expect(repli).to_be_visible()
+    assert "iso_avant_droite.png" in (repli.get_attribute("src") or "")
+
+
+def test_7a_stl_absent_au_redemarrage(ecran: Ecran) -> None:
+    ouvrir(ecran, "echec")
+    assert ecran.page.locator(".texte-3d").inner_text() == "pas de STL : régénérer"
+    expect(ecran.page.locator("#zone-3d")).to_have_attribute("data-stl", "")
+    assert bandeau(ecran, "#zone-3d") is None
+
+
+def test_7a_generer_pendant_un_run_relance(ecran: Ecran) -> None:
+    ouvrir(ecran, "en_cours")
+    bouton = ecran.page.get_by_role("button", name="Relancer")
+    expect(bouton).to_be_enabled()
+    bouton.click()
+    assert ecran.appels("generer") == [{"nom": "en_cours"}]
+
+
+def test_7a_bambu_studio_absent(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", bambu=False, exports={"ok": "exemple/exemple.step"})
+    bouton = ecran.page.get_by_role("button", name="Bambu Studio")
+    expect(bouton).to_be_disabled()
+    expect(bouton).to_have_attribute("title", "Bambu Studio introuvable")
+
+
+def test_7a_bambu_studio_sur_une_piece_en_echec(ecran: Ecran) -> None:
+    ouvrir(ecran, "echec", bambu=True)
+    bouton = ecran.page.get_by_role("button", name="Bambu Studio")
+    expect(bouton).to_be_disabled()
+    expect(bouton).to_have_attribute("title", "pas d'export")
+
+
+def test_bambu_studio_ouvre_l_export_de_la_piece(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", bambu=True, exports={"ok": "exemple/exemple.step"})
+    bouton = ecran.page.get_by_role("button", name="Bambu Studio")
+    expect(bouton).to_have_attribute("title", "ouvre exemple/exemple.step")
+    bouton.click()
+    assert ecran.appels("ouvrir_bambu") == [{"nom": "ok"}]
+
+
+def test_7a_nouvelle_piece_copie_la_commande_deux_secondes(ecran: Ecran) -> None:
+    ecran.page.context.grant_permissions(
+        ["clipboard-read", "clipboard-write"], origin=ecran.serveur
+    )
+    ouvrir(ecran, "ok")
+    page = ecran.page
+    bouton = page.locator("#nouvelle")
+    bouton.click()
+    expect(bouton).to_have_text("copié ✓")
+    assert page.evaluate("navigator.clipboard.readText()") == "/nouvelle-piece"
+    page.clock.run_for(1900)
+    expect(bouton).to_have_text("copié ✓")
+    page.clock.run_for(200)
+    expect(bouton).to_have_text("+ Nouvelle pièce")
+
+
+def test_une_copie_refusee_s_affiche_sans_copie_annoncee(ecran: Ecran) -> None:
+    ecran.page.add_init_script(
+        "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => "
+        "Promise.reject('refusé par le système') } });"
+    )
+    ouvrir(ecran, "ok")
+    ecran.page.locator("#nouvelle").click()
+    expect(ecran.page.locator("#refus")).to_have_text("✗ copie : refusé par le système")
+    expect(ecran.page.locator("#nouvelle")).to_have_text("+ Nouvelle pièce")
+
+
+# Mises en page de 14A.
+
+
+@pytest.mark.parametrize(("largeur", "hauteur"), [(1440, 540), (1100, 480)])
+def test_mise_en_page(ecran: Ecran, largeur: int, hauteur: int) -> None:
+    ecran.page.set_viewport_size({"width": largeur, "height": hauteur})
+    ouvrir(ecran, "ok", "echec", choisie="echec")
+    page = ecran.page
+    zone = page.locator("#zone-3d").bounding_box()
+    assert zone and zone["width"] >= largeur / 2, zone
+    assert page.evaluate("document.documentElement.scrollWidth") == largeur
+    assert page.evaluate("document.documentElement.scrollHeight") == hauteur
+    hauts = {round(page.locator(".vignette").nth(i).bounding_box()["y"]) for i in range(4)}
+    # 2 × 2 à partir de 1400 px de large, une rangée au-dessus des cotes en dessous.
+    assert len(hauts) == (2 if largeur >= 1400 else 1)
+    cotes = page.get_by_role("region", name="cotes").bounding_box()
+    assert cotes and cotes["y"] > max(hauts)
+    # Sous 520 px de haut, la trace d'un ÉCHEC reste repliée.
+    trace = page.locator("#trace")
+    assert trace.evaluate("t => t.open") == (hauteur >= 520)
+    for role, nom in [
+        ("navigation", "pièces"),
+        ("main", "pièce"),
+        ("region", "vue 3D"),
+        ("region", "vues"),
+        ("region", "cotes"),
+    ]:
+        expect(page.get_by_role(role, name=nom)).to_be_visible()
+
+
+CONTRASTES = """() => {
+  const fond = (el) => {
+    for (let n = el; n; n = n.parentElement) {
+      const c = getComputedStyle(n).backgroundColor;
+      if (c !== "rgba(0, 0, 0, 0)" && c !== "transparent") return c;
+    }
+    return getComputedStyle(document.body).backgroundColor;
+  };
+  const opacite = (el) => {
+    let o = 1;
+    for (let n = el; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+    return o;
+  };
+  const choisis = [
+    "#ligne-etat .symbole", "#ligne-etat .mot", "#ligne-etat .detail", "#ligne-etat .age",
+    ".ligne-piece .symbole", ".ligne-piece .nom", ".bandeau", ".texte-3d", "#lancement",
+    ".trace .resume", ".trace .niveau", "#generer", "#bambu", "#nouvelle", ".liste-cotes dd",
+  ];
+  return choisis.flatMap((s) => [...document.querySelectorAll(s)])
+    .filter((el) => el.offsetParent !== null && el.textContent.trim())
+    .map((el) => ({
+      quoi: (el.id || el.className) + " " + el.textContent.trim().slice(0, 30),
+      texte: getComputedStyle(el).color,
+      fond: fond(el),
+      opacite: opacite(el),
+    }));
+}"""
+
+
+def _luminance(couleur: str) -> float:
+    rouge, vert, bleu = (int(v) / 255 for v in re.findall(r"\d+", couleur)[:3])
+
+    def canal(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * canal(rouge) + 0.7152 * canal(vert) + 0.0722 * canal(bleu)
+
+
+def contraste(a: str, b: str) -> float:
+    claire, sombre = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (claire + 0.05) / (sombre + 0.05)
+
+
+def test_le_calcul_de_contraste_retrouve_design_md() -> None:
+    assert contraste("rgb(239, 122, 114)", "rgb(27, 30, 34)") == pytest.approx(6.13, abs=0.01)
+    assert contraste("rgb(0, 0, 0)", "rgb(255, 255, 255)") == pytest.approx(21.0)
+
+
+@pytest.mark.parametrize("cas", [*TABLEAU_4A, "erreur_usage"])
+def test_chaque_etat_atteint_six_contre_un(ecran: Ecran, cas: str) -> None:
+    lancement = piece(cas, lancement="uv introuvable")
+    autres = [piece(c) for c in TABLEAU_4A if c != cas]
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {**atelier("ok"), "pieces": [lancement, *autres]}
+    reponses["preferences"] = {"derniere_piece": cas, "vues_depliees": False}
+    ecran.page.clock.install(time=MAINTENANT)
+    ecran.ouvrir(reponses)
+    mesures = ecran.page.evaluate(CONTRASTES)
+    assert len(mesures) > 10
+    for mesure in mesures:
+        assert mesure["opacite"] == 1, mesure
+        rapport = contraste(mesure["texte"], mesure["fond"])
+        assert rapport >= SEUIL_DE_CONTRASTE, (round(rapport, 2), mesure)
+
+
+PIEGE = '<img src="x" id="piege">&lt;b&gt;'
+
+
+def test_le_texte_venu_du_coeur_ne_devient_jamais_du_html(ecran: Ecran) -> None:
+    reference = AFFICHAGES["echec"]
+    affichage = {
+        **reference,
+        "detail": PIEGE,
+        "message": PIEGE,
+        "ecarts": [{"niveau": "ÉCHEC", "message": PIEGE}],
+    }
+    cotes = {
+        "fichier": "piece.py",
+        "empreinte": "0" * 64,
+        "cotes": [{"ligne": 1, "litterale": False, "nom": "PAS", "texte": PIEGE}],
+    }
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {
+        **atelier("echec"),
+        "ecartes": [PIEGE],
+        "pieces": [
+            piece("echec", affichage=affichage, lancement=PIEGE, cotes=cotes),
+            piece("en_cours"),
+        ],
+    }
+    reponses["preferences"] = {"derniere_piece": "echec", "vues_depliees": False}
+    ecran.sortie["exemple.log"] = PIEGE.encode()
+    refus = {commande: PIEGE for commande in ("generer", "arreter", "ouvrir_bambu")}
+    ecran.ouvrir(reponses, refus=refus)
+    page = ecran.page
+    expect(page.locator(".journal")).to_have_text(PIEGE)
+    assert PIEGE in ligne(ecran)
+    expect(page.locator(".trace .message")).to_have_text(PIEGE)
+    expect(page.locator(".ecarts li")).to_have_text(f"ÉCHEC : {PIEGE}")
+    expect(page.locator("#lancement")).to_have_text(f"✗ lancement impossible : {PIEGE}")
+    expect(page.locator("#ecartes")).to_have_text(f"écartés : {PIEGE}")
+    expect(page.locator(".liste-cotes dd")).to_have_text(PIEGE)
+    page.get_by_role("button", name="Générer").click()
+    expect(page.locator("#refus")).to_have_text(f"✗ Générer : {PIEGE}")
+    page.get_by_role("button", name="en_cours en cours").click()
+    page.get_by_role("button", name="Arrêter").click()
+    expect(page.locator("#refus")).to_have_text(f"✗ Arrêter : {PIEGE}")
+    assert page.locator("#piege").count() == 0
+    assert page.locator("b").count() == 0
+
+
+def test_un_refus_au_demarrage_s_affiche(ecran: Ecran) -> None:
+    ecran.ouvrir(refus={"atelier": "atelier illisible"})
+    expect(ecran.page.locator("#refus")).to_have_text("✗ démarrage : atelier illisible")
+
+
+def test_la_trace_lit_la_fin_du_log_par_le_protocole_asset(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", "echec", choisie="echec")
+    page = ecran.page
+    expect(page.locator(".journal")).to_have_text(TRACE.decode())
+    expect(page.locator(".trace .resume")).to_have_text("1 écart · trace")
+    # Une pièce OK : trace repliée, lue seulement quand on la déplie.
+    page.get_by_role("button", name="ok OK").click()
+    assert page.locator("#trace").evaluate("t => t.open") is False
+    ecran.sortie["exemple.log"] = b"autre run\n"
+    page.locator(".trace .resume").click()
+    expect(page.locator(".journal")).to_have_text("autre run\n")
+
+
+def test_un_lancement_impossible_s_affiche(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {
+        **atelier("jamais"),
+        "pieces": [piece("jamais", lancement="uv introuvable : l'installer, voir docs/postes.md")],
+    }
+    ecran.ouvrir(reponses)
+    expect(ecran.page.locator("#lancement")).to_have_text(
+        "✗ lancement impossible : uv introuvable : l'installer, voir docs/postes.md"
+    )
+
+
+def test_aucun_module_de_l_ecran_n_ecrit_du_html() -> None:
+    interdits = re.compile(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser")
+    modules = list(UI.glob("*.js"))
+    assert modules
+    for module in modules:
+        assert not interdits.search(module.read_text(encoding="utf-8")), module.name
+    assert not (RACINE / "ide" / "ui" / "package.json").exists()

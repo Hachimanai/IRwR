@@ -17,14 +17,18 @@
     core: {
       invoke(commande, arguments_ = {}) {
         bouchon.appels.push({ commande, arguments: structuredClone(arguments_) });
+        if (Object.hasOwn(bouchon.refus ?? {}, commande)) {
+          return Promise.reject(bouchon.refus[commande]);
+        }
         if (!Object.hasOwn(bouchon.reponses, commande)) {
           return Promise.reject(`Command ${commande} not found`);
         }
         return Promise.resolve(structuredClone(bouchon.reponses[commande]));
       },
-      // Même forme que Tauri sous Linux.
+      // Forme http://asset.localhost de Tauri (hors Linux) : Chromium ne charge pas le schéma
+      // asset:, et le banc sert ces adresses par sa route.
       convertFileSrc(chemin, protocole = "asset") {
-        return `${protocole}://localhost/${encodeURIComponent(chemin)}`;
+        return `http://${protocole}.localhost/${encodeURIComponent(chemin)}`;
       },
     },
     event: {

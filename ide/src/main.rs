@@ -89,7 +89,9 @@ fn main() {
             commandes::arreter,
             commandes::ecrire_cote,
             commandes::preferences,
-            commandes::noter_preferences
+            commandes::noter_preferences,
+            commandes::ouvrir_bambu,
+            commandes::tracer_ecran
         ])
         .setup(move |app| {
             let reglage = commandes::Reglage {
@@ -104,6 +106,7 @@ fn main() {
                     .app_config_dir()
                     .ok()
                     .map(|dossier| dossier.join(ide::preferences::FICHIER)),
+                bambu: ide::bambu::trouver(std::env::var_os("PATH").as_deref()),
             };
             Ok(commandes::preparer(app.handle(), &racine, reglage)?)
         })
