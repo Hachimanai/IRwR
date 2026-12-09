@@ -4,8 +4,7 @@ Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, leurs vues 
 réécrit les cotes littérales et lance `uv run generer <nom>`. La géométrie reste en Python :
 l'appli n'en calcule aucune. Architecture et jalons : `docs/ide.md`.
 
-Ce fichier fixe les règles décidées en revue. Le compléter quand le code arrive, sans
-contredire ces règles.
+Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par les tests.
 
 ## Organisation
 
@@ -17,7 +16,7 @@ contredire ces règles.
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
-| `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, `etabli.js` (l'Établi : liste, ligne d'état, zone 3D, vues, trace, cotes) |
+| `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, `etabli.js` (l'Établi : liste, ligne d'état, zone 3D, vues, trace, cotes), `vue3d.js` (vue 3D du STL) |
 | `ui/three/`, `ui/fonts/` | copies de three.js et des polices ; version, licence et sha256 dans leur `SOURCES.md` |
 | `DESIGN.md` | seule source des jetons de design |
 | `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) ; runs sur un faux `generer` et arrêt d'un vrai run Blender (`runs.rs`, sauté sans Blender) |
@@ -101,6 +100,15 @@ contredire ces règles.
   Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier du DOM et placé
   en haut par la feuille de style. Un bouton indisponible avec une raison reste
   focalisable (`aria-disabled`, raison par `aria-describedby`, montrée au focus clavier).
+- **Vue 3D** (`ui/vue3d.js`) :
+  - géométrie gardée par pièce (`gardes`) : `generer` vide `out/<nom>/` à chaque run, le STL
+    peut ne plus exister quand on revient sur la pièce ;
+  - WebGL 2 sondé au démarrage (`sonderWebgl` d'`etabli.js`) ; sans lui, la zone 3D montre le
+    PNG `iso_avant_droite`, avec la marque des vues PNG ;
+  - lumière liée à la vue : la lampe est portée par la caméra, cible comprise ;
+  - angle de départ lu dans `vues.iso_avant_droite` de l'état, jamais recopié de
+    `atelier/rendu.py` ; même pièce rechargée, caméra gardée ; autre pièce, retour au départ ;
+  - rendue seulement quand quelque chose change.
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
   d'exemple copiés importent `./three.module.js` au lieu du nom nu `three`, qui demanderait une
   importmap en ligne (`ui/three/SOURCES.md`).
@@ -117,8 +125,8 @@ contredire ces règles.
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
   - Arrêter un run de terminal (D21) : le groupe lu dans « en cours » n'est signalé que si le
-    verrou est tenu et que ce groupe n'est ni 0, ni 1, ni celui de l'appli ; la garde se relit
-    avant le SIGKILL ;
+    verrou est tenu et que ce groupe est supérieur à 1 et différent de celui de l'appli
+    (`groupe_a_signaler`) ; l'état se relit après la sonde, la garde avant le SIGKILL ;
   - `runs` reçoit la commande à lancer (`Commande`) : les tests lancent un faux `generer` ;
   - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
     `<app_log_dir>/runs.log`, hors du dépôt ; un lancement impossible (« uv introuvable »)
@@ -188,6 +196,10 @@ contredire ces règles.
   `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
   sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
   test, comme une erreur de la page.
+- Sur ce poste (Arch), le banc tourne sur Chromium : le WebKit de Playwright ne démarre pas,
+  il lui manque des bibliothèques système dont ICU 74 (`libicu74`), écrites au résumé. Un banc
+  sauté (aucun navigateur ne démarre) ne prouve rien : la preuve d'écran reste à faire. Le
+  rendu réel sous WebKitGTK n'est prouvé que par la recette à la main.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
 - cargo et WebKitGTK sont facultatifs : `init.sh` les signale sans échouer, et le travail de

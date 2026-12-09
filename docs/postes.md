@@ -24,6 +24,11 @@ travail de pièce s'en passe.
 - **Construire et ouvrir** : `sh ide/ide.sh` (construit, `cargo test`, puis l'appli) ;
   `sh ide/ide.sh --test` vérifie sans ouvrir (build, `cargo test`, `cargo fmt --check`,
   `cargo clippy --all-targets -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
+- **`cargo test` lance un vrai `generer`** (`ide/tests/generer.rs`) : uv et l'environnement du
+  dépôt synchronisé (`sh init.sh`) sont requis. Sans Blender, le test qui arrête un vrai run
+  Blender (`ide/tests/runs.rs`) rend la main sans rien vérifier et compte comme passé : il
+  écrit « sauté : Blender introuvable » sur sa sortie d'erreur, que `cargo test` ne montre que
+  sur un test en échec.
 - **Banc d'écran** (`tests/ecran/`, dans `uv run pytest`) : Playwright 1.64.0 ouvre `ide/ui/`
   dans WebKit, sinon Chromium, et dit au résumé de pytest lequel a tourné. Sans navigateur qui
   démarre, le banc est sauté et `init.sh` le signale ; l'installer :

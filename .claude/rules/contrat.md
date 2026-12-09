@@ -3,6 +3,7 @@ paths:
   - "atelier/generer.py"
   - "atelier/blender_scene.py"
   - "atelier/controles.py"
+  - "atelier/dependances.py"
   - "tests/test_generer.py"
   - "tests/test_contrat.py"
   - "tests/test_cotes.py"
@@ -42,8 +43,40 @@ d'`affichage()` ; `preferences/`, `ecrire_cote/` et `atelier.json` gardent celle
 - Un cas nouveau (nom valide ou non, fichier de cotes et sa réécriture attendue, fichier
   d'état d'exemple) va dans `tests/fixtures/contrat/`, jamais dans les tests d'un seul
   langage : `pytest` et `cargo test` lisent les mêmes cas.
-- Un fichier d'état d'exemple par état possible : en cours, OK, AVERTISSEMENT, ÉCHEC, erreur
-  d'usage, interrompu. `pytest` vérifie qu'un vrai run de `generer` produit la même forme.
+- Un fichier d'état d'exemple au moins par état possible, dans `tests/fixtures/contrat/etats/` :
+  `en_cours.json`, `ok.json`, `avertissement.json`, `erreur_usage.json`, `interrompu.json`, et
+  trois ÉCHEC (`echec.json`, `echec_exception.json`, `echec_source_disparue.json`). `pytest`
+  vérifie qu'un vrai run de `generer` produit la même forme.
+
+## `out/<nom>.json`, version 1
+
+Quatorze champs, tous présents dans chaque état, dans cet ordre : `version`, `etat`, `code`,
+`debut`, `fin`, `groupe`, `empreintes`, `log`, `message`, `ecarts`, `dimensions`, `volume`,
+`fichiers`, `vues` (`CHAMPS` dans `ide/src/etat.rs`). Leur contenu et les seuls champs qui
+peuvent valoir `null` : `docs/generer.md`. Valeurs de `etat` : `en cours`, `OK`,
+`AVERTISSEMENT`, `ÉCHEC`, `erreur d'usage`, `interrompu` ; `code` va avec (`null`, 0, 1, 2,
+130).
+
+Le lecteur Rust refuse, au lieu de deviner, et l'écran montre « ? état illisible » avec la
+raison :
+- une autre `version` que `1`, un champ manquant ou inconnu ;
+- un chemin hors du contrat : `log` autre que `<nom>.log`, un fichier hors de `<nom>/`, une
+  empreinte hors de `pieces/` ou `commun/`, ou avec `..`.
+
+## Verrou et `.log`
+
+- `out/<nom>.lock` : `generer` l'ouvre en écriture et le prend (`flock`), ne le supprime
+  jamais. Sa fermeture, même par un `kill -9`, donne l'événement de fichier qui fait relire
+  l'appli.
+- L'appli le sonde sans le créer : ouvert en lecture seule et sans attente, pris en partagé
+  (`try_lock_shared`) puis relâché. Absent ou illisible, il compte comme libre.
+- « en cours » sur disque avec un verrou libre se lit « interrompu » : le run a été tué avant
+  d'écrire son état final.
+- `groupe` (le groupe de processus du run) sert à Arrêter un run de terminal, sous la garde
+  décrite dans `ide/CLAUDE.md` (« Runs »).
+- `out/<nom>.log` s'ouvre après la prise du verrou, et il est remplacé à chaque run. L'écran
+  en montre la trace, dépliée d'office sur un ÉCHEC ou une erreur d'usage ; `log` le nomme,
+  relatif à `out/`.
 
 ## Vérifier
 

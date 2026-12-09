@@ -1,10 +1,10 @@
 # IDE de l'atelier
 
 Une fenêtre pour travailler une pièce sans quitter des yeux ses vues : la liste des pièces,
-les vues PNG et la vue 3D du STL rechargées à chaque run, l'état du rendu, les cotes
-littérales éditables et le bouton Générer. La conversation avec Claude reste dans un vrai
-terminal, sous la fenêtre. Règles de code : `ide/CLAUDE.md` ; contrat avec `generer` :
-`.claude/rules/contrat.md`.
+la vue 3D du STL et les vues PNG rechargées à chaque run, l'état du rendu, les cotes
+littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec Claude
+reste dans un vrai terminal, sous la fenêtre. Règles de code : `ide/CLAUDE.md` ; contrat avec
+`generer` : `.claude/rules/contrat.md`.
 
 Maquettes : https://claude.ai/artifact/GcRG6x8f4BZDfBCbUzFRfz (écran D : disposition
 retenue). Plan et décisions des revues du 2026-12-08 :
@@ -14,14 +14,14 @@ retenue). Plan et décisions des revues du 2026-12-08 :
 
 | Jalon | Contenu |
 | --- | --- |
-| 1 | Onglet Établi : pièces et filière, vues PNG, vue 3D du STL (three.js), état du rendu, cotes littérales, Générer, régénération à l'enregistrement. Konsole, avec `claude` dedans, rangée sous la fenêtre par une règle de fenêtre KWin. |
+| 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Konsole, avec `claude` dedans, rangée sous la fenêtre par une règle de fenêtre KWin. |
 | 2, conditionnel | Terminal intégré (xterm.js et un pont sur `portable-pty`), si les deux fenêtres gênent à l'usage, après un essai sous WebKitGTK (`TODOS.md`). |
 | ensuite | Onglets Fiche (cotes du `NOTES.md` reliées aux constantes) et Tirages (saisie d'un tirage, lecture de l'éprouvette de jeux). Pas encore spécifiés. |
 
 ## Flux
 
 ```
-  pieces/<nom>/piece.py|scene.py      commun/*.py, autres modules du dépôt importés
+  pieces/<nom>/piece.py|scene.py      modules de pieces/ et commun/ importés
           │                                   │
   Claude (Konsole) ─► uv run generer <nom> ◄──┴── appli (runs)
                           │
@@ -32,13 +32,14 @@ retenue). Plan et décisions des revues du 2026-12-08 :
           out/<nom>.json final (empreintes de la source et des dépendances), par renommage,
           puis verrou relâché
                           │
-  appli : surveillance ─► etat ─► écran
-          cotes ─► pieces/<nom>/piece.py (écriture vérifiée)
-          dépendance modifiée ─► relance des pièces qui en dépendent
+  appli : surveillance ─► etat, sonde du verrou, file des runs ─► affichage()
+          ─► événement « affichage » ─► ui/pont.js ─► ui/etabli.js, ui/vue3d.js
+          champ de cote ─► ecrire_cote ─► pieces/<nom>/piece.py|scene.py (écriture vérifiée)
+          source ou dépendance enregistrée ─► relance des pièces qui en dépendent
 ```
 
 Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli écrivent dans
-`piece.py`, `generer` seul écrit l'état, l'appli relit.
+la source de la pièce, `generer` seul écrit l'état, l'appli relit.
 
 ## Modules Rust
 
@@ -46,22 +47,113 @@ Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli 
 | --- | --- |
 | `inventaire` | les pièces et leur filière, même règle de nom que `generer` |
 | `surveillance` | événements de fichiers sur les dossiers `pieces/`, `commun/` et `out/` |
-| `etat` | lecture de `out/<nom>.json` ; « périmé » quand une empreinte diffère du fichier actuel |
-| `runs` | lancement de `generer` en groupe de processus, annulation et relance, un run de l'appli à la fois, arrêt |
+| `etat` | lecture de `out/<nom>.json` (version 1 seule) et sonde du verrou ; « périmé » quand une empreinte diffère du fichier actuel |
+| `runs` | lancement de `generer` en groupe de processus, file des runs (un run de l'appli à la fois), annulation et relance, Arrêter, journal des runs |
+| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de sa demande dans la file des runs |
 | `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
-| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de la file des runs |
-| `preferences` | dernière pièce affichée et choix d'affichage, dans `~/.config` ; illisibles, les défauts |
+| `preferences` | dernière pièce affichée et dépli « +6 vues », dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
+| `bambu` | Bambu Studio trouvé au démarrage, et l'export à lui ouvrir validé dans `out/<nom>/` |
+
+## Écran
+
+| Fichier de `ide/ui/` | Rôle |
+| --- | --- |
+| `pont.js` | seul module qui parle au cœur : commandes, événement « affichage », adresse des fichiers de `out/` |
+| `etabli.js` | l'Établi : liste des pièces, ligne d'état (chrono, Arrêter), zone 3D, vues PNG, trace, cotes, en-tête (Générer, Bambu Studio), clavier |
+| `vue3d.js` | vue 3D du STL |
+
+L'écran dessine ce que le cœur lui envoie et n'en déduit aucun état. L'affichage reste sur la
+pièce choisie ; la liste montre le symbole d'état de chaque pièce, ↻ compris pour celle qu'un
+enregistrement relance ailleurs.
+
+**Vue 3D** (`vue3d.js`, three.js) : Z de la pièce vers le haut, plateau à Z = 0 en carrés de
+10 mm, caméra orthographique comme les PNG, arêtes vives soulignées ; rendue seulement quand
+quelque chose change.
+
+- **Caméra** : départ à l'angle `vues.iso_avant_droite` de l'état (direction et haut écrits
+  par `generer`), cadrée sur la pièce. La même pièce rechargée garde la caméra ; une autre
+  pièce repart de l'angle de départ ; double-clic ou « recadrer » y revient.
+- **Géométrie gardée par pièce** : le dernier STL lu de chaque pièce reste en mémoire.
+  `generer` vide `out/<nom>/` à chaque run : revenir sur une pièce en cours ou en ÉCHEC
+  remontre sa géométrie sans relire un fichier qui n'existe plus.
+- **Lumière liée à la vue** : une lumière d'ambiance et une lampe portée par la caméra ; la
+  pièce reste éclairée du même côté de l'écran quand on la fait tourner.
+- **Sans WebGL 2** (sondé au démarrage) : la zone 3D montre la vue PNG `iso_avant_droite`, avec
+  la marque des vues PNG.
+
+**Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres (choix gardé dans les
+préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient.
 
 ## États à l'écran
 
-- **En cours** : la dernière vue 3D et les derniers PNG restent affichés, grisés, sous un
-  bandeau.
-- **ÉCHEC** : les PNG du run échoué, la vue 3D du dernier STL réussi avec le bandeau « dernier
-  rendu réussi, pas la version actuelle », les écarts et la trace de `out/<nom>.log`.
-- **Périmé** : la source ou une dépendance a changé depuis le dernier run.
+`affichage()` (module `affichage`) décide seul, par pièce, de l'état montré et de la marque de
+chaque vue. Un symbole et un mot, jamais la couleur seule :
+
+| État | Quand | Vue 3D | Vues PNG |
+| --- | --- | --- | --- |
+| ○ jamais généré | aucun `out/<nom>.json` | vide | vides |
+| ↻ en cours | run de l'appli, ou « en cours » sur disque avec le verrou tenu ; « terminal » quand le run n'est pas de l'appli. Chrono dès que l'état « en cours » est écrit, et Arrêter | grisée sous « en cours » | grisées |
+| … en attente | run demandé, derrière un autre run de l'appli ou derrière un run de terminal (« terminal », Arrêter possible) | grisée | grisées |
+| ✓ OK | état final OK, empreintes à jour | nette | nettes |
+| ! AVERTISSEMENT | état final AVERTISSEMENT, le nombre d'écarts | nette | nettes |
+| ✗ ÉCHEC | état final ÉCHEC : message, écarts et trace de `out/<nom>.log`. Reste ÉCHEC si la source change ensuite | dernier STL réussi, « dernier rendu réussi, pas la version actuelle » | PNG du run échoué, marqués périmés si la source a changé |
+| ✗ erreur d'usage | état final erreur d'usage, avec le message de `generer` | comme ÉCHEC | comme ÉCHEC |
+| ■ interrompu | état « interrompu », « en cours » sur disque avec le verrou libre (run tué par `kill -9`), ou Arrêter | marquée périmée | nettes |
+| △ périmé | OK ou AVERTISSEMENT dont la source ou une dépendance a changé : le nom des fichiers changés | marquée périmée | marquées périmées |
+| ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | inchangée | inchangées |
+
+- **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
+  un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
+  attente, Générer devient « Relancer ».
+- **Lancement impossible** : un run qui ne part pas (« uv introuvable ») ou qui sort sans écrire
+  son état s'affiche « ✗ lancement impossible : <raison> » sous la ligne d'état.
+- **Bambu Studio** : ouvre l'export de la pièce affichée, `.step` (build123d) ou `.stl`
+  (Blender), seulement en OK, AVERTISSEMENT ou périmé. Grisé, il reste focalisable et dit
+  pourquoi : « Bambu Studio introuvable » ou « pas d'export ».
+
+## Arrêter
+
+Le bouton paraît pendant un run, sur la ligne d'état (Échap depuis la ligne d'état).
+
+- **Run de l'appli** : SIGTERM au groupe de processus de `generer`, SIGKILL 2 s plus tard s'il
+  n'est pas sorti. `generer` écrit « interrompu » et sort en 130 ; l'écran passe à
+  « ■ interrompu ». Le prochain enregistrement ou Générer relance.
+- **Run de terminal** (lancé par Claude dans Konsole, D21) : même bouton. L'appli lit `groupe`
+  dans l'état « en cours » et ne le signale que si l'état est « en cours », le verrou tenu, et
+  le groupe supérieur à 1 et différent du sien. L'état se relit après la sonde, la garde se
+  relit avant le SIGKILL. Refus affichés : « aucun run en cours », « le run est déjà fini
+  (verrou libre) », « groupe de processus <n> refusé ». Dans le terminal, `generer` écrit
+  « generer : interrompu » et sort en 130.
+- **Risque accepté** : ce groupe est celui de la commande du terminal. Un `generer` lancé
+  sans contrôle de tâches (`sh init.sh`, `make`, outil Bash d'un agent) partage le groupe de
+  son lanceur, qui est coupé avec lui.
+
+## Banc d'écran
+
+`uv run pytest tests/ecran` sert `ide/ui/` en statique, avec la CSP de `tauri.conf.json`, à
+Playwright Python 1.64.0. Un bouchon remplace `window.__TAURI__` et rend les sorties de
+référence que `cargo test` écrit dans `tests/fixtures/contrat/` : aucun état recalculé en JS.
+
+| Fichier de `tests/ecran/` | Couvre |
+| --- | --- |
+| `test_ecran.py` | chargement de la page avec le bouchon, régions nommées |
+| `test_etabli.py` | chaque état et marque, les mises en page selon la taille de fenêtre, contraste, texte non fiable posé en texte |
+| `test_vues.py` | caméra de départ, gardée ou remise, « recadrer », repli sans WebGL, « +6 vues », vue en grand |
+| `test_clavier.py` | table focus × touche, ordre de tabulation, Arrêter (run de l'appli et de terminal), chrono, champ de cote, annonces |
+
+Le banc essaie le WebKit de Playwright, le plus proche du WebKitGTK de Tauri, puis Chromium,
+et écrit au résumé de pytest lequel a tourné (`navigateur : …`). Sur un poste Arch, c'est
+Chromium : le WebKit de Playwright ne démarre pas, il lui manque des bibliothèques système
+attendues sous leur nom Ubuntu, dont ICU 74 (`libicu74`) ; le résumé en donne la liste. Sans
+navigateur qui démarre, le banc est sauté : il ne prouve alors rien.
+
+Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans la vraie appli
+(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main.
 
 ## Poste
 
 cargo (via `rustup`) et WebKitGTK 4.1 sont facultatifs : `init.sh` les signale sans
-échouer. Le script de `ide/` construit l'appli, lance `cargo test` et l'ouvre. La règle de
-fenêtre KWin qui range Konsole sous l'appli se décrit dans `docs/postes.md`.
+échouer. `sh ide/ide.sh` construit l'appli, lance `cargo test` et l'ouvre ; `--test` vérifie
+sans l'ouvrir. `cargo test` lance un vrai `generer` : uv et l'environnement synchronisé sont
+requis. La règle de fenêtre KWin qui range Konsole sous l'appli se décrit dans
+`docs/postes.md`.
