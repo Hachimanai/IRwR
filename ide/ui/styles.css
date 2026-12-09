@@ -541,9 +541,10 @@ body {
   font-weight: 600;
 }
 
+/* Un nom long passe à la ligne : la valeur garde la place du champ et du ✓ à sa droite. */
 .liste-cotes {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   gap: 4px 12px;
   margin: 0;
 }
@@ -569,7 +570,7 @@ body {
   cursor: text;
 }
 
-/* Le champ garde sa largeur ; le retour se place à sa droite, ou dessous s'il manque de place. */
+/* Le champ garde sa largeur ; le retour se place à sa droite, ou dessous s'il est trop long. */
 .liste-cotes dd:has(.champ-cote) {
   display: flex;
   flex-wrap: wrap;
@@ -595,7 +596,7 @@ body {
 }
 
 .retour-cote {
-  flex: 1 1 12ch;
+  flex: 1 1 auto;
   min-width: 0;
   font-family: var(--police);
   font-size: var(--taille-texte);

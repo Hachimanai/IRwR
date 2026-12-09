@@ -665,6 +665,13 @@ def test_le_champ_garde_sa_largeur_quand_un_refus_s_affiche(ecran: Ecran) -> Non
     page = ecran.page
     zone = champ(ecran, "EPAISSEUR_AILE_EMPLANTURE")
     avant = zone.bounding_box()
+    # Le ✓ se pose à droite du champ (17A), même avec un nom long.
+    zone.fill("3,5")
+    page.keyboard.press("Enter")
+    expect(retour(ecran)).to_have_text("✓écrite")
+    coche = retour(ecran).bounding_box()
+    assert avant and coche and coche["x"] >= avant["x"] + avant["width"]
+    assert coche["y"] < avant["y"] + avant["height"]
     reference = ECRITURES["saisie_invalide"]
     ecran.repondre("ecrire_cote", reference)
     zone.fill(reference["demande"]["saisie"])
