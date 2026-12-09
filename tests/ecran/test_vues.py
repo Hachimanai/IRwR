@@ -8,7 +8,16 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
-from banc import AFFICHAGES, SORTIE, Ecran, atelier, pave, png, reponses_par_defaut
+from banc import (
+    AFFICHAGES,
+    SORTIE,
+    Ecran,
+    emettre,
+    ouvrir,
+    pave,
+    piece,
+    png,
+)
 from PIL import Image
 from playwright.sync_api import Page, Route, expect
 
@@ -23,24 +32,6 @@ SECONDAIRES = [
 ]
 # Un angle de départ qui n'est pas celui d'atelier/rendu.py : la 3D doit suivre l'état.
 AUTRE_ISO = [[2.0, -1.0, 0.5], [0.0, 0.0, 1.0]]
-
-
-def piece(cas: str, nom: str, **affichage: Any) -> dict[str, Any]:
-    """Une pièce `nom` affichée comme le cas de référence `cas`, champs d'`affichage` remplacés."""
-    p = atelier(cas)["pieces"][0]
-    return {**p, "nom": nom, "affichage": {**p["affichage"], **affichage}}
-
-
-def ouvrir(ecran: Ecran, *pieces: dict[str, Any], depliees: bool = False) -> None:
-    """Ouvre l'Établi sur `pieces`, la première affichée."""
-    reponses = reponses_par_defaut()
-    reponses["atelier"] = {**atelier("ok"), "pieces": list(pieces)}
-    reponses["preferences"] = {"derniere_piece": pieces[0]["nom"], "vues_depliees": depliees}
-    ecran.ouvrir(reponses)
-
-
-def emettre(ecran: Ecran, *pieces: dict[str, Any]) -> None:
-    ecran.emettre({**atelier("ok"), "pieces": list(pieces)})
 
 
 def stl(nom: str = "exemple/exemple.stl", jeton: str = AFFICHAGES["ok"]["jeton"]) -> str:
@@ -79,7 +70,7 @@ def tourner(page: Page, dx: int = 120, dy: int = 40) -> None:
 
 def test_la_camera_de_depart_suit_l_iso_de_l_etat(ecran: Ecran) -> None:
     vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
-    ouvrir(ecran, piece("ok", "ok", vues=vues))
+    ouvrir(ecran, piece("ok", "ok", affichage={"vues": vues}))
     page = ecran.page
     charge(page, stl())
     vu = camera(page)
@@ -116,7 +107,7 @@ def test_la_camera_reste_au_rechargement_de_la_meme_piece(ecran: Ecran) -> None:
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     assert proche(camera(page)["direction"], bougee["direction"])
     nouvelle = "nouveau-run"
-    emettre(ecran, piece("ok", "ok", jeton=nouvelle))
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": nouvelle}))
     charge(page, stl(jeton=nouvelle))
     apres = camera(page)
     assert proche(apres["direction"], bougee["direction"]), (apres, bougee)
@@ -140,7 +131,7 @@ def test_le_stl_ne_se_relit_qu_a_un_nouveau_rendu(ecran: Ecran) -> None:
 def test_la_camera_revient_au_depart_au_changement_de_piece(ecran: Ecran) -> None:
     # Les deux pièces montrent le même STL : seul le changement de pièce remet la caméra.
     vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
-    ouvrir(ecran, piece("ok", "ok"), piece("perime", "autre", vues=vues))
+    ouvrir(ecran, piece("ok", "ok"), piece("perime", "autre", affichage={"vues": vues}))
     page = ecran.page
     charge(page, stl())
     tourner(page)
@@ -321,8 +312,8 @@ def test_la_3d_du_dernier_rendu_reussi_revient_apres_un_detour(ecran: Ecran) -> 
     lus: list[str] = []
     ecran.page.on("request", lambda r: lus.append(r.url) if ".stl" in r.url else None)
     vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
-    autre = piece("ok", "autre", stl="autre/autre.stl")
-    ouvrir(ecran, piece("ok", "ok", vues=vues), autre)
+    autre = piece("ok", "autre", affichage={"stl": "autre/autre.stl"})
+    ouvrir(ecran, piece("ok", "ok", affichage={"vues": vues}), autre)
     page = ecran.page
     charge(page, stl())
     # Un run : ni STL ni vues dans l'état, et le dossier de la pièce est vidé.
@@ -336,7 +327,7 @@ def test_la_3d_du_dernier_rendu_reussi_revient_apres_un_detour(ecran: Ecran) -> 
     expect(page.locator(".texte-3d")).to_be_hidden()
     expect(page.locator("#zone-3d .bandeau")).to_have_text("en cours")
     # Le run échoue : la 3D reste celle du dernier rendu réussi, sous son bandeau.
-    emettre(ecran, piece("echec", "ok", vues=vues), autre)
+    emettre(ecran, piece("echec", "ok", affichage={"vues": vues}), autre)
     expect(page.locator("#zone-3d .bandeau")).to_have_text(
         "dernier rendu réussi, pas la version actuelle"
     )
@@ -346,7 +337,7 @@ def test_la_3d_du_dernier_rendu_reussi_revient_apres_un_detour(ecran: Ecran) -> 
 
 def test_un_stl_illisible_le_dit_puis_s_efface_quand_il_se_relit(ecran: Ecran) -> None:
     ecran.sortie["exemple/exemple.stl"] = b"pas un STL"
-    ouvrir(ecran, piece("ok", "ok"), piece("ok", "autre", stl="autre/autre.stl"))
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "autre", affichage={"stl": "autre/autre.stl"}))
     page = ecran.page
     expect(page.locator(".texte-3d")).to_have_text("STL illisible : régénérer")
     expect(page.get_by_role("button", name="recadrer")).to_be_hidden()
@@ -370,10 +361,10 @@ def test_un_chargement_depasse_est_ignore(ecran: Ecran) -> None:
     seul_le_stl = re.compile(re.escape(f".stl?jeton={quote(lent, safe='')}") + "$")
     page.route(seul_le_stl, lambda route: retenus.append(route))
     with page.expect_request(seul_le_stl):
-        emettre(ecran, piece("ok", "ok", jeton=lent))
+        emettre(ecran, piece("ok", "ok", affichage={"jeton": lent}))
     assert len(retenus) == 1
     rapide = "run-rapide"
-    emettre(ecran, piece("ok", "ok", jeton=rapide))
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": rapide}))
     charge(page, stl(jeton=rapide))
     retenus[0].fulfill(status=200, body=pave(100, 100, 100))
     page.evaluate("new Promise((fin) => setTimeout(fin, 100))")
@@ -389,7 +380,7 @@ def test_une_piece_agrandie_reste_entre_les_plans_de_coupe(ecran: Ecran) -> None
     direction = camera(page)["direction"]
     ecran.sortie["exemple/exemple.stl"] = pave(200, 200, 150)
     nouvelle = "nouveau-run"
-    emettre(ecran, piece("ok", "ok", jeton=nouvelle))
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": nouvelle}))
     charge(page, stl(jeton=nouvelle))
     vu = camera(page)
     assert proche(vu["direction"], direction), vu
@@ -443,7 +434,7 @@ def test_la_lumiere_suit_la_vue_et_pas_l_origine(ecran: Ecran) -> None:
     """Le même pavé, à l'origine puis à 100 mm de là, se cadre à l'identique : la lumière portée
     par la caméra l'éclaire de la même façon, faces comprises."""
     ecran.sortie["loin/loin.stl"] = pave(20, 10, 10, origine=(100, 100))
-    ouvrir(ecran, piece("ok", "ok"), piece("ok", "loin", stl="loin/loin.stl"))
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "loin", affichage={"stl": "loin/loin.stl"}))
     page = ecran.page
     charge(page, stl())
 
@@ -463,7 +454,7 @@ def test_une_piece_jamais_montree_ne_remontre_pas_un_rendu_efface(ecran: Ecran) 
     """Une pièce jamais affichée n'a rien en mémoire : quand son run vide out/<nom>/, l'écran ne
     redemande ni son STL ni ses PNG effacés."""
     pngs = [chemin.replace("exemple/", "beta/") for chemin in AFFICHAGES["ok"]["pngs"]]
-    ouvrir(ecran, piece("ok", "ok"), piece("ok", "beta", stl="beta/beta.stl", pngs=pngs))
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "beta", affichage={"stl": "beta/beta.stl", "pngs": pngs}))
     page = ecran.page
     charge(page, stl())
     for chemin in ["beta/beta.stl", *pngs]:
@@ -472,7 +463,7 @@ def test_une_piece_jamais_montree_ne_remontre_pas_un_rendu_efface(ecran: Ecran) 
     page.get_by_role("button", name="beta en cours").click()
     expect(page.locator("#vues .vignette:not([hidden])")).to_have_count(0)
     expect(page.locator(".texte-3d")).to_be_hidden()
-    emettre(ecran, piece("ok", "ok"), piece("echec", "beta", pngs=[]))
+    emettre(ecran, piece("ok", "ok"), piece("echec", "beta", affichage={"pngs": []}))
     expect(page.locator(".texte-3d")).to_have_text("pas de STL : régénérer")
 
 
@@ -495,5 +486,5 @@ def test_deux_runs_de_la_meme_seconde_se_relisent(ecran: Ecran) -> None:
     charge(page, stl())
     # Même fin à la seconde, autre run : le jeton change, le STL se relit.
     ecran.sortie["exemple/exemple.stl"] = pave(30, 10, 10)
-    emettre(ecran, piece("ok", "ok", jeton="second-run"))
+    emettre(ecran, piece("ok", "ok", affichage={"jeton": "second-run"}))
     charge(page, stl(jeton="second-run"))

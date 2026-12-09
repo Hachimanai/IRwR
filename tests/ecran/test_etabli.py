@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+import banc
 from banc import (
     AFFICHAGES,
     PREFERENCES,
@@ -15,6 +16,7 @@ from banc import (
     UI,
     Ecran,
     atelier,
+    emettre,
     ligne,
     piece,
     png,
@@ -30,14 +32,11 @@ GRISES = ".contenu-3d.grise, .vignette:not([data-secondaire]) img.grise"
 SEUIL_DE_CONTRASTE = 6.0  # DESIGN.md, 12A
 
 
-def ouvrir(ecran: Ecran, *cas: str, choisie: str | None = None, **options: Any) -> None:
+def ouvrir(ecran: Ecran, *cas: str | dict[str, Any], choisie: str | None = None, **options: Any) -> None:
     """Ouvre l'Établi sur les pièces `cas`, la pièce `choisie` (sinon la première) affichée,
     l'horloge figée à `MAINTENANT`."""
-    reponses = reponses_par_defaut()
-    reponses["atelier"] = atelier(*cas, **options)
-    reponses["preferences"] = {"derniere_piece": choisie or cas[0], "vues_depliees": False}
     ecran.page.clock.install(time=MAINTENANT)
-    ecran.ouvrir(reponses)
+    banc.ouvrir(ecran, *cas, choisie=choisie, **options)
 
 
 def bandeau(ecran: Ecran, region: str) -> str | None:
@@ -148,7 +147,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     assert adresse and "dessus.png" in adresse
 
     # Un run : pngs et stl à null, les dernières vues restent, grisées.
-    ecran.emettre({**atelier("ok"), "pieces": [piece("en_cours", "ok")]})
+    emettre(ecran, piece("en_cours", "ok"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     expect(dessus).to_be_visible()
@@ -156,7 +155,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     assert not page.locator(".texte-3d").is_visible()
 
     # ÉCHEC : la 3D garde le dernier STL réussi sous son bandeau, les PNG sont ceux du run.
-    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok")]})
+    emettre(ecran, piece("echec", "ok"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     assert bandeau(ecran, "#zone-3d") == DERNIER_REUSSI
@@ -164,7 +163,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     assert page.locator(GRISES).count() == 0
 
     # Jamais généré (état supprimé) : la marque vide efface tout.
-    ecran.emettre({**atelier("ok"), "pieces": [piece("jamais", "ok")]})
+    emettre(ecran, piece("jamais", "ok"))
     expect(zone).to_have_attribute("data-stl", "")
     assert page.locator(".vignette img:visible").count() == 0
 
@@ -222,14 +221,14 @@ def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
 
     # L'iso PNG suit la marque des vues PNG, pas celle du STL : un ÉCHEC montre l'iso de
     # son run, sans le bandeau du dernier STL réussi.
-    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok")]})
+    emettre(ecran, piece("echec", "ok"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
     jeton = AFFICHAGES["echec"]["jeton"]
     assert (repli.get_attribute("src") or "").endswith(f"?jeton={quote(jeton, safe='')}")
     assert bandeau(ecran, "#zone-3d") is None
-    ecran.emettre({**atelier("ok"), "pieces": [piece("echec_perime", "ok")]})
+    emettre(ecran, piece("echec_perime", "ok"))
     assert bandeau(ecran, "#zone-3d") == bandeau(ecran, "#vues") == "périmé"
-    ecran.emettre({**atelier("ok"), "pieces": [piece("en_cours", "ok")]})
+    emettre(ecran, piece("en_cours", "ok"))
     assert bandeau(ecran, "#zone-3d") == "en cours"
     expect(page.locator(".contenu-3d")).to_have_class(re.compile(r"\bgrise\b"))
 
@@ -382,10 +381,10 @@ def test_la_region_annoncee_ne_se_repete_pas(ecran: Ecran) -> None:
     }"""
     )
     # Seule l'autre pièce change : la ligne de la pièce affichée n'est pas réécrite.
-    ecran.emettre({**atelier("ok"), "pieces": [piece("ok"), piece("en_cours", "echec")]})
+    emettre(ecran, piece("ok"), piece("en_cours", "echec"))
     expect(page.get_by_role("button", name="echec en cours")).to_be_visible()
     assert page.evaluate("window.annonces") == 0
-    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok"), piece("en_cours", "echec")]})
+    emettre(ecran, piece("echec", "ok"), piece("en_cours", "echec"))
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
     assert page.evaluate("window.annonces") > 0
 
@@ -574,12 +573,7 @@ def test_les_regles_d_etat_viennent_du_coeur(ecran: Ecran) -> None:
         "bandeau_3d": {"texte": "périmé", "meme_vide": True},
         "bandeau_png": {"texte": "en cours", "meme_vide": True},
     }
-    reponses = reponses_par_defaut()
-    affichage = {**AFFICHAGES["ok"], **regles}
-    reponses["atelier"] = {**atelier("ok"), "pieces": [piece("ok", affichage=affichage)]}
-    reponses["preferences"] = {"derniere_piece": "ok", "vues_depliees": False}
-    ecran.page.clock.install(time=MAINTENANT)
-    ecran.ouvrir(reponses)
+    ouvrir(ecran, piece("ok", affichage=regles))
     page = ecran.page
     expect(page.locator("#generer")).to_have_text("Relancer")
     assert page.locator("#ligne-etat .age").inner_text() == ""

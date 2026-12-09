@@ -101,8 +101,12 @@ def test_une_erreur_de_la_page_fait_echouer_le_test(ecran: Ecran) -> None:
     ecran.erreurs.clear()
 
 
-def test_le_bouchon_ne_repond_qu_a_des_commandes_declarees() -> None:
+def test_le_bouchon_repond_aux_commandes_declarees_et_a_elles_seules() -> None:
     build = (RACINE / "ide" / "build.rs").read_text(encoding="utf-8")
     liste = build[build.index("const COMMANDES") :]
     declarees = set(re.findall(r'"([a-z_]+)"', liste[: liste.index("];")]))
-    assert set(reponses_par_defaut()) <= declarees
+    assert set(reponses_par_defaut()) == declarees
+    # L'écran n'invoque que des commandes déclarées, toutes rendues par le bouchon.
+    ecran = "".join(f.read_text(encoding="utf-8") for f in (RACINE / "ide" / "ui").glob("*.js"))
+    invoquees = set(re.findall(r'invoquer\("([a-z_]+)"', ecran))
+    assert invoquees and invoquees <= declarees, invoquees - declarees

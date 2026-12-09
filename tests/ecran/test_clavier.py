@@ -8,7 +8,8 @@ import time
 from typing import Any
 
 import pytest
-from banc import AFFICHAGES, ECRITURES, Ecran, atelier, ligne, piece, reponses_par_defaut
+import banc
+from banc import AFFICHAGES, ECRITURES, Ecran, atelier, emettre, ligne, piece
 from playwright.sync_api import Locator, expect
 
 # Le chrono des runs d'exemple part à 16:30:00 ; l'horloge de la page est figée 16 s plus tard.
@@ -22,16 +23,9 @@ TEXTE = "rgb(230, 227, 220)"  # --texte
 def ouvrir(ecran: Ecran, *pieces: dict[str, Any], bambu: bool = False) -> None:
     """Ouvre l'Établi sur `pieces`, la première affichée, l'horloge arrêtée à `MAINTENANT` :
     elle n'avance que par `clock.run_for`."""
-    reponses = reponses_par_defaut()
-    reponses["atelier"] = {**atelier("ok", bambu=bambu), "pieces": list(pieces)}
-    reponses["preferences"] = {"derniere_piece": pieces[0]["nom"], "vues_depliees": False}
     ecran.page.clock.install(time=MAINTENANT - datetime.timedelta(minutes=1))
     ecran.page.clock.pause_at(MAINTENANT)
-    ecran.ouvrir(reponses)
-
-
-def emettre(ecran: Ecran, *pieces: dict[str, Any]) -> None:
-    ecran.emettre({**atelier("ok"), "pieces": list(pieces)})
+    banc.ouvrir(ecran, *pieces, bambu=bambu)
 
 
 def champ(ecran: Ecran, nom: str = "PAS") -> Locator:

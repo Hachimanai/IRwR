@@ -91,11 +91,41 @@ def atelier(
     }
 
 
-def piece(cas: str, nom: str | None = None, **champs: Any) -> dict[str, Any]:
+def piece(
+    cas: str, nom: str | None = None, affichage: dict[str, Any] | None = None, **champs: Any
+) -> dict[str, Any]:
     """Une pièce de l'atelier nommée `nom` (sinon `cas`), affichée comme le cas de référence
-    `cas` ; ses cotes sont celles de la source d'`exemple` : PAS = 14.0, TOTAL = 2 * PAS."""
+    `cas` aux champs d'`affichage` près ; ses cotes sont celles de la source d'`exemple` :
+    PAS = 14.0, TOTAL = 2 * PAS."""
     p = atelier(cas)["pieces"][0]
-    return {**p, "nom": nom or cas, **champs}
+    return {**p, "nom": nom or cas, **champs, "affichage": {**p["affichage"], **(affichage or {})}}
+
+
+def ouvrir(
+    ecran: "Ecran",
+    *pieces: str | dict[str, Any],
+    choisie: str | None = None,
+    depliees: bool = False,
+    bambu: bool = False,
+    exports: dict[str, str] | None = None,
+) -> None:
+    """Ouvre l'Établi sur `pieces` (cas de référence ou pièces bâties par `piece`), la pièce
+    `choisie` (sinon la première) affichée ; `exports` : l'export des cas nommés."""
+    faites = [
+        p if isinstance(p, dict) else piece(p, export=(exports or {}).get(p)) for p in pieces
+    ]
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {**atelier(bambu=bambu), "pieces": faites}
+    reponses["preferences"] = {
+        "derniere_piece": choisie or faites[0]["nom"],
+        "vues_depliees": depliees,
+    }
+    ecran.ouvrir(reponses)
+
+
+def emettre(ecran: "Ecran", *pieces: dict[str, Any]) -> None:
+    """Pousse l'événement `affichage` de l'atelier fait de `pieces`."""
+    ecran.emettre({**atelier(), "pieces": list(pieces)})
 
 
 def reponses_par_defaut() -> dict[str, Any]:

@@ -55,7 +55,7 @@ def _raison(erreur: Error) -> str:
     return re.sub(r"\s+", " ", texte).strip()[:LONGUEUR_D_UNE_RAISON]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def navigateur(request: pytest.FixtureRequest) -> Iterator[Browser]:
     """Le premier de `NAVIGATEURS` qui démarre ; sauté, avec les raisons, si aucun ne démarre."""
     raisons: dict[str, str] = {}
