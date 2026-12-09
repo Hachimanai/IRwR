@@ -1,11 +1,11 @@
-//! `affichage()` : seule source de l'écran. Fonction pure qui déduit ce que montre une pièce de
-//! son état lu, de son verrou et de la demande de l'appli dans la file des runs.
+//! `affichage()` : fonction pure, seule source de l'écran, qui tire ce que montre une pièce de
+//! son état, de son verrou et de sa demande dans la file des runs.
 
 use crate::etat::{Ecart, Etat, EtatLu, NomEtat, Verrou, Vues};
 use crate::runs::Demande;
 use serde::Serialize;
 
-/// État montré sur la ligne d'état et dans la liste (tableau 4A, plus l'erreur d'usage).
+/// État montré sur la ligne d'état et dans la liste : ceux de `docs/ide.md`, et l'erreur d'usage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum EtatAffiche {
     #[serde(rename = "jamais")]
@@ -31,7 +31,7 @@ pub enum EtatAffiche {
 }
 
 impl EtatAffiche {
-    /// Symbole et mot de l'état (5A) : jamais la couleur seule.
+    /// Symbole et mot de l'état : jamais la couleur seule.
     fn symbole_et_mot(self) -> (&'static str, &'static str) {
         match self {
             EtatAffiche::Jamais => ("○", "jamais généré"),
@@ -48,7 +48,7 @@ impl EtatAffiche {
     }
 }
 
-/// Marque d'une vue (4A) : au plus une, par priorité en cours > dernier réussi > périmé.
+/// Marque d'une vue : au plus une, par priorité en cours > dernier réussi > périmé.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Marque {
     /// Rien à montrer : la vue se vide.
@@ -235,7 +235,7 @@ fn selon_le_disque(lu: &EtatLu, verrou: Verrou) -> Affichage {
     };
     match etat.etat {
         NomEtat::EnCours if verrou == Verrou::Tenu => en_cours(lu, Some(etat), true),
-        // « en cours » sur disque et verrou libre : le run a été tué (D9).
+        // « en cours » sur disque et verrou libre : le run a été tué.
         NomEtat::EnCours | NomEtat::Interrompu => interrompu(lu),
         NomEtat::Ok | NomEtat::Avertissement if !perimes.is_empty() => {
             let mut affichage = rendu(lu, etat, EtatAffiche::Perime);
@@ -388,7 +388,7 @@ mod tests {
         }
     }
 
-    #[rustfmt::skip] // une ligne par cas, alignée comme le tableau 4A
+    #[rustfmt::skip] // une ligne par cas, alignée en tableau
     fn table() -> Vec<Cas> {
         use EtatAffiche as E;
         use Marque as M;
@@ -397,7 +397,7 @@ mod tests {
         let nette = (M::Nette, M::Nette);
         let p = "pieces/exemple/piece.py";
         vec![
-            // Tableau 4A, une ligne par état.
+            // Une ligne par état montré.
             cas("jamais", "absent", EtatLu::Absent, Libre, None, E::Jamais, (M::Vide, M::Vide), false, None),
             cas("en_cours", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Lance), E::EnCours, grise, true, None),
             cas("en_attente_terminal", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::EnAttente), E::EnAttente, grise, true, Some("terminal")),
@@ -407,7 +407,7 @@ mod tests {
             cas("interrompu", "etats/interrompu.json", lu("interrompu.json", &[]), Libre, None, E::Interrompu, (M::Perime, M::Nette), false, None),
             cas("perime", "etats/ok.json", lu("ok.json", &["commun/jeux.py"]), Libre, None, E::Perime, (M::Perime, M::Perime), false, Some("jeux.py")),
             cas("illisible", "etats/ok.json sans fin", sans_fin(), Libre, None, E::Illisible, nette, false, Some("champ manquant : fin")),
-            // Remplacé, Arrêter, externe (D21), verrou libre (D9), version inconnue.
+            // Remplacé, Arrêter, externe, verrou libre, version inconnue.
             cas("remplace", "etats/interrompu.json", lu("interrompu.json", &[]), Libre, Some(Demande::Relance), E::EnCours, grise, true, None),
             cas("remplace_pendant_l_arret", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Relance), E::EnCours, grise, true, None),
             cas("arrete", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Arrete), E::Interrompu, (M::Perime, M::Nette), false, None),
@@ -451,7 +451,7 @@ mod tests {
         let lance = affichage(&en_cours, Verrou::Tenu, Some(Demande::Lance));
         assert!(!lance.externe);
         assert_eq!(lance.chrono, externe.chrono);
-        // Un run remplacé repart de zéro : l'ancien début ne compte plus (8A).
+        // Un run remplacé repart de zéro : l'ancien début ne compte plus.
         let remplace = affichage(&en_cours, Verrou::Tenu, Some(Demande::Relance));
         assert_eq!(remplace.chrono, None);
         let avant_l_etat = affichage(&lu("ok.json", &[]), Verrou::Libre, Some(Demande::Lance));

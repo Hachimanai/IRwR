@@ -138,8 +138,8 @@ pub fn valider(sortie: &Path, nom: &str, relatif: &str) -> Result<PathBuf, Refus
     Ok(chemin)
 }
 
-/// Lance Bambu Studio sur `fichier`, sans shell, détaché dans son propre groupe : il survit à
-/// l'appli et à un Ctrl+C dans son terminal. Un fil récolte le processus à sa sortie.
+/// Lance Bambu Studio sur `fichier`, sans shell, dans son propre groupe : il survit à l'appli et
+/// à un Ctrl+C. Un fil le récolte à sa sortie.
 pub fn lancer(lanceur: &Lanceur, fichier: &Path) -> Result<(), RefusBambu> {
     let mut enfant = Command::new(&lanceur.programme)
         .args(&lanceur.arguments)

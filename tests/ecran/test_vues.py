@@ -1,5 +1,5 @@
-"""Vue 3D et vues PNG : caméra de départ tirée de l'état, gardée au rechargement, remise au
-départ au changement de pièce, « recadrer », repli WebGL, « +6 vues » et vue en grand."""
+"""Vue 3D et vues PNG : caméra de départ tirée de l'état, « recadrer »,
+repli WebGL, mémoire des rendus, « +6 vues » et vue en grand."""
 
 import io
 import math
@@ -278,7 +278,7 @@ def test_le_retour_a_la_3d_par_son_bouton_et_par_un_changement_de_piece(ecran: E
     expect(grand).to_be_visible()
     page.get_by_role("button", name="autre périmé").click()
     expect(grand).to_be_hidden()
-    # Échap sans vue en grand est laissé aux autres usages (L10) : rien ne le consomme.
+    # Échap sans vue en grand est laissé aux autres usages : rien ne le consomme.
     consomme = page.evaluate(
         """() => {
       const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });

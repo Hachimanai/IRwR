@@ -1,5 +1,5 @@
-"""Établi : chaque état du tableau 4A et chaque cas du tableau 7A, les mises en page de 14A, le
-contraste par état et le texte non fiable, sur les sorties de référence d'`affichage()`."""
+"""Établi : chaque état, les replis de la zone 3D, les mises en page, le contraste et le texte non
+fiable, sur les sorties de référence d'`affichage()`."""
 
 import datetime
 import re
@@ -27,9 +27,9 @@ from playwright.sync_api import expect
 # Fin du run dans les états d'exemple, plus 12 s : « il y a 12 s ».
 MAINTENANT = datetime.datetime.fromisoformat("2026-12-08T16:30:16+01:00")
 DERNIER_REUSSI = "dernier rendu réussi, pas la version actuelle"
-# La zone 3D et les 4 vues PNG de premier rang, celles que le tableau 4A grise.
+# La zone 3D et les 4 vues PNG de premier rang, celles qu'un run grise.
 GRISES = ".contenu-3d.grise, .vignette:not([data-secondaire]) img.grise"
-SEUIL_DE_CONTRASTE = 6.0  # DESIGN.md, 12A
+SEUIL_DE_CONTRASTE = 6.0  # DESIGN.md
 
 
 def ouvrir(ecran: Ecran, *cas: str | dict[str, Any], choisie: str | None = None, **options: Any) -> None:
@@ -44,11 +44,11 @@ def bandeau(ecran: Ecran, region: str) -> str | None:
     return element.inner_text() if element.is_visible() else None
 
 
-# Tableau 4A, une ligne par état, depuis un démarrage à froid : ligne d'état, marque et bandeau
+# Une ligne par état, depuis un démarrage à froid : ligne d'état, marque et bandeau
 # de la 3D, marque et bandeau des PNG, message de la zone 3D.
-TABLEAU_4A = {
+ETATS = {
     "jamais": ("○ jamais généré", "vide", None, "vide", None, "jamais générée"),
-    # Le chrono du run, parti à 16:30:00 (DT4).
+    # Le chrono du run, parti à 16:30:00.
     "en_cours": ("↻ en cours · 0:16", "en cours", "en cours", "en cours", "en cours", None),
     "en_attente_terminal": (
         "… en attente · terminal",
@@ -95,9 +95,9 @@ TABLEAU_4A = {
 }
 
 
-@pytest.mark.parametrize("cas", TABLEAU_4A)
+@pytest.mark.parametrize("cas", ETATS)
 def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
-    attendu_ligne, marque_3d, bandeau_3d, marque_png, bandeau_png, message = TABLEAU_4A[cas]
+    attendu_ligne, marque_3d, bandeau_3d, marque_png, bandeau_png, message = ETATS[cas]
     ouvrir(ecran, cas)
     page = ecran.page
     assert ligne(ecran) == attendu_ligne
@@ -109,11 +109,11 @@ def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
     assert (texte_3d.inner_text() if texte_3d.is_visible() else None) == message
     grises = page.locator(GRISES)
     assert grises.count() == (5 if marque_3d == "en cours" else 0)
-    # Vide : la zone 3D propose Générer (4A), et aucune vue n'est montrée.
+    # Vide : la zone 3D propose Générer, et aucune vue n'est montrée.
     expect(page.locator(".generer-3d")).to_be_visible(visible=cas == "jamais")
     images = page.locator(".vignette img:visible")
     assert images.count() == (4 if AFFICHAGES[cas]["pngs"] else 0)
-    # Symbole de la liste (5A), mot en infobulle et pour le lecteur d'écran.
+    # Symbole de la liste, mot en infobulle et pour le lecteur d'écran.
     bouton = page.locator(".ligne-piece").first
     assert bouton.locator(".symbole").inner_text() == AFFICHAGES[cas]["symbole"]
     expect(bouton).to_have_attribute("title", f"{cas} · {AFFICHAGES[cas]['mot']}")
@@ -176,7 +176,7 @@ def test_l_evenement_l_emporte_et_le_premier_recu_est_trace(ecran: Ecran) -> Non
     ecran.emettre(atelier("ok", "echec"))
     expect(ecran.page.locator(".ligne-piece").first).to_have_attribute("data-nom", "ok")
     assert ecran.appels("tracer_ecran") == [{"etape": "ecoute"}, {"etape": "recu"}]
-    # La pièce affichée ne suit pas l'ordre de la liste (10A).
+    # La pièce affichée ne suit pas l'ordre de la liste.
     assert ecran.page.locator("#nom-piece").inner_text() == "ok"
 
 
@@ -206,10 +206,10 @@ def test_une_piece_notee_disparue_ouvre_la_premiere(ecran: Ecran) -> None:
     assert ecran.page.locator("#nom-piece").inner_text() == "ok"
 
 
-# Tableau 7A, une ligne par cas.
+# Cas de repli de la zone 3D et des boutons, un test par cas.
 
 
-def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
+def test_repli_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
     ecran.page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
     ouvrir(ecran, "ok")
     page = ecran.page
@@ -233,14 +233,14 @@ def test_7a_webgl_indisponible_montre_l_iso_png(ecran: Ecran) -> None:
     expect(page.locator(".contenu-3d")).to_have_class(re.compile(r"\bgrise\b"))
 
 
-def test_7a_stl_absent_au_redemarrage(ecran: Ecran) -> None:
+def test_repli_stl_absent_au_redemarrage(ecran: Ecran) -> None:
     ouvrir(ecran, "echec")
     assert ecran.page.locator(".texte-3d").inner_text() == "pas de STL : régénérer"
     expect(ecran.page.locator("#zone-3d")).to_have_attribute("data-stl", "")
     assert bandeau(ecran, "#zone-3d") is None
 
 
-def test_7a_generer_pendant_un_run_relance(ecran: Ecran) -> None:
+def test_repli_generer_pendant_un_run_relance(ecran: Ecran) -> None:
     ouvrir(ecran, "en_cours")
     bouton = ecran.page.get_by_role("button", name="Relancer")
     expect(bouton).to_be_enabled()
@@ -248,14 +248,14 @@ def test_7a_generer_pendant_un_run_relance(ecran: Ecran) -> None:
     assert ecran.appels("generer") == [{"nom": "en_cours"}]
 
 
-def test_7a_bambu_studio_absent(ecran: Ecran) -> None:
+def test_repli_bambu_studio_absent(ecran: Ecran) -> None:
     ouvrir(ecran, "ok", bambu=False, exports={"ok": "exemple/exemple.step"})
     bouton = ecran.page.get_by_role("button", name="Bambu Studio")
     expect(bouton).to_be_disabled()
     expect(bouton).to_have_attribute("title", "Bambu Studio introuvable")
 
 
-def test_7a_bambu_studio_sur_une_piece_en_echec(ecran: Ecran) -> None:
+def test_repli_bambu_studio_sur_une_piece_en_echec(ecran: Ecran) -> None:
     ouvrir(ecran, "echec", bambu=True)
     bouton = ecran.page.get_by_role("button", name="Bambu Studio")
     expect(bouton).to_be_disabled()
@@ -280,7 +280,7 @@ def test_bambu_studio_ouvre_l_export_de_la_piece(ecran: Ecran) -> None:
     assert ecran.appels("ouvrir_bambu") == [{"nom": "ok"}]
 
 
-def test_7a_nouvelle_piece_copie_la_commande_deux_secondes(ecran: Ecran) -> None:
+def test_repli_nouvelle_piece_copie_la_commande_deux_secondes(ecran: Ecran) -> None:
     ecran.page.context.grant_permissions(
         ["clipboard-read", "clipboard-write"], origin=ecran.serveur
     )
@@ -307,7 +307,7 @@ def test_une_copie_refusee_s_affiche_sans_copie_annoncee(ecran: Ecran) -> None:
     expect(ecran.page.locator("#nouvelle")).to_have_text("+ Nouvelle pièce")
 
 
-# Mises en page de 14A.
+# Mises en page, de la plus grande fenêtre à la plus petite.
 
 
 @pytest.mark.parametrize(("largeur", "hauteur"), [(1440, 540), (1100, 480)])
@@ -439,10 +439,10 @@ def test_le_calcul_de_contraste_retrouve_design_md() -> None:
     assert contraste("rgb(0, 0, 0)", "rgb(255, 255, 255)") == pytest.approx(21.0)
 
 
-@pytest.mark.parametrize("cas", [*TABLEAU_4A, "erreur_usage"])
+@pytest.mark.parametrize("cas", [*ETATS, "erreur_usage"])
 def test_chaque_etat_atteint_six_contre_un(ecran: Ecran, cas: str) -> None:
     lancement = piece(cas, lancement="uv introuvable")
-    autres = [piece(c) for c in TABLEAU_4A if c != cas]
+    autres = [piece(c) for c in ETATS if c != cas]
     reponses = reponses_par_defaut()
     reponses["atelier"] = {**atelier("ok"), "pieces": [lancement, *autres]}
     reponses["preferences"] = {"derniere_piece": cas, "vues_depliees": False}

@@ -23,7 +23,7 @@ pub struct Preferences {
 }
 
 /// Les préférences de `fichier` ; absent, les défauts ; illisible (pas un fichier régulier, trop
-/// gros, JSON faux), les défauts tracés. Ouvert sans attente : un tube nommé ne fige rien.
+/// gros, JSON faux), les défauts tracés. Ouvert sans attente.
 pub fn lire(fichier: &Path) -> Preferences {
     match lire_le_texte(fichier).and_then(|texte| {
         serde_json::from_slice(&texte).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))
@@ -89,8 +89,8 @@ pub fn ecrire(fichier: &Path, preferences: &Preferences) -> io::Result<()> {
     ecrit
 }
 
-/// Ce que l'écran rouvre : la dernière pièce si elle est encore dans l'inventaire, sinon la
-/// pièce dont la source a été modifiée le plus récemment (égalité : la première par nom).
+/// Ce que l'écran rouvre : la dernière pièce si elle est dans l'inventaire, sinon celle à la
+/// source modifiée le plus récemment (égalité : la première par nom).
 pub fn a_ouvrir(lues: Preferences, racine: &Path, pieces: &[Piece]) -> Preferences {
     let presente = lues
         .derniere_piece
@@ -327,8 +327,8 @@ mod tests {
         fs::remove_dir_all(racine).unwrap();
     }
 
-    /// Réponses de référence de la commande `preferences`, calculées par `lire` et `a_ouvrir` sur un
-    /// dépôt dont les pièces portent les noms des cas d'affichage du banc ; `ok` est la plus récente.
+    /// Réponses de référence de `preferences`, par `lire` et `a_ouvrir`, sur un dépôt aux pièces
+    /// nommées comme les cas du banc ; `ok` est la plus récente.
     #[test]
     fn les_sorties_de_reference_des_preferences() {
         let racine = dossier_jetable("prefs-reference");

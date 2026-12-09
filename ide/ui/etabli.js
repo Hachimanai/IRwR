@@ -5,13 +5,13 @@ import * as vue3d from "./vue3d.js";
 
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
 const COPIE = "/nouvelle-piece";
-// Durée de « copié ✓ » sur le bouton (7A), en ms.
+// Durée de « copié ✓ » sur le bouton, en ms.
 const DUREE_COPIE = 2000;
-// Hauteur de fenêtre, en px, sous laquelle la trace d'un ÉCHEC reste repliée (14A).
+// Hauteur de fenêtre, en px, sous laquelle la trace d'un ÉCHEC reste repliée.
 const HAUTEUR_TRACE = 520;
 // Caractères gardés de la fin de out/<nom>.log.
 const FIN_DU_JOURNAL = 65536;
-// Durée du ✓ à droite d'un champ de cote après une écriture réussie (17A), en ms.
+// Durée du ✓ à droite d'un champ de cote après une écriture réussie, en ms.
 const DUREE_COCHE = 1000;
 // Pause après le dernier pas de ↑↓ avant de noter la pièce affichée, en ms.
 const DELAI_DE_NOTE = 300;
@@ -25,7 +25,7 @@ const ecran = {
   atelier: null,
   choisie: null,
   depliees: false,
-  // Vue PNG ouverte en grand à la place de la 3D, par son nom (19A).
+  // Vue PNG ouverte en grand à la place de la 3D, par son nom.
   grande: null,
   // Adresse d'un STL que la vue 3D n'a pas pu lire.
   stlIllisible: null,
@@ -63,7 +63,7 @@ function sonderWebgl() {
   }
 }
 
-// Vue 3D branchée dans sa zone ; faux sans WebGL : l'iso PNG la remplace (7A).
+// Vue 3D branchée dans sa zone ; faux sans WebGL : l'iso PNG la remplace.
 const webgl = sonderWebgl() && vue3d.brancher(document.querySelector(".contenu-3d"));
 
 function piece() {
@@ -325,8 +325,8 @@ function dessinerEnGrand(p) {
   return Boolean(adresse);
 }
 
-// Zone 3D : le STL de la pièce, sa marque et ses messages. Sans WebGL, l'iso PNG la remplace,
-// avec la marque et le bandeau des vues PNG, comme une vue ouverte en grand.
+// Zone 3D : le STL de la pièce, sa marque et ses messages ; sans WebGL, l'iso PNG la remplace,
+// marquée comme une vue PNG en grand.
 function dessinerVue3d(p) {
   const zone = $("zone-3d");
   const a = p?.affichage;
@@ -459,7 +459,7 @@ function lireJournal() {
     );
 }
 
-// Champ d'une cote littérale : écrit à Entrée ou à la sortie du champ (D11), remis par Échap.
+// Champ d'une cote littérale : écrit à Entrée ou à la sortie du champ, remis par Échap.
 function champDeCote(rang) {
   const nom = document.createElement("dt");
   const etiquette = document.createElement("label");
@@ -521,9 +521,8 @@ function saisiesEnCours(liste) {
   return saisies;
 }
 
-// Les cotes restent en place tant que la pièce et ses constantes ne changent pas : une saisie
-// en cours n'est jamais réécrite par un événement. Une liste refaite pour la même pièce (lignes
-// décalées par une autre écriture) garde les saisies en cours.
+// Les cotes restent en place tant que la pièce et ses constantes ne changent pas ; une liste
+// refaite pour la même pièce garde les saisies en cours.
 function dessinerCotes(p) {
   const liste = $("cotes");
   if (!p?.cotes) {
@@ -553,7 +552,7 @@ function dessinerCotes(p) {
     texte(etiquette, cote.nom);
     const champ = valeurs[rang].querySelector(".champ-cote");
     if (!champ) {
-      // Constante calculée : son expression, en gris et en infobulle, non éditable (17A).
+      // Constante calculée : son expression, en gris et en infobulle, non éditable.
       texte(valeurs[rang], cote.texte);
       valeurs[rang].title = cote.texte;
       continue;
@@ -599,7 +598,7 @@ function poserRetour(retour, message, coche = false) {
   retour.minuterie = setTimeout(() => retour.replaceChildren(), DUREE_COCHE);
 }
 
-// Remet la valeur du fichier, sans rien écrire (17A).
+// Remet la valeur du fichier, sans rien écrire.
 function remettre(champ) {
   champ.depart = null;
   champ.value = champ.cote.texte;
@@ -607,10 +606,8 @@ function remettre(champ) {
   poserRetour(champ.nextElementSibling, "");
 }
 
-// Écrit la saisie d'un champ ; la relance vient de la surveillance du cœur (E1), l'état ↻ de
-// l'événement qui suit. Une saisie refusée ne repart pas d'elle-même à la sortie du champ
-// (`sortie`), seulement par Entrée ou une nouvelle frappe. Rend la promesse de l'écriture
-// (« écrite », « inchangée », ou null si refusée ou reprise), ou null si rien ne part.
+// Écrit la saisie d'un champ ; la surveillance relance. Une saisie refusée repart par Entrée ou
+// une frappe, pas à la sortie. Rend la promesse de l'écriture, ou null.
 function ecrireCote(champ, sortie = false) {
   const depart = champ.depart;
   if (!depart) return null;
@@ -692,7 +689,7 @@ function ecrireCote(champ, sortie = false) {
   return champ.ecriture;
 }
 
-// Générer une fois l'écriture `ecriture` faite : une cote écrite relance déjà le rendu (E1),
+// Générer une fois l'écriture `ecriture` faite : une cote écrite relance déjà le rendu,
 // une cote inchangée non ; une saisie refusée ou reprise reste à l'écran sans run.
 function genererApres(ecriture) {
   const nom = piece()?.nom;
@@ -705,7 +702,7 @@ function genererApres(ecriture) {
   });
 }
 
-// Ouvre une vue PNG en grand à la place de la 3D, à sa taille réelle (19A).
+// Ouvre une vue PNG en grand à la place de la 3D, à sa taille réelle.
 function ouvrirEnGrand(vue) {
   ecran.grande = vue;
   dessinerPiece();
@@ -754,7 +751,7 @@ function voisine(bouton, pas) {
   suivant.focus();
 }
 
-// Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus (15A, 17A, 19A, D24).
+// Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus.
 function clavier(evenement) {
   const cible = document.activeElement;
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
@@ -785,8 +782,8 @@ function clavier(evenement) {
   evenement.preventDefault();
 }
 
-// Générer à la souris : si le clic quitte un champ de cote dont la sortie écrit la cote, un seul
-// run, comme Ctrl+Entrée. Le second clic d'un double-clic ne relance pas.
+// Générer à la souris : un clic qui quitte un champ de cote modifié écrit la cote, et un seul run
+// part, comme Ctrl+Entrée ; un double-clic ne relance pas.
 function brancherGenerer(bouton) {
   bouton.addEventListener("mousedown", () => {
     ecran.ecritureALaSortie = null;

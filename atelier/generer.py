@@ -1,11 +1,5 @@
-"""`uv run generer <nom>` : contrôle une pièce, la rend en PNG, l'exporte.
-
-Deux filières, selon le fichier du dossier `pieces/<nom>/` : `piece.py` (build123d, export STEP
-et STL) ou `scene.py` (Blender, export STL et .blend). Sans nom : menu de sélection dans un
-terminal, liste des pièces sinon.
-
-Contrat avec l'IDE (`docs/generer.md`) : verrou `out/<nom>.lock`, état `out/<nom>.json`,
-sortie recopiée dans `out/<nom>.log`.
+"""`uv run generer <nom>` : contrôle une pièce (`piece.py` build123d ou `scene.py` Blender), la
+rend en PNG, l'exporte. Sans nom : menu de sélection. Contrat avec l'IDE : `docs/generer.md`.
 """
 
 import fcntl
@@ -71,11 +65,8 @@ DELAI_ECHAP = 0.1  # secondes
 
 
 def _preparer(disponibles: list[str]):
-    """Le menu de questionary, corrigé : ce qui ne désigne aucune pièce ne peut pas en valider une.
-
-    Tel quel, il garde la liste entière sous un filtre sans résultat, ignore les lettres
-    accentuées et les collages, et Entrée rend alors la pièce pointée.
-    """
+    """Le menu de questionary, corrigé : sous un filtre sans résultat, avec une lettre accentuée
+    ou un collage, Entrée ne valide aucune pièce."""
     question = questionary.select("Pièce à générer", choices=disponibles, use_search_filter=True, use_jk_keys=False)
     menu = next(c for c in question.application.layout.find_all_controls() if isinstance(c, InquirerControl))
     touches = question.application.key_bindings

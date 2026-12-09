@@ -76,9 +76,8 @@ TRACE = "generer : trace du run\n".encode()
 def atelier(
     *cas: str, bambu: bool = False, exports: dict[str, str] | None = None
 ) -> dict[str, Any]:
-    """Réponse de la commande `atelier` : l'enveloppe de référence, une pièce par cas d'affichage,
-    nommée comme lui, sur le modèle de la première pièce de l'enveloppe ; `exports` donne
-    l'export des pièces que Bambu Studio peut ouvrir."""
+    """Réponse de `atelier` : l'enveloppe de référence, une pièce par cas d'affichage nommée comme
+    lui ; `exports` : l'export de chaque pièce que Bambu Studio peut ouvrir."""
     modele = ENVELOPPE["pieces"][0]
     exports = exports or {}
     return {
@@ -94,9 +93,8 @@ def atelier(
 def piece(
     cas: str, nom: str | None = None, affichage: dict[str, Any] | None = None, **champs: Any
 ) -> dict[str, Any]:
-    """Une pièce de l'atelier nommée `nom` (sinon `cas`), affichée comme le cas de référence
-    `cas` aux champs d'`affichage` près ; ses cotes sont celles de la source d'`exemple` :
-    PAS = 14.0, TOTAL = 2 * PAS."""
+    """Une pièce nommée `nom` (sinon `cas`), affichée comme le cas `cas` aux champs d'`affichage`
+    près ; ses cotes : PAS = 14.0, TOTAL = 2 * PAS."""
     p = atelier(cas)["pieces"][0]
     return {**p, "nom": nom or cas, **champs, "affichage": {**p["affichage"], **(affichage or {})}}
 
@@ -151,8 +149,8 @@ class Ecran:
     serveur: str
     distantes: list[str] = field(default_factory=list)
     erreurs: list[str] = field(default_factory=list)
-    # Fichiers de out/ servis par le protocole asset, par chemin relatif à `out/` (None : effacé,
-    # 404) ; à défaut, un pixel pour un PNG, le pavé pour un STL et une trace pour un .log.
+    # Fichiers de out/ servis au protocole asset (None : 404) ; à défaut, un
+    # pixel pour un PNG, le pavé pour un STL, une trace pour un .log.
     sortie: dict[str, bytes | None] = field(default_factory=dict)
 
     def lire(self, relatif: str) -> bytes | None:

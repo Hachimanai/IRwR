@@ -1,10 +1,10 @@
-// Vue 3D du STL d'une pièce : Z vers le haut, plateau à Z = 0 en carrés de 10 mm, caméra
-// orthographique comme les vues PNG, rendue seulement quand quelque chose change.
+// Vue 3D du STL : Z vers le haut, plateau à Z = 0 en carrés de 10 mm, caméra orthographique
+// comme les PNG, rendue seulement sur changement.
 import * as THREE from "./three/three.module.js";
 import { OrbitControls } from "./three/OrbitControls.js";
 import { STLLoader } from "./three/STLLoader.js";
 
-// Côté d'un carré du plateau, en mm (18A).
+// Côté d'un carré du plateau, en mm.
 const CARREAU = 10;
 // Carrés de plateau ajoutés de chaque côté de l'emprise de la pièce.
 const DEBORD = 2;
@@ -76,8 +76,8 @@ function controler(haut) {
   vue.controles.addEventListener("change", rendre);
 }
 
-// Recule la caméra sur sa direction de regard et règle ses plans de coupe : la pièce et le
-// plateau tiennent entre eux, où que soit la cible. En orthographique, l'image n'en change pas.
+// Recule la caméra sur son axe et règle ses plans de coupe : pièce et plateau tiennent entre eux,
+// où que soit la cible ; l'image orthographique n'en change pas.
 function eloigner() {
   const centre = vue.boite.getCenter(new THREE.Vector3());
   const rayon = vue.boite.getSize(new THREE.Vector3()).length() / 2;
@@ -242,9 +242,8 @@ export function brancher(conteneur) {
   return true;
 }
 
-// Montre le STL à `adresse` pour la pièce `piece`, avec `iso` = [direction, haut] de départ.
-// Même pièce : la caméra reste où l'utilisateur l'a mise. Autre pièce : retour au départ.
-// `quandLu` reçoit null quand le STL est posé, l'erreur quand il est illisible.
+// Montre le STL `adresse` de `piece`, `iso` = [direction, haut] de départ ; même pièce, la caméra
+// reste. `quandLu` reçoit null une fois posé, sinon l'erreur.
 export function montrer(piece, adresse, iso, quandLu) {
   if (!vue.rendu) return;
   if (piece !== vue.piece) {

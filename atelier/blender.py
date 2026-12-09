@@ -1,8 +1,5 @@
-"""Filière Blender : lance Blender en arrière-plan sur une `scene.py` et rend sa réponse.
-
-Blender garde son propre Python (le `bpy` de PyPI ne suit pas la version du dépôt) : il tourne
-en sous-processus et répond par un fichier JSON écrit par `atelier/blender_scene.py`.
-"""
+"""Filière Blender : lance Blender en arrière-plan sur une `scene.py` et lit sa réponse JSON,
+écrite par `atelier/blender_scene.py` ; Blender garde son propre Python."""
 
 import json
 import os

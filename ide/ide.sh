@@ -1,7 +1,6 @@
 #!/bin/sh
-# Construit l'IDE de l'atelier, lance ses tests, puis l'ouvre.
-# Usage : sh ide/ide.sh          construit, cargo test, puis lance l'appli
-#         sh ide/ide.sh --test   construit, cargo test, cargo fmt --check, cargo clippy ; sans lancer
+# Construit l'IDE de l'atelier, le teste, puis l'ouvre.
+# sh ide/ide.sh : build, cargo test, l'appli ; --test : build, test, fmt, clippy, sans l'appli.
 set -eu
 
 cd "$(dirname "$0")"

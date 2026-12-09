@@ -1,6 +1,5 @@
-//! Les cotes d'une pièce : constantes `NOM = …` de la tête de `piece.py` ou `scene.py`, avant le
-//! premier `def`, `class` ou décorateur de niveau module. Seul un nombre écrit sur une ligne se
-//! réécrit, et seulement si le fichier n'a pas changé depuis sa lecture.
+//! Les cotes d'une pièce : constantes `NOM = …` en tête de sa source, avant le premier `def`,
+//! `class` ou décorateur ; réécrites si le fichier n'a pas changé.
 
 use crate::etat::empreinte;
 use crate::inventaire::FICHIERS;
@@ -110,8 +109,8 @@ struct Trouvee {
     nombre: Option<Range<usize>>,
 }
 
-/// Une instruction qui commence en colonne 0 : son code, sans le commentaire final ; `suite`
-/// si elle tient sur plusieurs lignes ou qu'un `;` la clôt : elle n'est alors pas éditable.
+/// Une instruction en colonne 0 : son code, sans commentaire final ; `suite` si elle tient sur
+/// plusieurs lignes ou qu'un `;` la clôt, et n'est alors pas éditable.
 struct Instruction {
     debut: usize,
     fin: usize,
@@ -326,9 +325,8 @@ fn gabarit(octets: &[u8], debut: usize) -> bool {
         && prefixe.iter().any(|o| b"fFtT".contains(o))
 }
 
-/// Position juste après la chaîne qui commence en `debut` (guillemet simple ou triple). Une
-/// chaîne simple s'arrête aussi à la fin de la ligne ; `\` saute le caractère ou la fin de ligne
-/// qui suit ; dans une f-string, un champ `{…}` peut contenir d'autres chaînes.
+/// Position après la chaîne ouverte en `debut`, simple ou triple : une simple s'arrête en fin de
+/// ligne ; `\` saute le caractère suivant ; une f-string imbrique des chaînes.
 fn fin_de_chaine(octets: &[u8], debut: usize, niveau: usize) -> usize {
     let guillemet = octets[debut];
     let triple = [guillemet; 3];
@@ -435,8 +433,8 @@ const SAISIE_MAX: usize = 40;
 /// `f64` ne garde plus chaque unité.
 const ENTIER_EXACT: f64 = 1e15;
 
-/// La saisie (virgule ou point, sans `_`), réécrite au format de `original` : `14.0` → `15.0`,
-/// `14` → `15`, `7` → `7.5`. `None` si elle n'est pas un nombre décimal fini.
+/// La saisie (virgule ou point, sans `_`) au format d'`original` : `14.0` → `15.0`, `14` → `15`,
+/// `7` → `7.5` ; `None` hors d'un décimal fini.
 fn ecrire_nombre(saisie: &str, original: &str) -> Option<String> {
     let texte = saisie.trim().replacen(',', ".", 1);
     if texte.len() > SAISIE_MAX || texte.contains('_') || !nombre_python(&texte) {
@@ -547,8 +545,8 @@ pub fn lire(racine: &Path, nom: &str) -> Option<Lecture> {
     })
 }
 
-/// Écrit la cote demandée dans la source de `nom` si le fichier est encore celui de la demande :
-/// fichier temporaire caché du même dossier, relecture, puis renommage. `nom` est déjà validé.
+/// Écrit la cote dans la source de `nom` si elle est encore celle de la demande : temporaire
+/// caché du même dossier, relecture, renommage. `nom` est déjà validé.
 pub fn ecrire(racine: &Path, nom: &str, demande: &Demande) -> Result<Retour, RefusDeCote> {
     let (chemin, fichier) = source_de(racine, nom)?;
     let octets = fs::read(&chemin)?;

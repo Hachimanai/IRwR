@@ -1,6 +1,5 @@
-//! Runs de l'appli sur un faux `generer` (D10, D15, D21) : il prend le verrou, écrit l'état
-//! « en cours » avec son groupe, lance un petit-fils qui ignore SIGTERM, puis attend
-//! `synchro/<nom>.suite`. Un dernier test arrête un vrai run Blender, sauté si Blender manque.
+//! Runs sur un faux `generer` : verrou, état « en cours » avec son groupe, petit-fils sourd à
+//! SIGTERM, puis attente de `synchro/<nom>.suite`. Le dernier test arrête un vrai Blender.
 
 use ide::affichage::{EtatAffiche, affichage};
 use ide::etat::{self, EtatLu, NomEtat, Verrou};
@@ -196,7 +195,7 @@ fn l_ordre_suit_la_derniere_version_sans_jamais_afficher_interrompu() {
         assert_ne!(
             vu,
             EtatAffiche::Interrompu,
-            "8A : un run remplacé s'affiche en cours"
+            "un run remplacé s'affiche en cours"
         );
         if vus.last() != Some(&vu) {
             vus.push(vu);
@@ -272,7 +271,7 @@ fn generer_pendant_un_run_l_annule_et_le_relance_une_seule_fois() {
         assert_ne!(
             affiche(&racine, runs, "exemple"),
             EtatAffiche::Interrompu,
-            "8A : un run relancé s'affiche en cours"
+            "un run relancé s'affiche en cours"
         );
     };
     runs.demander("exemple", Declencheur::Bouton, Instant::now());
@@ -418,7 +417,7 @@ fn une_piece_qui_avale_le_signal_n_est_arretee_que_par_sigkill() {
     assert!(arret.elapsed() >= ESCALADE);
     assert_eq!(fins[0].issue, Issue::Signal(libc::SIGKILL));
     attendre(|| membres(pid).is_empty(), "groupe vidé");
-    // Tué sans rien écrire : « en cours » au verrou libre, affiché interrompu (D9).
+    // Tué sans rien écrire : « en cours » au verrou libre, affiché interrompu.
     assert_eq!(etat_ecrit(&racine, "exemple").etat, NomEtat::EnCours);
     assert_eq!(affiche(&racine, &runs, "exemple"), EtatAffiche::Interrompu);
     fs::remove_dir_all(racine).unwrap();

@@ -19,8 +19,8 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "core:event:allow-unlisten",
 ];
 
-/// Sources qu'une directive de la CSP peut nommer : aucune origine distante. `ipc:` est le
-/// protocole local de l'IPC de Tauri ; sans lui, chaque `invoke` passe par le repli `postMessage`.
+/// Sources qu'une directive de la CSP peut nommer : aucune origine distante ; `ipc:`, l'IPC locale
+/// de Tauri, évite le repli `postMessage`.
 const SOURCES_ADMISES: &[&str] = &["'self'", "'none'", "ipc:"];
 
 /// Protocole asset (PNG et STL de `out/`) : `asset:` sous Linux, `http://asset.localhost`

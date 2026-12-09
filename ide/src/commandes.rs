@@ -1,7 +1,6 @@
-//! Colle Tauri : les commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`,
-//! `noter_preferences`, `ouvrir_bambu` et `tracer_ecran`, l'événement `affichage` poussé à chaque
-//! changement, la portée du protocole asset, limitée à `<racine>/out/`, et les fils de la
-//! surveillance et des runs.
+//! Colle Tauri : les commandes de `COMMANDES`, l'événement `affichage` poussé à chaque
+//! changement, la portée du protocole asset (`<racine>/out/`), les fils de surveillance et des
+//! runs.
 
 use ide::affichage::{Affichage, EtatAffiche, affichage};
 use ide::bambu::{self, Lanceur, RefusBambu};
@@ -39,8 +38,8 @@ pub struct PieceAffichee {
     pub export: Option<String>,
 }
 
-/// Tout ce que l'écran montre ; `sortie` est le chemin absolu de `out/`, base des fichiers
-/// servis par le protocole asset ; `bambu` dit si Bambu Studio a été trouvé au démarrage.
+/// Tout ce que l'écran montre ; `sortie` : chemin absolu de `out/`, base du protocole asset ;
+/// `bambu` : Bambu Studio trouvé.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Atelier {
     pub sortie: String,
@@ -186,7 +185,7 @@ pub fn atelier(ecran: State<'_, Mutex<Ecran>>) -> Atelier {
 }
 
 /// Générer : un run de la pièce, lancé par le fil des runs. Pendant un run de l'appli, rien de
-/// plus ; derrière un run d'un terminal, un seul en attente.
+/// plus ; derrière un run de terminal, un seul attend.
 #[tauri::command]
 pub fn generer(
     runs: State<'_, Mutex<Runs>>,
@@ -201,7 +200,7 @@ pub fn generer(
     Ok(())
 }
 
-/// Arrêter : le run de l'appli, ou celui d'un terminal que la garde de D21 admet.
+/// Arrêter : le run de l'appli, ou celui d'un terminal qu'admet la garde `groupe_a_signaler`.
 #[tauri::command]
 pub fn arreter(
     runs: State<'_, Mutex<Runs>>,
@@ -327,9 +326,9 @@ pub fn tracer_ecran<R: Runtime>(
     }
 }
 
-/// Ouvre `out/` au protocole asset, lance la surveillance du dépôt, prend l'instantané des
-/// sources (ouvrir l'appli ne relance rien), puis pose l'écran : un changement survenu pendant la
-/// première lecture reste vu.
+/// Ouvre `out/` au protocole asset, lance la surveillance, prend l'instantané des sources
+/// (l'ouverture ne relance rien), puis pose l'écran, sans perdre un changement de la première
+/// lecture.
 pub fn preparer<R: Runtime>(
     app: &AppHandle<R>,
     racine: &Path,
@@ -423,9 +422,8 @@ fn en_repli(veille: Option<&Surveillance>) -> bool {
     veille.is_none_or(|surveillance| !surveillance.complete())
 }
 
-/// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue ;
-/// en repli, toutes les 2 s. Une source changée demande les runs qu'elle touche ; un état écrit
-/// met à jour les dépendances relevées de sa pièce.
+/// Relit l'atelier à chaque lot d'événements, toutes les 2 s si un run est en vue ou en repli ;
+/// une source changée demande ses runs.
 fn veiller<R: Runtime>(
     app: &AppHandle<R>,
     mut veille: Option<(Surveillance, Receiver<BTreeSet<Cible>>)>,
@@ -486,11 +484,12 @@ fn veiller<R: Runtime>(
     }
 }
 
-/// Relit l'atelier et pousse l'événement s'il a changé. L'écran reste verrouillé de la lecture de la file à l'envoi : deux fils ne publient pas un
-/// atelier plus ancien après un plus récent. Ordre des verrous : `Ecran`, puis `Runs`.
+/// Relit l'atelier et pousse l'événement s'il a changé, sous le verrou `Ecran` de la lecture de
+/// la file à l'envoi : aucun atelier ancien ne suit un plus récent.
 pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
     let etat = app.state::<Mutex<Ecran>>();
     let mut ecran = verrouiller(&etat);
+    // Ordre des verrous : `Ecran`, puis `Runs`.
     let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some());
     if nouveau == ecran.atelier {
@@ -1154,9 +1153,8 @@ mod tests {
         fs::remove_dir_all(racine).unwrap();
     }
 
-    /// Réponses de référence de `ecrire_cote`, lues par le banc d'écran : chaque cas écrit sur la
-    /// source de la pièce `exemple` de `atelier.json`, et rend soit le `Retour`, soit le texte du
-    /// refus.
+    /// Réponses de référence de `ecrire_cote`, lues par le banc : chaque cas écrit sur la source
+    /// d'`exemple` et rend le `Retour` ou le texte du refus.
     #[test]
     fn les_sorties_de_reference_de_ecrire_cote() {
         let source = SOURCE_DE_REFERENCE;

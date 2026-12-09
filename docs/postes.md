@@ -22,8 +22,9 @@ travail de pièce s'en passe.
   premier `cargo` lancé dans `ide/`.
 - **WebKitGTK 4.1** : `sudo pacman -S webkit2gtk-4.1`.
 - **Construire et ouvrir** : `sh ide/ide.sh` (construit, `cargo test`, puis l'appli) ;
-  `sh ide/ide.sh --test` vérifie sans ouvrir (build, `cargo test`, `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`). Le premier build télécharge les crates de `ide/Cargo.lock`.
+  `sh ide/ide.sh --test` vérifie sans ouvrir (`cargo build --locked`, `cargo test --locked`,
+  `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`). Le premier build
+  télécharge les crates de `ide/Cargo.lock`, que `--locked` interdit de modifier.
 - **`cargo test` lance un vrai `generer`** (`ide/tests/generer.rs`) : uv et l'environnement du
   dépôt synchronisé (`sh init.sh`) sont requis. Sans Blender, le test qui arrête un vrai run
   Blender (`ide/tests/runs.rs`) rend la main sans rien vérifier et compte comme passé : il

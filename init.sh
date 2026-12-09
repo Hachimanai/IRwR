@@ -1,8 +1,6 @@
 #!/bin/sh
-# Remet l'atelier en état sur ce poste : outils, environnement Python, les deux filières de bout
-# en bout, puis la suite de tests. Idempotent, sans sudo. Échoue si uv ou Blender manque ;
-# Bambu Studio, cargo, WebKitGTK 4.1 (pour ide/) et un navigateur de Playwright (banc d'écran)
-# sont seulement signalés.
+# Remet l'atelier en état sur ce poste, sans sudo : outils, environnement, les deux filières, les
+# tests. Échoue sans uv ou Blender ; le reste, signalé.
 # Usage : sh init.sh
 set -eu
 

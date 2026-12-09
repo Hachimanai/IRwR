@@ -152,7 +152,7 @@ body {
   font-family: var(--police);
 }
 
-/* Dernier du DOM, pour l'ordre de tabulation (15A), mais en haut de l'écran. */
+/* Dernier du DOM, pour l'ordre de tabulation, mais en haut de l'écran. */
 .entete {
   order: -1;
   position: relative;
@@ -538,8 +538,8 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* La colonne défile et prend le focus : la marge garde son anneau de focus dans sa case,
-   ni rogné par le bord de la fenêtre, ni couvert par la zone 3D. */
+/* La colonne défile et prend le focus : la marge garde son anneau entier, ni rogné par la
+   fenêtre, ni couvert par la zone 3D. */
 .colonne {
   display: flex;
   flex-direction: column;

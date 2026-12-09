@@ -1,6 +1,5 @@
-//! Runs de `generer` lancés par l'appli : un à la fois, chacun dans son groupe de processus ;
-//! annulés et relancés à l'enregistrement d'une source ou d'une dépendance, arrêtés par SIGTERM
-//! puis SIGKILL. Arrête aussi un run lancé d'un terminal, sous la garde de D21.
+//! Runs de `generer` lancés par l'appli, un à la fois, chacun dans son groupe : relancés à
+//! l'enregistrement d'une source, arrêtés par SIGTERM puis SIGKILL.
 
 use crate::etat::{self, DOSSIERS_EMPREINTES, EtatLu, NomEtat, Verrou};
 use crate::inventaire::{FICHIERS, inventaire};
@@ -15,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Attente qui regroupe les enregistrements rapprochés avant de lancer (D10).
+/// Attente qui regroupe les enregistrements rapprochés avant de lancer.
 pub const ATTENTE: Duration = Duration::from_secs(1);
-/// Délai entre SIGTERM et SIGKILL au groupe d'un run arrêté (D10).
+/// Délai entre SIGTERM et SIGKILL au groupe d'un run arrêté.
 pub const ESCALADE: Duration = Duration::from_secs(2);
 /// Cadence de suivi d'un run de l'appli : sa fin se voit à ce tour près.
 const SUIVI: Duration = Duration::from_millis(100);
@@ -62,7 +61,7 @@ pub enum Declencheur {
     Bouton,
     /// La source de la pièce a changé.
     Enregistrement,
-    /// Un fichier relevé dans ses empreintes a changé (D15).
+    /// Un fichier relevé dans ses empreintes a changé.
     Dependance,
 }
 
@@ -261,8 +260,8 @@ impl fmt::Display for RefusDArret {
     }
 }
 
-/// Garde de D21 : le groupe d'un run externe à signaler, seulement si l'état est « en cours »
-/// avec ce groupe, que le verrou est tenu, et que le groupe n'est ni 0, ni 1, ni celui de l'appli.
+/// Garde d'Arrêter un run de terminal : son groupe, si l'état « en cours » le porte, le verrou est
+/// tenu, et n'est ni 0, ni 1, ni l'appli.
 pub fn groupe_a_signaler(
     lu: &EtatLu,
     verrou: Verrou,
@@ -283,8 +282,8 @@ pub fn groupe_a_signaler(
         .ok_or(RefusDArret::GroupeInterdit(etat.groupe))
 }
 
-/// Envoie `signal` à tout le groupe ; jamais à 0 ni à 1, qui viseraient l'appli ou tout le
-/// système. Le groupe d'un run de l'appli est le PID de son chef, pas encore récolté.
+/// Envoie `signal` au groupe, jamais à 0 ni à 1 (l'appli ou tout le système). Le groupe d'un run
+/// de l'appli : le PID de son chef, non récolté.
 fn signaler(groupe: i32, signal: i32) {
     if groupe <= 1 {
         return;
@@ -344,7 +343,7 @@ impl RunDeLAppli {
 struct Voulu {
     declencheur: Declencheur,
     echeance: Instant,
-    /// Remplace un run annulé : montré « en cours », jamais « interrompu » (8A).
+    /// Remplace un run annulé : montré « en cours », jamais « interrompu ».
     relance: bool,
 }
 
@@ -458,7 +457,7 @@ impl Runs {
             None => suivi.voulu.as_ref().is_some_and(|v| v.relance),
         };
         suivi.arrete = false;
-        // Relance posée avant le signal : l'écran ne voit jamais ce run interrompu (8A).
+        // Relance posée avant le signal : l'écran ne voit jamais ce run interrompu.
         suivi.voulu = Some(Voulu {
             declencheur,
             echeance,
@@ -483,7 +482,7 @@ impl Runs {
     }
 
     /// Arrêter : retire le run voulu, termine celui de l'appli, sinon signale le run externe
-    /// que la garde de D21 admet.
+    /// qu'admet `groupe_a_signaler`.
     pub fn arreter(&mut self, nom: &str, maintenant: Instant) -> Result<(), RefusDArret> {
         let suivi = self.pieces.entry(nom.to_owned()).or_default();
         let retire = suivi.voulu.take().is_some();
@@ -718,9 +717,8 @@ impl Runs {
         }
     }
 
-    /// Garde les fichiers relevés par l'état de `nom`, à appeler à chaque état écrit. Un run
-    /// complet les remplace ; un run en échec ou arrêté a pu s'arrêter avant ses imports : ce
-    /// qu'il relève s'ajoute ; « en cours » ne porte que la source et ne change rien.
+    /// Garde les fichiers relevés par l'état de `nom` : un run complet les remplace, un échec ou un
+    /// arrêt les complète, « en cours » ne change rien.
     pub fn relire_l_etat(&mut self, nom: &str) {
         let Ok(texte) = fs::read(self.sortie.join(format!("{nom}.json"))) else {
             return;
@@ -791,8 +789,8 @@ fn etat_de_ce_run(sortie: &Path, nom: &str, groupe: i32) -> bool {
         .is_some_and(|etat| etat.groupe == i64::from(groupe))
 }
 
-/// Le groupe du run externe de `nom` que la garde de D21 admet. L'état se relit après la sonde :
-/// un run fini puis remplacé entre les deux lectures ne fait pas signaler l'ancien groupe.
+/// Le groupe du run externe de `nom` qu'admet `groupe_a_signaler`, l'état relu après la sonde :
+/// un run remplacé entre deux lectures ne fait pas signaler l'ancien groupe.
 fn groupe_externe(
     racine: &Path,
     sortie: &Path,

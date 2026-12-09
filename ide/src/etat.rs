@@ -223,8 +223,8 @@ pub fn lire(racine: &Path, sortie: &Path, nom: &str) -> EtatLu {
     }
 }
 
-/// L'état et le verrou d'une pièce. « en cours » au verrou libre se relit une fois : un run
-/// qui finit entre les deux lectures a écrit son état final avant de relâcher le verrou.
+/// L'état et le verrou d'une pièce ; « en cours » au verrou libre se relit une fois, au cas où
+/// le run vient de finir.
 pub fn lire_avec_verrou(racine: &Path, sortie: &Path, nom: &str) -> (EtatLu, Verrou) {
     let verrou = || sonder_verrou(&sortie.join(format!("{nom}.lock")));
     let lu = lire(racine, sortie, nom);
@@ -259,9 +259,8 @@ pub fn empreinte(octets: &[u8]) -> String {
         .collect()
 }
 
-/// Sonde le verrou sans le créer : lu seulement (aucun événement), pris en partagé puis relâché,
-/// sans exclure une autre sonde. Absent ou illisible, il compte comme libre. Ouvert sans attente :
-/// un tube nommé à sa place ne fige pas l'appli.
+/// Sonde le verrou sans le créer : ouvert en lecture sans attente, pris en partagé puis relâché.
+/// Absent ou illisible, il compte comme libre.
 pub fn sonder_verrou(chemin: &Path) -> Verrou {
     let ouvert = OpenOptions::new()
         .read(true)

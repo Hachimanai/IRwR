@@ -1,6 +1,5 @@
-//! Interopérabilité avec un vrai `generer` Python : son verrou, tenu puis relâché, est vu par
-//! la sonde Rust et par la surveillance, et `affichage()` en tire l'état montré (D9).
-//! Demande uv et l'environnement du dépôt synchronisé (`sh init.sh`).
+//! Avec un vrai `generer` : son verrou, tenu puis relâché, est vu par la sonde et la surveillance,
+//! et `affichage()` en tire l'état. Demande l'environnement synchronisé (`sh init.sh`).
 
 use ide::affichage::{EtatAffiche, affichage};
 use ide::etat::{self, EtatLu, NomEtat, Verrou};

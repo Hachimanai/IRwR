@@ -1,7 +1,6 @@
 """Relevé des fichiers qu'une pièce importe pendant son chargement et `construire()`.
 
-Bibliothèque standard seule : importé par `atelier/generer.py` et, dans Blender, par
-`atelier/blender_scene.py`. `generer` donne les dossiers à relever et en retire la source.
+Bibliothèque standard seule : Blender l'importe aussi, par `atelier/blender_scene.py`.
 """
 
 import builtins
@@ -70,9 +69,8 @@ class _Guet:
 
 @contextmanager
 def relever(empreintes: dict[str, str], dossiers: Sequence[str]):
-    """Remplit `empreintes` (fichier → sha256) pour chaque module de `dossiers` (chemins absolus)
-    importé pendant le bloc, en cache ou non, import échoué compris. Un module chargé dans le bloc
-    est haché avant son exécution : l'empreinte décrit le code exécuté."""
+    """Remplit `empreintes` (fichier → sha256) pour chaque module de `dossiers` importé pendant le
+    bloc, en cache ou non, échec compris, haché avant son exécution."""
     importer = builtins.__import__
     occupe = threading.local()  # find_spec importe lui-même : ces imports-là ne se relèvent pas
     vus = set()  # noms déjà trouvés : un import répété dans une boucle ne coûte qu'un test

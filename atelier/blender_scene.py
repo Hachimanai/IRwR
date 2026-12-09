@@ -1,13 +1,11 @@
-"""Exécuté par Blender, pas par uv : construit une pièce `scene.py`, la mesure, l'exporte et la rend.
+"""Exécuté par Blender : construit une `scene.py`, la mesure, l'exporte et la rend ; toute erreur
+va dans la réponse JSON.
 
-Appel : blender --background --factory-startup --python atelier/blender_scene.py -- <demande.json>
-
-Ne dépend que de bpy, bmesh, mathutils, de la bibliothèque standard et de
-`atelier/dependances.py` (bibliothèque standard seule) : le Python de Blender n'a ni build123d ni
-Pillow. La demande et la réponse sont des fichiers JSON (voir
-`atelier/blender.py`). Toute erreur se rend dans la réponse ; le code de sortie reste 0.
+Appel : blender --background --factory-startup --python atelier/blender_scene.py -- <demande>
 """
 
+# Le Python de Blender n'a ni build123d ni Pillow : bpy, bmesh, mathutils, la bibliothèque
+# standard et `atelier/dependances.py` seulement.
 import importlib.util
 import json
 import random

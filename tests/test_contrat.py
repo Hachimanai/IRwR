@@ -1,7 +1,5 @@
-"""Contrat de `generer` avec l'IDE : verrou, état `out/<nom>.json` (version 1), `.log`, arrêt.
-
-Les exemples de `tests/fixtures/contrat/` servent aussi au lecteur Rust de l'IDE : un vrai run
-doit produire la même forme.
+"""Contrat de `generer` avec l'IDE : verrou, état `out/<nom>.json`, `.log`, arrêt ; un vrai run
+produit la forme des exemples de `tests/fixtures/contrat/`, lus aussi par Rust.
 """
 
 import builtins

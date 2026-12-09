@@ -1,6 +1,5 @@
-"""Interactions de l'Établi : table focus × touche, ordre de tabulation, Arrêter (run de l'appli et
-run de terminal), chrono, champ de cote (✓ puis ↻, « modifié ailleurs », saisie refusée,
-constantes calculées) et annonces, sur les sorties de référence de `cargo test`."""
+"""Interactions de l'Établi : table focus × touche, ordre de tabulation, Arrêter, chrono, champ de
+cote et annonces, sur les sorties de référence de `cargo test`."""
 
 import datetime
 import re
@@ -55,7 +54,7 @@ def focus(ecran: Ecran) -> str:
     )
 
 
-# -- Table focus × touche (15A, 17A, 19A, D24) -------------------------------------------------
+# -- Table focus × touche -------------------------------------------------
 
 
 def _sur_la_liste(ecran: Ecran) -> None:
@@ -193,7 +192,7 @@ def test_une_fleche_tenue_ne_note_que_la_derniere_piece(ecran: Ecran) -> None:
     assert [n["preferences"]["derniere_piece"] for n in notes] == ["interrompu"]
 
 
-# -- Ordre de tabulation (15A, q033) -----------------------------------------------------------
+# -- Ordre de tabulation -----------------------------------------------------------
 
 
 def test_l_ordre_de_tabulation_va_de_la_liste_a_l_en_tete(ecran: Ecran) -> None:
@@ -280,7 +279,7 @@ def test_bambu_sans_export_le_dit_et_s_ouvre_des_qu_il_y_en_a_un(ecran: Ecran) -
     assert ecran.appels("ouvrir_bambu") == [{"nom": "echec"}]
 
 
-# -- Arrêter et chrono (DT4 : 8A, 9A, D21) ------------------------------------------------------
+# -- Arrêter et chrono -------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -327,7 +326,7 @@ def test_le_chrono_avance_et_repart_sans_clignoter(ecran: Ecran) -> None:
     assert secondes(ecran) == 21
     expect(page.locator("#ligne-etat .age")).to_have_class("age chiffres")
     expect(page.locator("#ligne-etat .age")).to_have_css("font-family", re.compile("JetBrains Mono"))
-    # Un run remplacé par un enregistrement reste « en cours » (8A), sans « interrompu ».
+    # Un run remplacé par un enregistrement reste « en cours », sans « interrompu ».
     page.evaluate(
         """() => {
       window.etats = [];
@@ -350,7 +349,7 @@ def test_le_chrono_avance_et_repart_sans_clignoter(ecran: Ecran) -> None:
     assert ligne(ecran) == "↻ en cours · 0:01"
 
 
-# -- Champ de cote (DT5 : 17A, D11) ------------------------------------------------------------
+# -- Champ de cote -----------------------------------------------------------------------------
 
 
 def test_ecrire_une_cote_donne_une_coche_puis_en_cours(ecran: Ecran) -> None:
@@ -475,7 +474,7 @@ def test_les_constantes_calculees_sont_en_gris_et_non_editables(ecran: Ecran) ->
     expect(champ(ecran)).to_have_value("14.0")
 
 
-# -- Annonces (15A) ----------------------------------------------------------------------------
+# -- Annonces ----------------------------------------------------------------------------
 
 
 def test_la_ligne_d_etat_s_annonce_avec_le_nom_de_la_piece(ecran: Ecran) -> None:
@@ -696,7 +695,7 @@ def test_le_champ_garde_sa_largeur_quand_un_refus_s_affiche(ecran: Ecran) -> Non
     page = ecran.page
     zone = champ(ecran, "EPAISSEUR_AILE_EMPLANTURE")
     avant = zone.bounding_box()
-    # Le ✓ se pose à droite du champ (17A), même avec un nom long.
+    # Le ✓ se pose à droite du champ, même avec un nom long.
     zone.fill("3,5")
     page.keyboard.press("Enter")
     expect(retour(ecran)).to_have_text("✓écrite")

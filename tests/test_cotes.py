@@ -1,8 +1,5 @@
-"""Cotes de l'IDE : les cas de `tests/fixtures/contrat/cotes.json`, vérifiés contre `ast`.
-
-Le lecteur Rust (`ide/src/cotes.rs`) lit les mêmes cas : une cote est une affectation
-`NOM = …` de niveau module, avant le premier `def`, `class` ou décorateur ; seule une valeur
-numérique décimale écrite seule sur sa ligne (commentaire admis) est éditable.
+"""Cotes de l'IDE : les cas de `tests/fixtures/contrat/cotes.json`, lus aussi par
+`ide/src/cotes.rs`, vérifiés contre `ast`. Seul un nombre décimal seul sur sa ligne est éditable.
 """
 
 import ast
