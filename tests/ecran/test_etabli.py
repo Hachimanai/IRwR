@@ -2,11 +2,13 @@
 contraste par état et le texte non fiable, sur les sorties de référence d'`affichage()`."""
 
 import datetime
+import io
 import re
 from typing import Any
 from urllib.parse import quote
 
 import pytest
+from PIL import Image
 from banc import AFFICHAGES, PREFERENCES, RACINE, TRACE, UI, Ecran, atelier, reponses_par_defaut
 from playwright.sync_api import expect
 
@@ -331,6 +333,64 @@ def test_mise_en_page(ecran: Ecran, largeur: int, hauteur: int) -> None:
         ("region", "cotes"),
     ]:
         expect(page.get_by_role(role, name=nom)).to_be_visible()
+
+
+def _png(largeur: int, hauteur: int) -> bytes:
+    tampon = io.BytesIO()
+    Image.new("RGB", (largeur, hauteur), "white").save(tampon, "PNG")
+    return tampon.getvalue()
+
+
+@pytest.mark.parametrize("largeur", [1600, 1440, 1100])
+def test_le_bandeau_des_vues_reste_dans_la_fenetre(ecran: Ecran, largeur: int) -> None:
+    ecran.page.set_viewport_size({"width": largeur, "height": 480})
+    # Formes de vraies vues d'out/ : larges, hautes, presque carrées.
+    for vue, taille in {
+        "dessus": (1500, 459),
+        "face": (1500, 374),
+        "droite": (1500, 1141),
+        "iso_avant_droite": (1500, 751),
+    }.items():
+        ecran.sortie[f"exemple/{vue}.png"] = _png(*taille)
+    ouvrir(ecran, "echec_perime")
+    page = ecran.page
+    assert bandeau(ecran, "#vues") == "périmé"
+    boite = page.locator("#vues .bandeau").bounding_box()
+    assert boite and boite["y"] + boite["height"] <= 480, boite
+    grille = page.locator("#vues .grille").bounding_box()
+    assert grille and boite["y"] < grille["y"], "le bandeau précède les vues"
+    hauteurs = {
+        round(page.locator(".vignette img").nth(i).bounding_box()["height"]) for i in range(4)
+    }
+    assert len(hauteurs) == 1, hauteurs
+    # La colonne défile quand les cotes passent sous le pli : elle se nomme et prend le focus.
+    colonne = page.get_by_role("complementary", name="vues et cotes")
+    expect(colonne).to_have_attribute("tabindex", "0")
+
+
+def test_sans_png_aucune_legende_orpheline(ecran: Ecran) -> None:
+    ouvrir(ecran, "jamais")
+    assert ecran.page.locator(".vignette:visible").count() == 0
+
+
+def test_la_region_annoncee_ne_se_repete_pas(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", "echec")
+    page = ecran.page
+    page.evaluate(
+        """() => {
+      window.annonces = 0;
+      new MutationObserver((m) => { window.annonces += m.length; })
+        .observe(document.querySelector("#ligne-etat [aria-live]"),
+                 { childList: true, subtree: true, characterData: true });
+    }"""
+    )
+    # Seule l'autre pièce change : la ligne de la pièce affichée n'est pas réécrite.
+    ecran.emettre({**atelier("ok"), "pieces": [piece("ok"), piece("en_cours", "echec")]})
+    expect(page.get_by_role("button", name="echec en cours")).to_be_visible()
+    assert page.evaluate("window.annonces") == 0
+    ecran.emettre({**atelier("ok"), "pieces": [piece("echec", "ok"), piece("en_cours", "echec")]})
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "ÉCHEC")
+    assert page.evaluate("window.annonces") > 0
 
 
 CONTRASTES = """() => {

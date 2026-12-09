@@ -50,8 +50,10 @@ function piece() {
   return ecran.atelier?.pieces.find((p) => p.nom === ecran.choisie) ?? null;
 }
 
+// Un texte inchangé n'est pas réécrit : la région annoncée ne se répète pas.
 function texte(element, valeur) {
-  element.textContent = valeur ?? "";
+  const nouveau = valeur ?? "";
+  if (element.textContent !== nouveau) element.textContent = nouveau;
 }
 
 // Affiche un refus d'une commande ou d'une copie, tel quel.
@@ -258,6 +260,7 @@ function dessinerVues(p) {
     montre ||= Boolean(adresse);
     image.classList.toggle("grise", marque === "en cours");
     poserImage(image, adresse);
+    figure.hidden = !adresse;
   }
   bandeau(section.querySelector(".bandeau"), bandeauDesVues(marque, montre));
 }

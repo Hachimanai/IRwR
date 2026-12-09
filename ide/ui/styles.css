@@ -225,9 +225,10 @@ body {
   background: var(--panneau);
 }
 
+/* Marge latérale : la liste défile, et l'anneau de focus de ses lignes ne doit pas être rogné. */
 .liste {
   margin: 0;
-  padding: 0;
+  padding: 0 4px;
   list-style: none;
 }
 
@@ -456,10 +457,12 @@ body {
   min-width: 0;
 }
 
+/* Boîte fixe : toutes les vues ont la même hauteur, quelle que soit la forme du PNG. */
 .vignette img {
   display: block;
   width: 100%;
-  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
   border-radius: 4px;
 }
 
