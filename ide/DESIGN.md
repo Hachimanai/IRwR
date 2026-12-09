@@ -17,7 +17,11 @@ Maquette de référence : écran D de https://claude.ai/artifact/GcRG6x8f4BZDfBC
 | `--bordure` | `#2c3036` | bordures, barres de défilement |
 | `--texte` | `#e6e3dc` | texte courant |
 | `--secondaire` | `#a3a7ad` | libellés, métadonnées |
+| `--survol` | `#181a1e` | fond d'un bouton, d'une ligne ou d'une vignette survolés |
+| `--appui` | `#121417` | fond d'un bouton, d'une ligne ou d'une vignette appuyés |
 | `--action` | `#f0a64a` | réservé à l'action (Générer) et au focus |
+| `--action-survol` | `#f5b566` | Générer survolé |
+| `--action-appui` | `#e0953a` | Générer appuyé |
 | `--sur-action` | `#15171a` | texte posé sur `--action` |
 | `--ok` | `#8fd6b0` | état OK |
 | `--avert` | `#e8cf6a` | état AVERTISSEMENT |
@@ -42,6 +46,11 @@ faible est ÉCHEC sur panneau. Un jeton nouveau ou modifié repasse par `tests/j
 | `--avert` | 11,60 | 10,80 |
 | `--echec` | 6,58 | 6,13 |
 | `--sur-action` sur `--action` | 8,77 | |
+| `--sur-action` sur `--action-survol` | 9,99 | |
+| `--sur-action` sur `--action-appui` | 7,29 | |
+
+`--survol` et `--appui` sont plus sombres que `--panneau` : chaque texte y garde au moins son
+rapport sur panneau (ÉCHEC : 6,39 et 6,76). Un contrôle grisé ne change pas au survol.
 
 ## Polices
 

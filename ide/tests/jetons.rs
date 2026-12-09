@@ -77,7 +77,7 @@ fn la_feuille_de_style_recopie_design_md() {
 #[test]
 fn chaque_texte_atteint_six_contre_un() {
     let css = variables_css();
-    for surface in ["--fond", "--panneau"] {
+    for surface in ["--fond", "--panneau", "--survol", "--appui"] {
         for texte in TEXTES {
             let rapport = contraste(&css[*texte], &css[surface]);
             assert!(
@@ -86,11 +86,13 @@ fn chaque_texte_atteint_six_contre_un() {
             );
         }
     }
-    let bouton = contraste(&css["--sur-action"], &css["--action"]);
-    assert!(
-        bouton >= CONTRASTE_MINIMAL,
-        "texte du bouton : {bouton:.2}:1"
-    );
+    for fond in ["--action", "--action-survol", "--action-appui"] {
+        let bouton = contraste(&css["--sur-action"], &css[fond]);
+        assert!(
+            bouton >= CONTRASTE_MINIMAL,
+            "texte du bouton sur {fond} : {bouton:.2}:1"
+        );
+    }
 }
 
 #[test]

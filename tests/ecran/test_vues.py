@@ -251,8 +251,10 @@ def test_une_vue_s_ouvre_en_grand_a_sa_taille_reelle(
     tourner(page)
     tournee = camera(page)
     page.get_by_role("button", name="vue dessus").click()
-    grande = page.get_by_role("region", name="vue 3D").get_by_role("img", name="vue dessus")
+    cadre = page.get_by_role("group", name="vue en grand")
+    grande = cadre.get_by_role("img", name="vue dessus")
     expect(grande).to_be_visible()
+    assert cadre.evaluate("(c) => c.closest('#zone-3d') !== null")
     assert grande.evaluate("(i) => [i.naturalWidth, i.naturalHeight]") == [1500, 459]
     boite = grande.bounding_box()
     assert boite and (round(boite["width"]), round(boite["height"])) == (1500, 459)

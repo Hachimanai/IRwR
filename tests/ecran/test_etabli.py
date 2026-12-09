@@ -586,3 +586,24 @@ def test_les_regles_d_etat_viennent_du_coeur(ecran: Ecran) -> None:
     assert page.locator("#trace").evaluate("t => t.open") is True
     assert bandeau(ecran, "#zone-3d") == "périmé"
     assert bandeau(ecran, "#vues") == "en cours"
+
+
+def test_survol_et_appui_changent_le_fond_des_controles_disponibles(ecran: Ecran) -> None:
+    ouvrir(ecran, "ok", "echec")
+    page = ecran.page
+    fond = "(e) => getComputedStyle(e).backgroundColor"
+    generer = page.locator("#generer")
+    expect(generer).to_be_enabled()
+    generer.hover()
+    assert generer.evaluate(fond) == "rgb(245, 181, 102)"
+    ligne = page.get_by_role("button", name="echec ÉCHEC")
+    ligne.hover()
+    assert ligne.evaluate(fond) == "rgb(24, 26, 30)"
+    page.mouse.down()
+    assert ligne.evaluate(fond) == "rgb(18, 20, 23)"
+    page.mouse.up()
+    # Un bouton grisé ne réagit pas au survol.
+    bambu = page.locator("#bambu")
+    expect(bambu).to_have_attribute("aria-disabled", "true")
+    bambu.hover()
+    assert bambu.evaluate(fond) == "rgba(0, 0, 0, 0)"

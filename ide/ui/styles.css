@@ -5,7 +5,11 @@
   --bordure: #2c3036;
   --texte: #e6e3dc;
   --secondaire: #a3a7ad;
+  --survol: #181a1e;
+  --appui: #121417;
   --action: #f0a64a;
+  --action-survol: #f5b566;
+  --action-appui: #e0953a;
   --sur-action: #15171a;
   --ok: #8fd6b0;
   --avert: #e8cf6a;
@@ -200,6 +204,19 @@ body {
   white-space: nowrap;
 }
 
+/* Survol et appui d'un contrôle disponible : un fond plus sombre que le panneau. */
+.bouton:not(:disabled, [aria-disabled="true"]):hover,
+.ligne-piece:not([aria-current="true"]):hover,
+.vignette .ouvrir:hover {
+  background: var(--survol);
+}
+
+.bouton:not(:disabled, [aria-disabled="true"]):active,
+.ligne-piece:hover:active,
+.vignette .ouvrir:active {
+  background: var(--appui);
+}
+
 .bouton:disabled,
 .bouton[aria-disabled="true"] {
   color: var(--secondaire);
@@ -229,6 +246,16 @@ body {
   border-color: var(--action);
   color: var(--sur-action);
   font-weight: 600;
+}
+
+.action:not(:disabled):hover {
+  background: var(--action-survol);
+  border-color: var(--action-survol);
+}
+
+.action:not(:disabled):active {
+  background: var(--action-appui);
+  border-color: var(--action-appui);
 }
 
 .action:disabled {
