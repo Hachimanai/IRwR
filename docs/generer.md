@@ -53,7 +53,8 @@ filières sortent avant : code 2, aucun de ces fichiers.
 - **Limite du `.log`.** Seul ce qui passe par `sys.stdout` et `sys.stderr` de Python y est
   recopié. Ce qu'écrit directement le code C (OCCT, sous build123d) va au terminal seulement.
   La sortie de Blender, elle, est captée et résumée par `generer` en cas d'échec. Un terminal
-  fermé en cours de route (tuyau cassé) n'arrête pas le run : le `.log` et l'état s'écrivent.
+  fermé en cours de route (tuyau cassé) n'arrête pas le run : le `.log` et l'état s'écrivent. Un
+  `.log` qui ne s'écrit plus (disque plein) ne l'arrête pas non plus : l'état final s'écrit.
 - **Arrêt.** Un signal agit au retour de l'appel C en cours : un long calcul OCCT retarde
   l'arrêt. Un signal reçu pendant l'écriture de l'état final laisse « en cours » et le verrou
   libre, donc « interrompu » à la lecture, comme un `kill -9`.
@@ -89,14 +90,15 @@ effacée pendant l'attente du verrou, `empreintes` vide).
 Dépendances : les fichiers de `pieces/` et de `commun/` que la pièce importe pendant son
 chargement et `construire()`, directement ou par un autre module (`pieces/range_epice/kit.py`,
 `commun/jeux.py`, `commun/__init__.py`), dans les deux filières. Chacun est haché quand il est
-importé pour la première fois : un fichier enregistré pendant le run garde l'empreinte de la
-version exécutée. Un import qui échoue (erreur de syntaxe dans `commun/jeux.py`) reste listé :
+trouvé, avant que son code s'exécute (un module déjà chargé avant le run : à son premier import
+par la pièce) : un fichier enregistré pendant le run garde l'empreinte de la version exécutée.
+Seuls les fichiers de `pieces/` et `commun/` sont lus pour être hachés. Un import qui échoue (erreur de syntaxe dans `commun/jeux.py`) reste listé :
 c'est sa correction qui rendra la vue juste. Hors du relevé : `atelier/`, `.venv/`, le Python de
 Blender.
 
 Limites du relevé :
-- un module chargé par `importlib.import_module` ou un fichier de données lu par la pièce (un
-  `.3mf`) n'y figure pas ;
+- un fichier de données lu par la pièce (un `.3mf`) n'y figure pas, ni un module déjà chargé
+  qu'elle prend par `importlib.import_module` ;
 - les imports propres à un module que l'atelier charge avant la pièce (`commun/__init__.py`,
   `commun/imprimante.py`) ne sont pas vus ; `commun/imprimante.py` n'importe aujourd'hui rien du
   dépôt ;

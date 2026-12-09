@@ -169,7 +169,7 @@ def test_blender_bloque(depot, faux_blender, tmp_path):
     travail = tmp_path / "travail"
     travail.mkdir()
     with pytest.raises(blender.BlenderEchoue, match="n'a pas fini"):
-        blender.executer(str(faux_blender), depot.racine / "pieces" / "vase" / "scene.py", {}, travail, delai=1)
+        blender.executer(str(faux_blender), depot.racine / "pieces" / "vase" / "scene.py", {}, [], travail, delai=1)
 
 
 def assert_erreur_d_usage_sans_dossier(depot, extrait):

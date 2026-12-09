@@ -152,6 +152,11 @@ def _charger(chemin: Path):
     return getattr(module, "construire", None)
 
 
+def _dossiers_releves(racine: Path) -> list[str]:
+    """Chemins absolus des dossiers dont les modules importés comptent comme dépendances."""
+    return [str(racine.resolve() / dossier) for dossier in DOSSIERS_DEPENDANCES]
+
+
 def _noter_dependances(etat: dict, racine: Path, chemin: Path, charges: dict[str, str]) -> None:
     """Ajoute aux empreintes celles des fichiers chargés sous `pieces/` et `commun/`, hors la source,
     prises à l'import (`atelier/dependances.py`)."""
@@ -247,7 +252,10 @@ class _Copie:
         self._flux, self._log = flux, log
 
     def write(self, texte: str) -> int:
-        self._log.write(texte)
+        try:
+            self._log.write(texte)
+        except OSError:  # disque plein : le run continue, son état final reste écrit
+            pass
         try:
             try:
                 self._flux.write(texte)
@@ -263,7 +271,10 @@ class _Copie:
             self.write(ligne)
 
     def flush(self) -> None:
-        self._log.flush()
+        try:
+            self._log.flush()
+        except OSError:
+            pass
         try:
             self._flux.flush()
         except OSError:
@@ -322,26 +333,33 @@ def _run(nom: str, chemin: Path, racine: Path, base: Path) -> int:
         "fichiers": [],
         "vues": None,
     }
-    code = ECHEC_PIECE
+    # Un signal reçu avant `_generer` laisse ce code : l'état dit « interrompu ».
+    code = ANNULE
+    flux = sys.stdout, sys.stderr
+    log = None
     try:
-        # Ouvert après le verrou : un run en attente ne tronque pas le `.log` du run en cours.
-        with open(base / etat["log"], "w", encoding="utf-8", errors="backslashreplace", buffering=1) as log:
-            flux = sys.stdout, sys.stderr
-            sys.stdout, sys.stderr = _Copie(sys.stdout, log), _Copie(sys.stderr, log)
-            try:
-                source = chemin.relative_to(racine).as_posix()
-                etat["empreintes"] = {source: hashlib.sha256(chemin.read_bytes()).hexdigest()}
-                _ecrire_etat(base, nom, etat)
-                code = _generer(nom, chemin, racine, base / nom, etat)
-            except KeyboardInterrupt:
-                print("generer : interrompu", file=sys.stderr)
-                etat["message"] = None
-                code = ANNULE
-            except BaseException as erreur:  # SystemExit compris : l'état dit toujours le vrai code
-                traceback.print_exc()
-                code = _echec(etat, f"erreur inattendue ({type(erreur).__name__} : {erreur})")
-            finally:
-                sys.stdout, sys.stderr = flux
+        try:
+            # Ouvert après le verrou : un run en attente ne tronque pas le `.log` du run en cours.
+            log = open(base / etat["log"], "w", encoding="utf-8", errors="backslashreplace", buffering=1)
+            sys.stdout, sys.stderr = _Copie(flux[0], log), _Copie(flux[1], log)
+            source = chemin.relative_to(racine).as_posix()
+            etat["empreintes"] = {source: hashlib.sha256(chemin.read_bytes()).hexdigest()}
+            _ecrire_etat(base, nom, etat)
+            code = _generer(nom, chemin, racine, base / nom, etat)
+        except KeyboardInterrupt:
+            print("generer : interrompu", file=sys.stderr)
+            etat["message"] = None
+            code = ANNULE
+        except BaseException as erreur:  # SystemExit compris : l'état dit toujours le vrai code
+            traceback.print_exc()
+            code = _echec(etat, f"erreur inattendue ({type(erreur).__name__} : {erreur})")
+        finally:
+            sys.stdout, sys.stderr = flux
+            if log is not None:
+                try:
+                    log.close()
+                except OSError:
+                    pass
     finally:
         # Un signal reçu pendant cette écriture laisse « en cours » : verrou libre, lu « interrompu ».
         etat.update(etat=_nom_etat(code, etat["ecarts"]), code=code, fin=_maintenant(), vues=_directions())
@@ -390,7 +408,7 @@ def _imprimabilite(mesures: dict) -> list:
 def _generer_build123d(nom: str, chemin: Path, racine: Path, dossier: Path, etat: dict) -> int:
     charges = {}
     try:
-        with relever(charges):
+        with relever(charges, _dossiers_releves(racine)):
             construire = _charger(chemin)
             if not callable(construire):
                 return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part", etat)
@@ -431,7 +449,7 @@ def _generer_blender(nom: str, chemin: Path, racine: Path, executable: str, doss
     with tempfile.TemporaryDirectory(prefix="generer-") as travail:
         travail = Path(travail)
         try:
-            reponse = blender.executer(executable, chemin, _directions(), travail)
+            reponse = blender.executer(executable, chemin, _directions(), _dossiers_releves(racine), travail)
         except blender.BlenderEchoue as erreur:
             return _echec(etat, str(erreur))
         _noter_dependances(etat, racine, chemin, reponse.get("dependances", {}))

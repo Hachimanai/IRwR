@@ -322,6 +322,44 @@ def test_interruption_efface_le_message_d_un_echec(depot, monkeypatch):
     assert depot.etat("alpha")["message"] is None
 
 
+def test_log_sur_un_disque_plein_l_etat_final_s_ecrit(depot):
+    # /dev/full rend ENOSPC à chaque écriture, comme un disque plein.
+    depot.boite("pleine")
+    depot.out.mkdir(exist_ok=True)
+    (depot.out / "pleine.log").symlink_to("/dev/full")
+    assert depot.generer("pleine") == 0
+    assert depot.etat("pleine")["etat"] == "OK"
+    assert not (depot.out / "pleine.json.tmp").exists()
+    assert depot.verrou_libre("pleine")
+
+
+@pytest.mark.parametrize("ou", ["ouverture du log", "copie des flux"])
+def test_signal_avant_le_run_donne_interrompu(depot, monkeypatch, ou):
+    flux = sys.stdout, sys.stderr
+    if ou == "ouverture du log":
+        def ouvrir(chemin, *args, **options):
+            if str(chemin).endswith(".log"):
+                raise KeyboardInterrupt
+            return open(chemin, *args, **options)
+
+        monkeypatch.setattr(generer, "open", ouvrir, raising=False)
+    else:
+        class Copie(generer._Copie):
+            def __init__(self, flux, log):
+                if flux is sys.__stderr__ or flux is flux_d_erreur[0]:
+                    raise KeyboardInterrupt
+                super().__init__(flux, log)
+
+        flux_d_erreur = [sys.stderr]
+        monkeypatch.setattr(generer, "_Copie", Copie)
+    depot.boite("alpha")
+    assert depot.generer("alpha") == 130
+    etat = depot.etat("alpha")  # source pas encore lue : `empreintes` vide, comme une source disparue
+    assert (etat["etat"], etat["code"], etat["message"], etat["empreintes"]) == ("interrompu", 130, None, {})
+    assert (sys.stdout, sys.stderr) == flux
+    assert depot.verrou_libre("alpha")
+
+
 def test_log_recopie_stdout_et_stderr(depot, capsys):
     depot.boite("geante", x=300)
     depot.generer("geante")
@@ -451,6 +489,45 @@ def construire():
     assert etat["empreintes"]["commun/jeux.py"] == importe
 
 
+def test_empreinte_prise_avant_l_execution_du_module(depot):
+    # Un module enregistré pendant son propre import : l'état garde l'empreinte du code exécuté.
+    commun = depot.commun(outils=f"with open(__file__, 'a') as fichier:\n    fichier.write('# enregistré\\n')\n")
+    importe = sha(commun / "outils.py")
+    depot.ecrire("cale", """
+from build123d import Align, Box
+from commun import outils
+
+def construire():
+    return Box(20, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+""")
+    code, etat = generer_a_part(depot, "cale")
+    assert code == 0
+    assert sha(commun / "outils.py") != importe
+    assert etat["empreintes"]["commun/outils.py"] == importe
+
+
+def test_releve_ne_hache_que_les_dossiers_donnes(tmp_path, monkeypatch):
+    dossier = tmp_path / "commun_releve"
+    dossier.mkdir()
+    (dossier / "module_releve.py").write_text("VALEUR = 1\n", encoding="utf-8")
+    (tmp_path / "module_tiers.py").write_text("VALEUR = 2\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(dossier))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    haches = []
+    empreinte = dependances._empreinte
+    monkeypatch.setattr(dependances, "_empreinte", lambda f: haches.append(f) or empreinte(f))
+    empreintes = {}
+    with dependances.relever(empreintes, [str(dossier)]):
+        import module_releve
+        import module_tiers
+        import json.decoder
+    assert module_releve.VALEUR + module_tiers.VALEUR == 3
+    assert list(empreintes) == [str(dossier / "module_releve.py")]
+    assert haches == [str(dossier / "module_releve.py")]
+    for nom in ("module_releve", "module_tiers"):
+        monkeypatch.delitem(sys.modules, nom)
+
+
 def test_sous_module_et_import_relatif_releves(depot):
     commun = depot.commun()
     outillage = depot.racine / "pieces" / "outillage"
@@ -495,7 +572,7 @@ def test_releve_qui_leve_ne_change_pas_l_import(monkeypatch):
         raise RuntimeError("relevé cassé")
 
     monkeypatch.setattr(dependances, "_origine", casse)
-    with dependances.relever({}):
+    with dependances.relever({}, []):
         import json as module
         with pytest.raises(ModuleNotFoundError):
             import module_qui_n_existe_pas

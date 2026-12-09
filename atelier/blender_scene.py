@@ -208,7 +208,7 @@ def traiter(demande: dict, charges: dict[str, str]) -> dict:
     _vider_la_scene()
     chemin = Path(demande["scene"])
     try:
-        with relever(charges):
+        with relever(charges, demande["dossiers"]):
             construire = _charger(chemin)
             if not callable(construire):
                 return {"erreur_usage": f"{chemin} doit exposer une fonction construire() qui rend un objet maillé"}

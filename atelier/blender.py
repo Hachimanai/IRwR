@@ -39,10 +39,13 @@ def executable() -> str:
     )
 
 
-def executer(blender: str, scene: Path, vues: dict, travail: Path, delai: float = DELAI) -> dict:
-    """Construit, mesure, exporte et rend `scene` dans `travail`. Rend la réponse de Blender."""
+def executer(blender: str, scene: Path, vues: dict, dossiers: list[str], travail: Path,
+             delai: float = DELAI) -> dict:
+    """Construit, mesure, exporte et rend `scene` dans `travail`, en relevant les modules importés
+    de `dossiers`. Rend la réponse de Blender."""
     demande = {
         "scene": str(scene.resolve()),
+        "dossiers": dossiers,
         "stl": str(travail / "piece.stl"),
         "blend": str(travail / "piece.blend"),
         "rendus": str(travail),
