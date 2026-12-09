@@ -22,8 +22,8 @@ export d'une version précédente.
 Ctrl+C et SIGTERM arrêtent un run de la même façon : « generer : interrompu » sur stderr,
 état « interrompu », code 130. Seul le premier signal compte : `uv run` relaie au processus le
 signal qu'il a reçu de son groupe, et les suivants sont ignorés jusqu'à la sortie. Ce
-chemin ne vaut qu'une fois le nom résolu : un signal reçu avant (démarrage de Python, imports)
-arrête `generer` selon le défaut de Python, sans état ni message.
+chemin ne vaut qu'une fois le nom résolu : un SIGTERM reçu avant (démarrage de Python,
+imports) arrête `generer` sans état ni message, code 143.
 
 ## Verrou, état et trace : le contrat avec l'IDE
 

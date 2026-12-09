@@ -103,9 +103,10 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 | △ périmé | OK ou AVERTISSEMENT dont la source ou une dépendance a changé : le nom des fichiers changés | marquée périmée | marquées périmées |
 | ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | dernière montrée gardée, sans marque | dernières montrées gardées, sans marque |
 
-- **3D d'un ÉCHEC ou d'un interrompu** : `generer` vide `out/<nom>/` en début de run ; la
-  3D montre la géométrie gardée en mémoire depuis l'ouverture de l'appli. Après un
-  redémarrage, elle dit « pas de STL : régénérer ».
+- **Vues d'un ÉCHEC ou d'un interrompu** : `generer` vide `out/<nom>/` en début de run ; la
+  3D d'un ÉCHEC, et la 3D et les PNG d'un interrompu, sont ceux que l'écran garde en mémoire
+  depuis l'ouverture de l'appli. Après un redémarrage, l'écran n'a plus que ce qui reste sur
+  disque : la 3D dit « pas de STL : régénérer ».
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
   attente, Générer devient « Relancer ».
