@@ -54,8 +54,8 @@ Quatorze champs, tous présents dans chaque état, dans cet ordre : `version`, `
 `debut`, `fin`, `groupe`, `empreintes`, `log`, `message`, `ecarts`, `dimensions`, `volume`,
 `fichiers`, `vues` (`CHAMPS` dans `ide/src/etat.rs`). Leur contenu et les seuls champs qui
 peuvent valoir `null` : `docs/generer.md`. Valeurs de `etat` : `en cours`, `OK`,
-`AVERTISSEMENT`, `ÉCHEC`, `erreur d'usage`, `interrompu` ; `code` va avec (`null`, 0, 1, 2,
-130).
+`AVERTISSEMENT`, `ÉCHEC`, `erreur d'usage`, `interrompu` ; `code` va avec : `null` en cours,
+0 pour OK et AVERTISSEMENT, 1 ÉCHEC, 2 erreur d'usage, 130 interrompu.
 
 Le lecteur Rust refuse, au lieu de deviner, et l'écran montre « ? état illisible » avec la
 raison :
@@ -75,8 +75,8 @@ raison :
 - `groupe` (le groupe de processus du run) sert à Arrêter un run de terminal, sous la garde
   décrite dans `ide/CLAUDE.md` (« Runs »).
 - `out/<nom>.log` s'ouvre après la prise du verrou, et il est remplacé à chaque run. L'écran
-  en montre la trace, dépliée d'office sur un ÉCHEC ou une erreur d'usage ; `log` le nomme,
-  relatif à `out/`.
+  en montre la trace, dépliée d'office sur un ÉCHEC ou une erreur d'usage quand la fenêtre
+  a au moins 520 px de haut ; `log` le nomme, relatif à `out/`.
 
 ## Vérifier
 

@@ -196,8 +196,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
   sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
   test, comme une erreur de la page.
-- Sur ce poste (Arch), le banc tourne sur Chromium : le WebKit de Playwright ne démarre pas,
-  il lui manque des bibliothèques système dont ICU 74 (`libicu74`), écrites au résumé. Un banc
+- Sur Arch, le banc tourne sur Chromium (raison : `docs/ide.md`, « Banc d'écran »). Un banc
   sauté (aucun navigateur ne démarre) ne prouve rien : la preuve d'écran reste à faire. Le
   rendu réel sous WebKitGTK n'est prouvé que par la recette à la main.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur

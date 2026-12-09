@@ -82,7 +82,8 @@ quelque chose change.
   la marque des vues PNG.
 
 **Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres (choix gardé dans les
-préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient.
+préférences). Une vignette s'ouvre en grand à la place de la 3D ; « ← 3D » ou Échap y revient
+(Échap focalisé sur la ligne d'état pendant un run arrête d'abord le run).
 
 ## États à l'écran
 
@@ -92,7 +93,7 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 | État | Quand | Vue 3D | Vues PNG |
 | --- | --- | --- | --- |
 | ○ jamais généré | aucun `out/<nom>.json` | vide | vides |
-| ↻ en cours | run de l'appli, ou « en cours » sur disque avec le verrou tenu ; « terminal » quand le run n'est pas de l'appli. Chrono dès que l'état « en cours » est écrit, et Arrêter | grisée sous « en cours » | grisées |
+| ↻ en cours | run de l'appli, ou « en cours » sur disque avec le verrou tenu ; « terminal » quand le run n'est pas de l'appli. Chrono dès que l'état « en cours » du run est écrit, verrou tenu (absent le temps qu'un run remplacé s'annule), et Arrêter | grisée sous « en cours » | grisées |
 | … en attente | run demandé, derrière un autre run de l'appli ou derrière un run de terminal (« terminal », Arrêter possible) | grisée | grisées |
 | ✓ OK | état final OK, empreintes à jour | nette | nettes |
 | ! AVERTISSEMENT | état final AVERTISSEMENT, le nombre d'écarts | nette | nettes |
@@ -100,8 +101,11 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 | ✗ erreur d'usage | état final erreur d'usage, avec le message de `generer` | comme ÉCHEC | comme ÉCHEC |
 | ■ interrompu | état « interrompu », « en cours » sur disque avec le verrou libre (run tué par `kill -9`), ou Arrêter | marquée périmée | nettes |
 | △ périmé | OK ou AVERTISSEMENT dont la source ou une dépendance a changé : le nom des fichiers changés | marquée périmée | marquées périmées |
-| ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | inchangée | inchangées |
+| ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | dernière montrée gardée, sans marque | dernières montrées gardées, sans marque |
 
+- **3D d'un ÉCHEC ou d'un interrompu** : `generer` vide `out/<nom>/` en début de run ; la
+  3D montre la géométrie gardée en mémoire depuis l'ouverture de l'appli. Après un
+  redémarrage, elle dit « pas de STL : régénérer ».
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
   attente, Générer devient « Relancer ».
@@ -113,17 +117,23 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 
 ## Arrêter
 
-Le bouton paraît pendant un run, sur la ligne d'état (Échap depuis la ligne d'état).
+Le bouton paraît pendant un run, sur la ligne d'état. Échap, le focus sur la ligne d'état,
+arrête aussi, sans confirmation.
 
 - **Run de l'appli** : SIGTERM au groupe de processus de `generer`, SIGKILL 2 s plus tard s'il
-  n'est pas sorti. `generer` écrit « interrompu » et sort en 130 ; l'écran passe à
-  « ■ interrompu ». Le prochain enregistrement ou Générer relance.
+  n'est pas sorti. L'écran montre « ■ interrompu » pendant l'arrêt. `generer` écrit l'état
+  « interrompu » et sort en 130 s'il tenait déjà le verrou ; arrêté avant (démarrage, attente
+  d'un autre run), il sort sans écrire d'état, et l'écran revient au dernier état sur disque.
+  Le prochain enregistrement ou Générer relance.
 - **Run de terminal** (lancé par Claude dans Konsole, D21) : même bouton. L'appli lit `groupe`
   dans l'état « en cours » et ne le signale que si l'état est « en cours », le verrou tenu, et
   le groupe supérieur à 1 et différent du sien. L'état se relit après la sonde, la garde se
   relit avant le SIGKILL. Refus affichés : « aucun run en cours », « le run est déjà fini
   (verrou libre) », « groupe de processus <n> refusé ». Dans le terminal, `generer` écrit
   « generer : interrompu » et sort en 130.
+- **En attente derrière un run de terminal** : Arrêter retire le run demandé par l'appli et
+  arrête le run du terminal ; si la garde refuse ce dernier, le refus n'est pas affiché, le
+  retrait suffit.
 - **Risque accepté** : ce groupe est celui de la commande du terminal. Un `generer` lancé
   sans contrôle de tâches (`sh init.sh`, `make`, outil Bash d'un agent) partage le groupe de
   son lanceur, qui est coupé avec lui.
@@ -136,13 +146,13 @@ référence que `cargo test` écrit dans `tests/fixtures/contrat/` : aucun état
 
 | Fichier de `tests/ecran/` | Couvre |
 | --- | --- |
-| `test_ecran.py` | chargement de la page avec le bouchon, régions nommées |
+| `test_ecran.py` | chargement de la page avec le bouchon (CSP, région « pièce »), réponses du pont, requête distante et erreur de page qui font échouer le test |
 | `test_etabli.py` | chaque état et marque, les mises en page selon la taille de fenêtre, contraste, texte non fiable posé en texte |
 | `test_vues.py` | caméra de départ, gardée ou remise, « recadrer », repli sans WebGL, « +6 vues », vue en grand |
-| `test_clavier.py` | table focus × touche, ordre de tabulation, Arrêter (run de l'appli et de terminal), chrono, champ de cote, annonces |
+| `test_clavier.py` | table focus × touche, ordre de tabulation, régions nommées, Arrêter (run de l'appli et de terminal), chrono, champ de cote, annonces |
 
 Le banc essaie le WebKit de Playwright, le plus proche du WebKitGTK de Tauri, puis Chromium,
-et écrit au résumé de pytest lequel a tourné (`navigateur : …`). Sur un poste Arch, c'est
+et écrit au résumé de pytest lequel a tourné (`navigateur : …`). Sur Arch, c'est
 Chromium : le WebKit de Playwright ne démarre pas, il lui manque des bibliothèques système
 attendues sous leur nom Ubuntu, dont ICU 74 (`libicu74`) ; le résumé en donne la liste. Sans
 navigateur qui démarre, le banc est sauté : il ne prouve alors rien.
