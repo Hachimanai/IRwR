@@ -13,7 +13,6 @@
     "ecarts": [],
     "etat": "ÉCHEC",
     "externe": false,
-    "fin": "2026-12-08T16:30:01+01:00",
     "jeton": "635960f026e44b6c",
     "log": "exemple.log",
     "message": "/chemin/du/depot/pieces/exemple/piece.py a levé une exception",

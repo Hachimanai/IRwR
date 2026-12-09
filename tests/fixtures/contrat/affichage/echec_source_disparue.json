@@ -13,7 +13,6 @@
     "ecarts": [],
     "etat": "ÉCHEC",
     "externe": false,
-    "fin": "2026-12-08T16:30:01+01:00",
     "jeton": "077f3e3abed5271c",
     "log": "exemple.log",
     "message": "erreur inattendue (FileNotFoundError : [Errno 2] No such file or directory: '/chemin/du/depot/pieces/exemple/piece.py')",

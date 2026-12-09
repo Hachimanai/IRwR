@@ -431,6 +431,12 @@ impl Runs {
         if self.ferme {
             return;
         }
+        // Un Générer en attente le reste : un enregistrement ne le rend pas sautable.
+        let attendu = self.pieces.get(nom).and_then(|s| s.voulu.as_ref());
+        let declencheur = match attendu {
+            Some(v) if v.declencheur == Declencheur::Bouton => Declencheur::Bouton,
+            _ => declencheur,
+        };
         let echeance = match declencheur {
             Declencheur::Bouton => maintenant,
             Declencheur::Enregistrement | Declencheur::Dependance => maintenant + ATTENTE,
@@ -598,7 +604,7 @@ impl Runs {
             };
             suivi.bloque = None;
             if voulu.declencheur != Declencheur::Bouton
-                && deja_produit(&self.racine, &self.sortie, &nom)
+                && deja_produit(&self.racine, &self.sortie, &nom, self.dependances.get(&nom))
             {
                 continue;
             }
@@ -664,7 +670,17 @@ impl Runs {
     pub fn file(&self) -> FileDesRuns {
         let mut file = FileDesRuns::default();
         for (nom, suivi) in &self.pieces {
-            if let Some(demande) = suivi.demande() {
+            let mut demande = suivi.demande();
+            // Un run voulu qu'un autre précède attend, même demandé avant lui.
+            let devance = suivi.run.is_none()
+                && suivi
+                    .voulu
+                    .as_ref()
+                    .is_some_and(|v| self.derriere_un_autre_run(nom, v.echeance));
+            if demande == Some(Demande::Lance) && devance {
+                demande = Some(Demande::EnAttente);
+            }
+            if let Some(demande) = demande {
                 file.demandes.insert(nom.clone(), demande);
             }
             if let Some(erreur) = &suivi.erreur {
@@ -769,14 +785,20 @@ fn sonder(sortie: &Path, nom: &str) -> Verrou {
     etat::sonder_verrou(&sortie.join(format!("{nom}.lock")))
 }
 
-/// Vrai si `out/<nom>.json` est un état final produit, qui a haché la source de la pièce, et dont
-/// aucune empreinte n'a changé : un run de terminal a déjà rendu la version courante.
-fn deja_produit(racine: &Path, sortie: &Path, nom: &str) -> bool {
+/// Vrai si `out/<nom>.json` est un état final produit qui a haché la source et chaque dépendance
+/// `connue`, sans empreinte changée : un run de terminal a déjà rendu la version courante.
+fn deja_produit(
+    racine: &Path,
+    sortie: &Path,
+    nom: &str,
+    connues: Option<&BTreeSet<String>>,
+) -> bool {
     let source = format!("pieces/{nom}/");
     matches!(
         etat::lire(racine, sortie, nom),
         EtatLu::Lu { etat, perimes } if perimes.is_empty()
             && etat.empreintes.keys().any(|chemin| chemin.starts_with(&source))
+            && connues.into_iter().flatten().all(|f| etat.empreintes.contains_key(f))
             && matches!(
                 etat.etat,
                 NomEtat::Ok | NomEtat::Avertissement | NomEtat::Echec | NomEtat::ErreurUsage
@@ -1220,6 +1242,7 @@ mod tests {
                 serde_json::to_string(&etat).unwrap(),
             )
             .unwrap();
+            runs.relire_l_etat("a");
             let maintenant = Instant::now();
             runs.demander("a", quoi, maintenant);
             let lances = runs.avancer(maintenant + ATTENTE).len();
@@ -1284,6 +1307,20 @@ mod tests {
             lance(&mut runs, "ok.json", kit_seul, Declencheur::Dependance),
             1
         );
+        // Un ÉCHEC sorti avant ses imports ne liste pas kit.py, connu d'un run réussi : relance.
+        assert_eq!(
+            lance(&mut runs, "ok.json", &a_jour, Declencheur::Enregistrement),
+            0
+        );
+        assert_eq!(
+            lance(
+                &mut runs,
+                "echec.json",
+                source_seule,
+                Declencheur::Dependance
+            ),
+            1
+        );
         fs::remove_dir_all(racine).unwrap();
     }
 
@@ -1308,6 +1345,18 @@ mod tests {
         runs.demander("d", Declencheur::Enregistrement, maintenant);
         assert_eq!(runs.file().demande("c"), Some(Demande::Lance));
         assert_eq!(runs.file().demande("d"), Some(Demande::EnAttente));
+        // Un Générer demandé après un enregistrement passe devant : l'enregistrement attend.
+        let mut seuls = Runs::new(&racine, introuvable(&racine));
+        seuls.demander("e", Declencheur::Enregistrement, maintenant);
+        assert_eq!(seuls.file().demande("e"), Some(Demande::Lance));
+        seuls.demander("f", Declencheur::Bouton, maintenant + ATTENTE / 2);
+        assert_eq!(seuls.file().demande("f"), Some(Demande::Lance));
+        assert_eq!(seuls.file().demande("e"), Some(Demande::EnAttente));
+        // Générer en attente reste Générer quand un enregistrement suit.
+        runs.demander("d", Declencheur::Bouton, maintenant);
+        runs.demander("d", Declencheur::Enregistrement, maintenant);
+        let voulu = runs.pieces["d"].voulu.as_ref().unwrap();
+        assert_eq!(voulu.declencheur, Declencheur::Bouton);
         fs::remove_dir_all(racine).unwrap();
     }
 

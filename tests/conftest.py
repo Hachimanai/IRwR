@@ -10,6 +10,14 @@ import pytest
 from atelier.generer import main
 
 COMMUN = Path(__file__).resolve().parents[1] / "commun"
+BANC = Path(__file__).resolve().parent / "ecran"
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Le banc d'écran passe en dernier, après tout autre tri : son navigateur, ouvert pour la
+    session, garde une boucle asyncio qui ferait échouer l'`asyncio.run` du menu de `generer`."""
+    items.sort(key=lambda item: BANC in item.path.parents)
 
 BOITE = """
 from build123d import Align, Box, BuildPart, Locations

@@ -331,10 +331,19 @@ def test_log_sur_un_disque_plein_l_etat_final_s_ecrit(depot):
     assert depot.verrou_libre("pleine")
 
 
-@pytest.mark.parametrize("ou", ["ouverture du log", "copie des flux"])
+@pytest.mark.parametrize("ou", ["ouverture du log", "copie des flux", "état en cours"])
 def test_signal_avant_le_run_donne_interrompu(depot, monkeypatch, ou):
     flux = sys.stdout, sys.stderr
-    if ou == "ouverture du log":
+    if ou == "état en cours":
+        ecrire = generer._ecrire_etat
+
+        def ecrire_puis_signal(base, nom, etat):
+            ecrire(base, nom, etat)
+            if etat["etat"] == generer.EN_COURS:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(generer, "_ecrire_etat", ecrire_puis_signal)
+    elif ou == "ouverture du log":
         def ouvrir(chemin, *args, **options):
             if str(chemin).endswith(".log"):
                 raise KeyboardInterrupt
@@ -352,8 +361,11 @@ def test_signal_avant_le_run_donne_interrompu(depot, monkeypatch, ou):
         monkeypatch.setattr(generer, "_Copie", Copie)
     depot.boite("alpha")
     assert depot.generer("alpha") == 130
-    etat = depot.etat("alpha")  # source pas encore lue : `empreintes` vide, comme une source disparue
-    assert (etat["etat"], etat["code"], etat["message"], etat["empreintes"]) == ("interrompu", 130, None, {})
+    etat = depot.etat("alpha")
+    # Avant la lecture de la source, `empreintes` reste vide, comme une source disparue.
+    lue = {"pieces/alpha/piece.py"} if ou == "état en cours" else set()
+    assert (etat["etat"], etat["code"], etat["message"]) == ("interrompu", 130, None)
+    assert set(etat["empreintes"]) == lue
     assert (sys.stdout, sys.stderr) == flux
     assert depot.verrou_libre("alpha")
 

@@ -98,7 +98,8 @@ pub struct Affichage {
     pub arreter: bool,
     /// Début du run en cours, pour le chrono.
     pub chrono: Option<String>,
-    /// Fin du dernier run.
+    /// Fin du dernier run, d'où l'écran tire `age`.
+    #[serde(skip)]
     pub fin: Option<String>,
     /// Date dont l'écran montre l'âge : la fin du dernier run, rien pendant un run.
     pub age: Option<String>,

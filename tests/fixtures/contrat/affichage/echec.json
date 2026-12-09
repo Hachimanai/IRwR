@@ -22,7 +22,6 @@
     ],
     "etat": "ÉCHEC",
     "externe": false,
-    "fin": "2026-12-08T16:30:04+01:00",
     "jeton": "474b56010738d987",
     "log": "exemple.log",
     "message": "rien n'est exporté",
