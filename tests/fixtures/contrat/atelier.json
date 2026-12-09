@@ -1,0 +1,83 @@
+{
+  "ecartes": [
+    "Mauvais"
+  ],
+  "pieces": [
+    {
+      "affichage": {
+        "arreter": false,
+        "chrono": null,
+        "detail": null,
+        "dimensions": null,
+        "ecarts": [],
+        "etat": "jamais",
+        "externe": false,
+        "fin": null,
+        "log": null,
+        "message": null,
+        "mot": "jamais généré",
+        "perimes": [],
+        "pngs": null,
+        "stl": null,
+        "symbole": "○",
+        "volume": null,
+        "vue_3d": "vide",
+        "vues": null,
+        "vues_png": "vide"
+      },
+      "cotes": {
+        "cotes": [
+          {
+            "ligne": 1,
+            "litterale": true,
+            "nom": "PAS",
+            "texte": "14.0"
+          },
+          {
+            "ligne": 2,
+            "litterale": false,
+            "nom": "TOTAL",
+            "texte": "2 * PAS"
+          }
+        ],
+        "empreinte": "526d4a6bcb0b30c3e4510f7ff2cadc346a589b63fafcdce49e9e4fe488ca508d",
+        "fichier": "piece.py"
+      },
+      "filiere": "build123d",
+      "lancement": null,
+      "nom": "exemple"
+    },
+    {
+      "affichage": {
+        "arreter": false,
+        "chrono": null,
+        "detail": null,
+        "dimensions": null,
+        "ecarts": [],
+        "etat": "jamais",
+        "externe": false,
+        "fin": null,
+        "log": null,
+        "message": null,
+        "mot": "jamais généré",
+        "perimes": [],
+        "pngs": null,
+        "stl": null,
+        "symbole": "○",
+        "volume": null,
+        "vue_3d": "vide",
+        "vues": null,
+        "vues_png": "vide"
+      },
+      "cotes": {
+        "cotes": [],
+        "empreinte": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "fichier": "scene.py"
+      },
+      "filiere": "blender",
+      "lancement": null,
+      "nom": "neuve"
+    }
+  ],
+  "sortie": "/depot/out"
+}

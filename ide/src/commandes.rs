@@ -867,4 +867,34 @@ mod tests {
         }));
         assert!(refus.is_err());
     }
+
+    /// Enveloppe de référence de la commande `atelier`, lue par le banc d'écran : écrite si elle
+    /// manque, comparée sinon. `sortie` y vaut `/depot/out`, hors de tout dossier jetable.
+    #[test]
+    fn la_sortie_de_reference_de_l_atelier() {
+        let racine = depot("atelier-reference");
+        fs::write(
+            racine.join("pieces/exemple/piece.py"),
+            "PAS = 14.0  # pas\nTOTAL = 2 * PAS\n",
+        )
+        .unwrap();
+        let mut atelier =
+            serde_json::to_value(photographier(&racine, &FileDesRuns::default())).unwrap();
+        atelier["sortie"] = "/depot/out".into();
+        let texte = serde_json::to_string_pretty(&atelier).unwrap() + "\n";
+        let fichier = fixtures().join("../atelier.json");
+        match fs::read_to_string(&fichier) {
+            Ok(ecrit) => assert_eq!(
+                ecrit,
+                texte,
+                "{} diffère : le supprimer pour le réécrire",
+                fichier.display()
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::write(&fichier, texte).unwrap()
+            }
+            Err(e) => panic!("{} : {e}", fichier.display()),
+        }
+        fs::remove_dir_all(racine).unwrap();
+    }
 }

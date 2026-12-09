@@ -139,8 +139,11 @@ contredire ces règles.
     source a l'heure de modification la plus récente (égalité : la première par nom) ;
   - `noter_preferences` refuse une pièce hors de l'inventaire et écrit par un temporaire du
     même dossier, puis un renommage ;
-  - `cargo test` écrit et compare ses réponses de référence dans
-    `tests/fixtures/contrat/preferences/`, que lit le bouchon du banc d'écran.
+  - `cargo test` écrit et compare les réponses de référence de `preferences` (calculées par
+    `lire` et `a_ouvrir`) dans `tests/fixtures/contrat/preferences/`, et l'enveloppe de
+    `atelier` dans `tests/fixtures/contrat/atelier.json` : le bouchon du banc d'écran les lit ;
+  - un temporaire laissé (lien, tube nommé) est supprimé puis recréé (`create_new`), jamais
+    suivi.
 - **Noms en français**, comme le Python du dépôt (`inventaire`, `etat`, `cotes`, `runs`).
 
 ## Vérifier avant de conclure
@@ -153,8 +156,9 @@ contredire ces règles.
 - Banc d'écran : `uv run pytest tests/ecran` sert `ui/` en statique (avec la CSP de
   `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Le
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
-  bâties en Python depuis `tests/fixtures/contrat/affichage/` et `preferences/` : aucun état
-  recalculé en JS. Toute requête hors du serveur local est arrêtée et fait échouer le test.
+  bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/` et `atelier.json` :
+  aucun état recalculé en JS. Toute requête hors du serveur local est arrêtée et fait échouer le
+  test, comme une erreur de la page.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
 - cargo et WebKitGTK sont facultatifs : `init.sh` les signale sans échouer, et le travail de

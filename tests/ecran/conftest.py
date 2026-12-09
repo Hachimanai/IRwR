@@ -72,8 +72,8 @@ def navigateur(request: pytest.FixtureRequest) -> Iterator[Browser]:
 
 @pytest.fixture
 def ecran(navigateur: Browser, serveur: str) -> Iterator[Ecran]:
-    """Une page neuve ; toute requête hors du serveur local est arrêtée, relevée, et fait échouer
-    le test à son démontage."""
+    """Une page neuve ; une requête hors du serveur local est arrêtée et relevée. Elle fait échouer
+    le test à son démontage, comme une erreur de la page."""
     contexte = navigateur.new_context()
     page = contexte.new_page()
     vu = Ecran(page, serveur)
@@ -93,8 +93,7 @@ def ecran(navigateur: Browser, serveur: str) -> Iterator[Ecran]:
     )
     yield vu
     contexte.close()
-    if vu.distantes:
-        pytest.fail(f"requêtes vers une origine distante : {vu.distantes}")
+    vu.relever()
 
 
 def pytest_terminal_summary(terminalreporter: Any, config: pytest.Config) -> None:

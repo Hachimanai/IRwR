@@ -59,6 +59,21 @@ pub(crate) mod tests {
         dossier
     }
 
+    /// Sortie de référence lue par le banc d'écran : écrite si elle manque, comparée sinon. Changée
+    /// exprès : supprimer le fichier et relancer.
+    pub(crate) fn comparer_a_la_reference(fichier: &Path, texte: &str) {
+        match fs::read_to_string(fichier) {
+            Ok(ecrit) => assert_eq!(
+                ecrit,
+                texte,
+                "{} diffère : le supprimer pour le réécrire",
+                fichier.display()
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => fs::write(fichier, texte).unwrap(),
+            Err(e) => panic!("{} : {e}", fichier.display()),
+        }
+    }
+
     fn faux_depot(racine: &Path) {
         fs::create_dir_all(racine.join("pieces/gachette")).unwrap();
         fs::create_dir_all(racine.join("atelier")).unwrap();

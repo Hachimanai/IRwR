@@ -5,7 +5,7 @@ use crate::inventaire::{FICHIERS, Piece};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -22,9 +22,8 @@ pub struct Preferences {
     pub vues_depliees: bool,
 }
 
-/// Les préférences de `fichier`. Absent : les défauts. Illisible (pas un fichier régulier, trop
-/// gros, JSON faux) : les défauts, tracés sur stderr. Ouvert sans attente : un tube nommé à sa
-/// place ne fige pas l'appli.
+/// Les préférences de `fichier` ; absent, les défauts ; illisible (pas un fichier régulier, trop
+/// gros, JSON faux), les défauts tracés. Ouvert sans attente : un tube nommé ne fige rien.
 pub fn lire(fichier: &Path) -> Preferences {
     match lire_le_texte(fichier).and_then(|texte| {
         serde_json::from_slice(&texte).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))
@@ -62,8 +61,8 @@ fn lire_le_texte(fichier: &Path) -> io::Result<Vec<u8>> {
     Ok(texte)
 }
 
-/// Écrit les préférences par un fichier temporaire du même dossier puis un renommage ; crée le
-/// dossier s'il manque.
+/// Écrit les préférences par un temporaire neuf du même dossier, puis un renommage ; crée le
+/// dossier s'il manque. Un temporaire laissé (lien, tube) est remplacé, jamais suivi.
 pub fn ecrire(fichier: &Path, preferences: &Preferences) -> io::Result<()> {
     let dossier = fichier
         .parent()
@@ -71,9 +70,25 @@ pub fn ecrire(fichier: &Path, preferences: &Preferences) -> io::Result<()> {
     fs::create_dir_all(dossier)?;
     let temporaire = dossier.join(format!(".{FICHIER}.tmp"));
     let texte = serde_json::to_string_pretty(preferences)
-        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
-    fs::write(&temporaire, texte + "\n")?;
-    fs::rename(&temporaire, fichier)
+        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?
+        + "\n";
+    match fs::remove_file(&temporaire) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let ecrit = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporaire)
+        .and_then(|mut neuf| {
+            neuf.write_all(texte.as_bytes())?;
+            neuf.sync_all()
+        })
+        .and_then(|()| fs::rename(&temporaire, fichier));
+    if ecrit.is_err() {
+        let _ = fs::remove_file(&temporaire);
+    }
+    ecrit
 }
 
 /// Ce que l'écran rouvre : la dernière pièce si elle est encore dans l'inventaire, sinon la
@@ -102,8 +117,9 @@ fn modifiee(racine: &Path, nom: &str) -> Option<std::time::SystemTime> {
         .iter()
         .filter_map(|(fichier, _)| {
             fs::metadata(racine.join("pieces").join(nom).join(fichier))
-                .and_then(|meta| meta.modified())
                 .ok()
+                .filter(fs::Metadata::is_file)
+                .and_then(|meta| meta.modified().ok())
         })
         .max()
 }
@@ -112,7 +128,7 @@ fn modifiee(racine: &Path, nom: &str) -> Option<std::time::SystemTime> {
 mod tests {
     use super::*;
     use crate::inventaire::inventaire;
-    use crate::tests::{dossier_jetable, fixtures};
+    use crate::tests::{comparer_a_la_reference, dossier_jetable, fixtures};
     use std::fs::FileTimes;
     use std::time::{Duration, SystemTime};
 
@@ -276,35 +292,71 @@ mod tests {
         fs::remove_dir_all(racine).unwrap();
     }
 
-    /// Réponses de référence de la commande `preferences`, lues par le bouchon de l'écran :
-    /// écrites si elles manquent, comparées sinon. Changée exprès : supprimer et relancer.
+    #[test]
+    fn un_temporaire_laisse_est_remplace_sans_etre_suivi() {
+        let racine = dossier_jetable("prefs-temporaire");
+        let fichier = racine.join(FICHIER);
+        let cible = racine.join("cible");
+        fs::write(&cible, "intacte").unwrap();
+        let temporaire = racine.join(format!(".{FICHIER}.tmp"));
+        std::os::unix::fs::symlink(&cible, &temporaire).unwrap();
+        let ecrites = Preferences {
+            derniere_piece: Some("a".to_owned()),
+            vues_depliees: true,
+        };
+        ecrire(&fichier, &ecrites).unwrap();
+        assert_eq!(fs::read_to_string(&cible).unwrap(), "intacte");
+        assert_eq!(lire(&fichier), ecrites);
+        let chemin = std::ffi::CString::new(temporaire.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY : chemin terminé par un zéro, valable le temps de l'appel.
+        assert_eq!(unsafe { libc::mkfifo(chemin.as_ptr(), 0o600) }, 0);
+        ecrire(&fichier, &Preferences::default()).unwrap();
+        assert_eq!(lire(&fichier), Preferences::default());
+        assert!(!temporaire.exists());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_dossier_nomme_comme_une_source_ne_compte_pas() {
+        let racine = dossier_jetable("prefs-dossier-source");
+        piece(&racine, "a", "piece.py", 3000);
+        piece(&racine, "b", "piece.py", 2000);
+        fs::create_dir_all(racine.join("pieces/a/scene.py")).unwrap();
+        assert_eq!(
+            a_ouvrir(Preferences::default(), &racine, &inventaire(&racine).pieces).derniere_piece,
+            Some("b".to_owned())
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Réponses de référence de la commande `preferences`, calculées par `lire` et `a_ouvrir` sur un
+    /// dépôt dont les pièces portent les noms des cas d'affichage du banc ; `ok` est la plus récente.
     #[test]
     fn les_sorties_de_reference_des_preferences() {
+        let racine = dossier_jetable("prefs-reference");
+        piece(&racine, "ok", "piece.py", 10);
+        piece(&racine, "en_cours", "piece.py", 2000);
+        piece(&racine, "echec", "scene.py", 3000);
+        let fichier = racine.join(FICHIER);
+        let notee = |nom: &str| Preferences {
+            derniere_piece: Some(nom.to_owned()),
+            vues_depliees: true,
+        };
+        let cas = [
+            ("fichier_absent", None),
+            ("piece_notee", Some(notee("echec"))),
+            ("piece_disparue", Some(notee("supprimee"))),
+        ];
         let dossier = fixtures().join("preferences");
         fs::create_dir_all(&dossier).unwrap();
-        let cas = [
-            ("defaut", Preferences::default()),
-            (
-                "exemple_deplie",
-                Preferences {
-                    derniere_piece: Some("exemple".to_owned()),
-                    vues_depliees: true,
-                },
-            ),
-        ];
-        for (nom, preferences) in &cas {
-            let texte = serde_json::to_string_pretty(preferences).unwrap() + "\n";
-            let fichier = dossier.join(format!("{nom}.json"));
-            match fs::read_to_string(&fichier) {
-                Ok(ecrit) => assert_eq!(
-                    ecrit,
-                    texte,
-                    "{} diffère : le supprimer pour le réécrire",
-                    fichier.display()
-                ),
-                Err(e) if e.kind() == ErrorKind::NotFound => fs::write(&fichier, texte).unwrap(),
-                Err(e) => panic!("{} : {e}", fichier.display()),
+        for (nom, notees) in &cas {
+            let _ = fs::remove_file(&fichier);
+            if let Some(notees) = notees {
+                ecrire(&fichier, notees).unwrap();
             }
+            let reponse = ouvrir(&racine, &fichier);
+            let texte = serde_json::to_string_pretty(&reponse).unwrap() + "\n";
+            comparer_a_la_reference(&dossier.join(format!("{nom}.json")), &texte);
         }
         for entree in fs::read_dir(&dossier).unwrap() {
             let nom = entree.unwrap().file_name().to_string_lossy().into_owned();
@@ -314,5 +366,6 @@ mod tests {
                 "{nom} ne correspond à aucun cas"
             );
         }
+        fs::remove_dir_all(racine).unwrap();
     }
 }

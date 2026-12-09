@@ -1,6 +1,5 @@
-// Bouchon de window.__TAURI__ pour le banc d'écran : rend telles quelles les réponses préparées
-// par le banc (window.__BOUCHON__.reponses), note chaque appel et pousse les événements émis par
-// le test. Il ne calcule aucun état.
+// Bouchon de window.__TAURI__ : rend telles quelles les réponses préparées par le banc, note
+// chaque appel et pousse les événements émis par le test, sans calculer aucun état.
 (() => {
   const bouchon = window.__BOUCHON__;
   const ecouteurs = new Map();

@@ -1,8 +1,19 @@
 """Premier passage du banc d'écran : la page se charge avec le bouchon, sa région nommée se lit,
 et `pont.js` reçoit les réponses de référence."""
 
+import re
+
 import pytest
-from banc import AFFICHAGES, CONFIGURATION, PREFERENCES, SORTIE, Ecran, atelier
+from banc import (
+    AFFICHAGES,
+    CONFIGURATION,
+    PREFERENCES,
+    RACINE,
+    SORTIE,
+    Ecran,
+    atelier,
+    reponses_par_defaut,
+)
 from playwright.sync_api import Error, expect
 
 CSP = CONFIGURATION["app"]["security"]["csp"]
@@ -38,20 +49,20 @@ def test_la_page_montre_la_region_piece(ecran: Ecran) -> None:
     assert reponse.header_value("content-security-policy") == CSP
     expect(ecran.page.get_by_role("heading", name="Établi")).to_be_visible()
     expect(ecran.page.get_by_role("main", name="pièce")).to_be_attached()
-    assert ecran.erreurs == []
 
 
 def test_le_pont_recoit_les_reponses_de_reference(ecran: Ecran) -> None:
     reponses = {
-        "atelier": atelier("ok", "echec_perime"),
-        "preferences": PREFERENCES["exemple_deplie"],
+        "atelier": atelier("ok", "echec_perime", "echec"),
+        "preferences": PREFERENCES["piece_notee"],
         "noter_preferences": None,
     }
     ecran.ouvrir(reponses)
     vu = ecran.page.evaluate(PONT)
     assert vu["atelier"] == reponses["atelier"]
     assert vu["atelier"]["pieces"][1]["affichage"] == AFFICHAGES["echec_perime"]
-    assert vu["preferences"] == {"derniere_piece": "exemple", "vues_depliees": True}
+    assert vu["preferences"] == {"derniere_piece": "echec", "vues_depliees": True}
+    assert vu["preferences"]["derniere_piece"] in [p["nom"] for p in vu["atelier"]["pieces"]]
     assert vu["noter"] is None
     assert vu["adresse"] == "asset://localhost/" + f"{SORTIE}/ok/face.png".replace("/", "%2F")
     assert vu["recus"] == [{"vu": 1}]
@@ -65,7 +76,6 @@ def test_le_pont_recoit_les_reponses_de_reference(ecran: Ecran) -> None:
     assert vu["appels"][3]["arguments"] == {
         "preferences": {"derniere_piece": "ok", "vues_depliees": True}
     }
-    assert ecran.erreurs == []
 
 
 def test_une_requete_distante_est_arretee_et_relevee(ecran: Ecran) -> None:
@@ -73,4 +83,23 @@ def test_une_requete_distante_est_arretee_et_relevee(ecran: Ecran) -> None:
     with pytest.raises(Error):
         ecran.page.goto("https://exemple.invalid/fuite")
     assert ecran.distantes == ["https://exemple.invalid/fuite"]
+    with pytest.raises(pytest.fail.Exception, match="origine distante"):
+        ecran.relever()
     ecran.distantes.clear()
+
+
+def test_une_erreur_de_la_page_fait_echouer_le_test(ecran: Ecran) -> None:
+    ecran.ouvrir()
+    ecran.page.evaluate("setTimeout(() => { throw new Error('cassé exprès'); })")
+    ecran.page.wait_for_function("new Promise((fin) => setTimeout(() => fin(true), 50))")
+    assert any("cassé exprès" in erreur for erreur in ecran.erreurs)
+    with pytest.raises(pytest.fail.Exception, match="erreurs de la page"):
+        ecran.relever()
+    ecran.erreurs.clear()
+
+
+def test_le_bouchon_ne_repond_qu_a_des_commandes_declarees() -> None:
+    build = (RACINE / "ide" / "build.rs").read_text(encoding="utf-8")
+    liste = build[build.index("const COMMANDES") :]
+    declarees = set(re.findall(r'"([a-z_]+)"', liste[: liste.index("];")]))
+    assert set(reponses_par_defaut()) <= declarees
