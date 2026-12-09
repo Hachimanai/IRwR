@@ -2,19 +2,29 @@
 contraste par état et le texte non fiable, sur les sorties de référence d'`affichage()`."""
 
 import datetime
-import io
 import re
 from typing import Any
 from urllib.parse import quote
 
 import pytest
-from PIL import Image
-from banc import AFFICHAGES, PREFERENCES, RACINE, TRACE, UI, Ecran, atelier, reponses_par_defaut
+from banc import (
+    AFFICHAGES,
+    PREFERENCES,
+    RACINE,
+    TRACE,
+    UI,
+    Ecran,
+    atelier,
+    png,
+    reponses_par_defaut,
+)
 from playwright.sync_api import expect
 
 # Fin du run dans les états d'exemple, plus 12 s : « il y a 12 s ».
 MAINTENANT = datetime.datetime.fromisoformat("2026-12-08T16:30:16+01:00")
 DERNIER_REUSSI = "dernier rendu réussi, pas la version actuelle"
+# La zone 3D et les 4 vues PNG de premier rang, celles que le tableau 4A grise.
+GRISES = ".contenu-3d.grise, .vignette:not([data-secondaire]) img.grise"
 SEUIL_DE_CONTRASTE = 6.0  # DESIGN.md, 12A
 
 
@@ -105,7 +115,7 @@ def test_chaque_etat_du_tableau_4a(ecran: Ecran, cas: str) -> None:
     assert bandeau(ecran, "#vues") == bandeau_png
     texte_3d = page.locator(".texte-3d")
     assert (texte_3d.inner_text() if texte_3d.is_visible() else None) == message
-    grises = page.locator(".grise")
+    grises = page.locator(GRISES)
     assert grises.count() == (5 if marque_3d == "en cours" else 0)
     # Vide : la zone 3D propose Générer (4A), et aucune vue n'est montrée.
     expect(page.locator(".generer-3d")).to_be_visible(visible=cas == "jamais")
@@ -149,7 +159,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     expect(dessus).to_be_visible()
-    assert page.locator(".grise").count() == 5
+    assert page.locator(GRISES).count() == 5
     assert not page.locator(".texte-3d").is_visible()
 
     # ÉCHEC : la 3D garde le dernier STL réussi sous son bandeau, les PNG sont ceux du run.
@@ -158,7 +168,7 @@ def test_les_vues_gardees_suivent_la_memoire_de_la_piece(ecran: Ecran) -> None:
     expect(zone).to_have_attribute("data-stl", "exemple/exemple.stl")
     assert bandeau(ecran, "#zone-3d") == DERNIER_REUSSI
     assert bandeau(ecran, "#vues") is None
-    assert page.locator(".grise").count() == 0
+    assert page.locator(GRISES).count() == 0
 
     # Jamais généré (état supprimé) : la marque vide efface tout.
     ecran.emettre({**atelier("ok"), "pieces": [piece("jamais", "ok")]})
@@ -335,12 +345,6 @@ def test_mise_en_page(ecran: Ecran, largeur: int, hauteur: int) -> None:
         expect(page.get_by_role(role, name=nom)).to_be_visible()
 
 
-def _png(largeur: int, hauteur: int) -> bytes:
-    tampon = io.BytesIO()
-    Image.new("RGB", (largeur, hauteur), "white").save(tampon, "PNG")
-    return tampon.getvalue()
-
-
 @pytest.mark.parametrize("largeur", [1600, 1440, 1100])
 def test_le_bandeau_des_vues_reste_dans_la_fenetre(ecran: Ecran, largeur: int) -> None:
     ecran.page.set_viewport_size({"width": largeur, "height": 480})
@@ -351,7 +355,7 @@ def test_le_bandeau_des_vues_reste_dans_la_fenetre(ecran: Ecran, largeur: int) -
         "droite": (1500, 1141),
         "iso_avant_droite": (1500, 751),
     }.items():
-        ecran.sortie[f"exemple/{vue}.png"] = _png(*taille)
+        ecran.sortie[f"exemple/{vue}.png"] = png(*taille)
     ouvrir(ecran, "echec_perime")
     page = ecran.page
     assert bandeau(ecran, "#vues") == "périmé"
@@ -410,7 +414,8 @@ CONTRASTES = """() => {
     "#ligne-etat .symbole", "#ligne-etat .mot", "#ligne-etat .detail", "#ligne-etat .age",
     ".ligne-piece .symbole", ".ligne-piece .nom", ".bandeau", ".texte-3d", "#lancement",
     ".trace .resume", ".trace .niveau", "#generer", "#bambu", "#nouvelle", ".liste-cotes dd",
-    ".vignette figcaption", ".cotes .intitule", "#nom-piece", "#filiere",
+    ".vignette figcaption", ".cotes .intitule", "#nom-piece", "#filiere", "#recadrer",
+    "#plus-de-vues",
   ];
   return choisis.flatMap((s) => [...document.querySelectorAll(s)])
     .filter((el) => el.offsetParent !== null && el.textContent.trim())

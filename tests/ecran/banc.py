@@ -2,7 +2,9 @@
 du bouchon de `window.__TAURI__`, et la page servie."""
 
 import io
+import itertools
 import json
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,14 +41,32 @@ ENVELOPPE = json.loads((CONTRAT / "atelier.json").read_text(encoding="utf-8"))
 SORTIE = ENVELOPPE["sortie"]
 
 
-def _pixel() -> bytes:
+def png(largeur: int, hauteur: int) -> bytes:
+    """Un PNG blanc de `largeur` × `hauteur` px."""
     tampon = io.BytesIO()
-    Image.new("RGB", (1, 1), "white").save(tampon, "PNG")
+    Image.new("RGB", (largeur, hauteur), "white").save(tampon, "PNG")
     return tampon.getvalue()
 
 
-# Un PNG d'un pixel blanc et une trace de run, servis par défaut pour out/.
-PIXEL = _pixel()
+def pave(x: float, y: float, z: float) -> bytes:
+    """STL binaire d'un pavé de `x` × `y` × `z` mm posé sur Z = 0, à partir de l'origine."""
+    coins = list(itertools.product((0.0, x), (0.0, y), (0.0, z)))
+    # Deux triangles par face, dans l'ordre direct vu de l'extérieur.
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    triangles = [t for a, b, c, d in faces for t in ((a, b, c), (a, c, d))]
+    corps = b"".join(
+        struct.pack("<3f", 0.0, 0.0, 0.0)
+        + b"".join(struct.pack("<3f", *coins[i]) for i in triangle)
+        + b"\0\0"
+        for triangle in triangles
+    )
+    return bytes(80) + struct.pack("<I", len(triangles)) + corps
+
+
+# Un PNG d'un pixel blanc, un pavé de 20 × 10 × 10 mm (les dimensions des états d'exemple) et
+# une trace de run, servis par défaut pour out/.
+PIXEL = png(1, 1)
+PAVE = pave(20, 10, 10)
 TRACE = "generer : trace du run\n".encode()
 
 
@@ -91,7 +111,7 @@ class Ecran:
     distantes: list[str] = field(default_factory=list)
     erreurs: list[str] = field(default_factory=list)
     # Fichiers de out/ servis par le protocole asset, par chemin relatif à `out/` ; à défaut,
-    # un pixel pour un PNG et une trace pour un .log.
+    # un pixel pour un PNG, le pavé pour un STL et une trace pour un .log.
     sortie: dict[str, bytes] = field(default_factory=dict)
 
     def lire(self, relatif: str) -> bytes | None:
@@ -100,6 +120,8 @@ class Ecran:
             return self.sortie[relatif]
         if relatif.endswith(".png"):
             return PIXEL
+        if relatif.endswith(".stl"):
+            return PAVE
         if relatif.endswith(".log"):
             return TRACE
         return None

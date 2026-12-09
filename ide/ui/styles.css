@@ -349,6 +349,52 @@ body {
   max-height: 100%;
 }
 
+/* Toile de three.js : sa taille de dessin suit la zone, sa taille affichée vient d'ici. */
+.toile-3d {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.recadrer {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+}
+
+/* Vue PNG en grand, à la place de la 3D : à sa taille réelle, la zone défile. */
+.grand {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fond);
+}
+
+.tete-grand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--secondaire);
+}
+
+.cadre-grand {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.image-grand {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+}
+
 /* Marque d'une vue : un bandeau opaque posé à côté de la vue grisée, jamais dedans. */
 .bandeau {
   margin: 0;
@@ -455,6 +501,16 @@ body {
   gap: 4px;
   margin: 0;
   min-width: 0;
+}
+
+.vignette .ouvrir {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: zoom-in;
 }
 
 /* Boîte fixe : toutes les vues ont la même hauteur, quelle que soit la forme du PNG. */

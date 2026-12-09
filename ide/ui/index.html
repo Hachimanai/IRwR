@@ -29,11 +29,16 @@
     <p id="refus" class="alerte" hidden></p>
     <section id="zone-3d" class="zone-3d" aria-label="vue 3D">
       <div class="vue contenu-3d"><img class="repli-iso" alt="vue iso, à la place de la 3D" hidden></div>
-      <p class="bandeau" hidden></p>
       <div class="message-3d" hidden>
         <p class="texte-3d"></p>
         <button class="bouton action generer-3d" type="button" hidden>Générer</button>
       </div>
+      <button id="recadrer" class="bouton recadrer" type="button" title="revenir à l'angle de départ (double-clic)" hidden>recadrer</button>
+      <div class="grand" hidden>
+        <p class="tete-grand"><button id="retour-3d" class="bouton" type="button" title="Échap">← 3D</button> <span class="legende-grand"></span></p>
+        <div class="cadre-grand"><img class="image-grand" alt=""></div>
+      </div>
+      <p class="bandeau" hidden></p>
     </section>
     <details id="trace" class="trace" hidden>
       <summary class="resume"></summary>
@@ -46,11 +51,18 @@
     <section id="vues" class="vues" aria-label="vues">
       <p class="bandeau" hidden></p>
       <div class="grille">
-        <figure class="vue vignette" data-vue="dessus"><img alt="vue dessus" hidden><figcaption>dessus</figcaption></figure>
-        <figure class="vue vignette" data-vue="face"><img alt="vue face" hidden><figcaption>face</figcaption></figure>
-        <figure class="vue vignette" data-vue="droite"><img alt="vue droite" hidden><figcaption>droite</figcaption></figure>
-        <figure class="vue vignette" data-vue="iso_avant_droite"><img alt="vue iso avant droite" hidden><figcaption>iso</figcaption></figure>
+        <figure class="vue vignette" data-vue="dessus"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue dessus" hidden></button><figcaption>dessus</figcaption></figure>
+        <figure class="vue vignette" data-vue="face"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue face" hidden></button><figcaption>face</figcaption></figure>
+        <figure class="vue vignette" data-vue="droite"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue droite" hidden></button><figcaption>droite</figcaption></figure>
+        <figure class="vue vignette" data-vue="iso_avant_droite"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue iso avant droite" hidden></button><figcaption>iso</figcaption></figure>
+        <figure class="vue vignette" data-vue="iso_avant_gauche" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue iso avant gauche" hidden></button><figcaption>iso avant gauche</figcaption></figure>
+        <figure class="vue vignette" data-vue="iso_arriere_droite" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue iso arrière droite" hidden></button><figcaption>iso arrière droite</figcaption></figure>
+        <figure class="vue vignette" data-vue="iso_arriere_gauche" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue iso arrière gauche" hidden></button><figcaption>iso arrière gauche</figcaption></figure>
+        <figure class="vue vignette" data-vue="dessous" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue dessous" hidden></button><figcaption>dessous</figcaption></figure>
+        <figure class="vue vignette" data-vue="arriere" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue arrière" hidden></button><figcaption>arrière</figcaption></figure>
+        <figure class="vue vignette" data-vue="gauche" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue gauche" hidden></button><figcaption>gauche</figcaption></figure>
       </div>
+      <button id="plus-de-vues" class="bouton" type="button" aria-expanded="false" aria-controls="vues" hidden>+6 vues</button>
     </section>
     <section class="cotes" aria-label="cotes">
       <h2 class="intitule">Cotes</h2>

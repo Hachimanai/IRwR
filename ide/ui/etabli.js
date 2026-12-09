@@ -1,6 +1,7 @@
 // Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
 import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
+import * as vue3d from "./vue3d.js";
 
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
 const COPIE = "/nouvelle-piece";
@@ -26,10 +27,15 @@ const ecran = {
   atelier: null,
   choisie: null,
   depliees: false,
+  // Vue PNG ouverte en grand à la place de la 3D, par son nom (19A).
+  grande: null,
+  // Adresse d'un STL que la vue 3D n'a pas pu lire.
+  stlIllisible: null,
   recu: false,
   // Préférences lues : l'atelier reçu avant elles attend, la pièce à rouvrir n'est pas connue.
   pret: false,
-  // Par pièce : le dernier STL et les derniers PNG reçus, gardés quand le cœur envoie null.
+  // Par pièce : le dernier STL, les derniers PNG et les directions des vues reçus, gardés quand
+  // le cœur envoie null.
   memoire: new Map(),
   // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
   trace: "",
@@ -40,10 +46,11 @@ const ecran = {
 const webgl = (() => {
   try {
     const toile = document.createElement("canvas");
-    return Boolean(toile.getContext("webgl2") || toile.getContext("webgl"));
+    if (!(toile.getContext("webgl2") || toile.getContext("webgl"))) return false;
   } catch {
     return false;
   }
+  return vue3d.brancher(document.querySelector(".contenu-3d"));
 })();
 
 function piece() {
@@ -66,10 +73,24 @@ function refuser(quoi) {
 
 function retenir(atelier) {
   for (const p of atelier.pieces) {
-    const garde = ecran.memoire.get(p.nom) ?? { stl: null, pngs: null, version: "" };
+    const garde = ecran.memoire.get(p.nom) ?? {
+      stl: null,
+      versionStl: "",
+      vues: null,
+      pngs: null,
+      version: "",
+    };
     const a = p.affichage;
-    if (a.vue_3d === "vide") garde.stl = null;
-    else if (a.stl !== null) garde.stl = a.stl;
+    if (a.vue_3d === "vide") {
+      garde.stl = null;
+      garde.vues = null;
+    } else {
+      if (a.stl !== null) {
+        garde.stl = a.stl;
+        garde.versionStl = a.fin ?? "";
+      }
+      if (a.vues) garde.vues = a.vues;
+    }
     if (a.vues_png === "vide") garde.pngs = null;
     else if (a.pngs !== null) {
       garde.pngs = a.pngs;
@@ -109,13 +130,18 @@ function dessiner() {
   dessinerPiece();
 }
 
+function noterPreferences() {
+  invoquer("noter_preferences", {
+    preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees },
+  }).catch(refuser("préférences"));
+}
+
 function choisir(nom) {
   ecran.choisie = nom;
+  ecran.grande = null;
   $("refus").hidden = true;
   dessiner();
-  invoquer("noter_preferences", {
-    preferences: { derniere_piece: nom, vues_depliees: ecran.depliees },
-  }).catch(refuser("préférences"));
+  noterPreferences();
 }
 
 function ligneDePiece(nom) {
@@ -200,11 +226,15 @@ function bandeau(element, mot) {
   texte(element, mot ? BANDEAUX[mot] : "");
 }
 
+// Adresse d'un fichier de out/, marquée par la fin de son run : un nouveau rendu se relit.
+function adresseVersionnee(chemin, version) {
+  const adresse = adresseDeSortie(ecran.atelier.sortie, chemin);
+  return `${adresse}?fin=${encodeURIComponent(version)}`;
+}
+
 function adressePng(garde, vue) {
   const chemin = garde?.pngs?.find((f) => f.endsWith(`/${vue}.png`));
-  if (!chemin) return null;
-  const adresse = adresseDeSortie(ecran.atelier.sortie, chemin);
-  return `${adresse}?fin=${encodeURIComponent(garde.version)}`;
+  return chemin ? adresseVersionnee(chemin, garde.version) : null;
 }
 
 function poserImage(image, adresse) {
@@ -218,33 +248,55 @@ function bandeauDesVues(marque, montre) {
   return marque === "en cours" || (montre && marque === "périmé") ? marque : null;
 }
 
-// Zone 3D réservée : la marque, le STL à montrer (`data-stl`) et les messages de 7A. Sans
-// WebGL, l'iso PNG la remplace, avec la marque et le bandeau des vues PNG.
+// Zone 3D : le STL gardé de la pièce, sa marque et les messages de 7A. Sans WebGL, l'iso PNG
+// la remplace, avec la marque et le bandeau des vues PNG. Une vue PNG ouverte en grand la
+// couvre, avec la marque des vues PNG.
 function dessinerVue3d(p) {
   const zone = $("zone-3d");
   const marque = p?.affichage.vue_3d ?? "vide";
+  const marquePng = p?.affichage.vues_png ?? "vide";
   const garde = p ? ecran.memoire.get(p.nom) : null;
   zone.dataset.marque = marque;
   zone.dataset.stl = garde?.stl ?? "";
+  const stl = garde?.stl ? adresseVersionnee(garde.stl, garde.versionStl) : null;
+  if (webgl) {
+    vue3d.montrer(p?.nom ?? null, stl, garde?.vues?.iso_avant_droite ?? null, () => {
+      ecran.stlIllisible = stl;
+      dessinerVue3d(piece());
+    });
+  }
   const repli = webgl ? null : adressePng(garde, "iso_avant_droite");
   poserImage(zone.querySelector(".repli-iso"), repli);
-  const montree = webgl ? marque : (p?.affichage.vues_png ?? "vide");
+  const montree = webgl ? marque : marquePng;
   zone.querySelector(".contenu-3d").classList.toggle("grise", montree === "en cours");
 
+  const grande = ecran.grande ? adressePng(garde, ecran.grande) : null;
+  if (!grande) ecran.grande = null;
+  const enGrand = Boolean(grande);
+  const vueGrande = zone.querySelector(".grand");
+  vueGrande.hidden = !enGrand;
+  const image = vueGrande.querySelector(".image-grand");
+  poserImage(image, grande);
+  // Nom et légende de la vignette ouverte.
+  const vignette = enGrand ? $("vues").querySelector(`[data-vue="${ecran.grande}"]`) : null;
+  image.alt = vignette?.querySelector("img").alt ?? "";
+  image.classList.toggle("grise", marquePng === "en cours");
+  texte(vueGrande.querySelector(".legende-grand"), vignette?.querySelector("figcaption").textContent);
+
+  const montre = Boolean(stl) && stl !== ecran.stlIllisible;
   let message = "";
   if (!p) message = "aucune pièce dans pieces/";
   else if (marque === "vide") message = "jamais générée";
   else if (!webgl) message = "vue 3D indisponible (WebGL)";
-  else if (!garde?.stl && marque !== "en cours") message = "pas de STL : régénérer";
-  zone.querySelector(".message-3d").hidden = !message;
+  else if (!montre && marque !== "en cours") message = "pas de STL : régénérer";
+  zone.querySelector(".message-3d").hidden = !message || enGrand;
   texte(zone.querySelector(".texte-3d"), message);
   zone.querySelector(".generer-3d").hidden = !p || marque !== "vide";
-  const montre = Boolean(garde?.stl);
+  $("recadrer").hidden = !webgl || !montre || enGrand;
   const bandeau3d = marque === "en cours" || (montre && marque !== "nette" && marque !== "vide");
-  bandeau(
-    zone.querySelector(".bandeau"),
-    webgl ? (bandeau3d ? marque : null) : bandeauDesVues(montree, Boolean(repli)),
-  );
+  let mot = webgl ? (bandeau3d ? marque : null) : bandeauDesVues(montree, Boolean(repli));
+  if (enGrand) mot = bandeauDesVues(marquePng, true);
+  bandeau(zone.querySelector(".bandeau"), mot);
 }
 
 function dessinerVues(p) {
@@ -260,9 +312,15 @@ function dessinerVues(p) {
     montre ||= Boolean(adresse);
     image.classList.toggle("grise", marque === "en cours");
     poserImage(image, adresse);
-    figure.hidden = !adresse;
+    figure.hidden = !adresse || (figure.hasAttribute("data-secondaire") && !ecran.depliees);
+    const ouvrir = figure.querySelector(".ouvrir");
+    ouvrir.setAttribute("aria-pressed", String(figure.dataset.vue === ecran.grande));
   }
   bandeau(section.querySelector(".bandeau"), bandeauDesVues(marque, montre));
+  const plus = $("plus-de-vues");
+  plus.hidden = !montre;
+  plus.setAttribute("aria-expanded", String(ecran.depliees));
+  texte(plus, ecran.depliees ? "−6 vues" : "+6 vues");
 }
 
 function compte(n) {
@@ -352,6 +410,21 @@ function dessinerCotes(p) {
   );
 }
 
+// Ouvre une vue PNG en grand à la place de la 3D, à sa taille réelle (19A).
+function ouvrirEnGrand(vue) {
+  ecran.grande = vue;
+  dessinerPiece();
+  $("retour-3d").focus();
+}
+
+// Revient à la 3D ; le focus retourne à la vignette qui avait ouvert la vue.
+function fermerEnGrand() {
+  const vue = ecran.grande;
+  ecran.grande = null;
+  dessinerPiece();
+  document.querySelector(`.vignette[data-vue="${vue}"] .ouvrir`)?.focus();
+}
+
 function generer() {
   const p = piece();
   if (!p) return;
@@ -380,6 +453,22 @@ function brancher() {
         texte(nouvelle, "copié ✓");
         ecran.copie = setTimeout(() => texte(nouvelle, "+ Nouvelle pièce"), DUREE_COPIE);
       }, refuser("copie"));
+  });
+  $("recadrer").addEventListener("click", vue3d.recadrer);
+  $("plus-de-vues").addEventListener("click", () => {
+    ecran.depliees = !ecran.depliees;
+    dessinerVues(piece());
+    if (ecran.choisie) noterPreferences();
+  });
+  for (const figure of document.querySelectorAll(".vignette")) {
+    figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
+  }
+  $("retour-3d").addEventListener("click", fermerEnGrand);
+  document.addEventListener("keydown", (evenement) => {
+    if (evenement.key === "Escape" && ecran.grande) {
+      evenement.preventDefault();
+      fermerEnGrand();
+    }
   });
   $("trace").addEventListener("toggle", () => {
     ecran.journal = "";

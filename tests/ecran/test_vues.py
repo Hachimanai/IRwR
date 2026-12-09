@@ -1,0 +1,302 @@
+"""Vue 3D et vues PNG : caméra de départ tirée de l'état, gardée au rechargement, remise au
+départ au changement de pièce, « recadrer », repli WebGL, « +6 vues » et vue en grand."""
+
+import io
+import math
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+from banc import AFFICHAGES, SORTIE, Ecran, atelier, png, reponses_par_defaut
+from PIL import Image
+from playwright.sync_api import Page, expect
+
+ZONE = ".contenu-3d"
+SECONDAIRES = [
+    "iso_avant_gauche",
+    "iso_arriere_droite",
+    "iso_arriere_gauche",
+    "dessous",
+    "arriere",
+    "gauche",
+]
+# Un angle de départ qui n'est pas celui d'atelier/rendu.py : la 3D doit suivre l'état.
+AUTRE_ISO = [[2.0, -1.0, 0.5], [0.0, 0.0, 1.0]]
+
+
+def piece(cas: str, nom: str, **affichage: Any) -> dict[str, Any]:
+    p = atelier(cas)["pieces"][0]
+    return {**p, "nom": nom, "affichage": {**p["affichage"], **affichage}}
+
+
+def ouvrir(ecran: Ecran, *pieces: dict[str, Any], depliees: bool = False) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {**atelier("ok"), "pieces": list(pieces)}
+    reponses["preferences"] = {"derniere_piece": pieces[0]["nom"], "vues_depliees": depliees}
+    ecran.ouvrir(reponses)
+
+
+def emettre(ecran: Ecran, *pieces: dict[str, Any]) -> None:
+    ecran.emettre({**atelier("ok"), "pieces": list(pieces)})
+
+
+def stl(nom: str = "exemple/exemple.stl", fin: str = AFFICHAGES["ok"]["fin"]) -> str:
+    """Adresse du STL que charge la vue 3D, marquée par la fin de son run."""
+    return f"http://asset.localhost/{quote(f'{SORTIE}/{nom}', safe='')}?fin={quote(fin, safe='')}"
+
+
+def charge(page: Page, adresse: str) -> None:
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", adresse)
+
+
+def camera(page: Page) -> dict[str, Any]:
+    return page.evaluate("import('./vue3d.js').then((m) => m.camera())")
+
+
+def unitaire(v: list[float]) -> list[float]:
+    n = math.sqrt(sum(c * c for c in v))
+    return [c / n for c in v]
+
+
+def proche(a: list[float], b: list[float], tolerance: float = 1e-6) -> bool:
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b, strict=True))
+
+
+def tourner(page: Page, dx: int = 120, dy: int = 40) -> None:
+    """Fait tourner la caméra d'un glisser de la souris sur la vue 3D."""
+    boite = page.locator(".toile-3d").bounding_box()
+    assert boite
+    x, y = boite["x"] + boite["width"] / 2, boite["y"] + boite["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx / 2, y + dy / 2)
+    page.mouse.move(x + dx, y + dy)
+    page.mouse.up()
+
+
+def test_la_camera_de_depart_suit_l_iso_de_l_etat(ecran: Ecran) -> None:
+    vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
+    ouvrir(ecran, piece("ok", "ok", vues=vues))
+    page = ecran.page
+    charge(page, stl())
+    vu = camera(page)
+    assert proche(vu["direction"], unitaire(AUTRE_ISO[0])), vu
+    assert proche(vu["haut"], AUTRE_ISO[1]), vu
+    # Cadrée sur la pièce : la cible est le centre du pavé de 20 × 10 × 10 mm.
+    assert proche(vu["cible"], [10, 5, 5]), vu
+    expect(page.get_by_role("region", name="vue 3D").locator("canvas")).to_be_visible()
+
+
+def test_la_camera_de_depart_est_celle_de_l_iso_avant_droite_du_rendu(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    charge(ecran.page, stl())
+    direction, haut = AFFICHAGES["ok"]["vues"]["iso_avant_droite"]
+    vu = camera(ecran.page)
+    assert proche(vu["direction"], unitaire(direction)), vu
+    assert proche(vu["haut"], haut), vu
+
+
+def test_la_camera_reste_au_rechargement_de_la_meme_piece(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    depart = camera(page)
+    tourner(page)
+    page.locator(".toile-3d").hover()
+    page.mouse.wheel(0, -300)
+    bougee = camera(page)
+    assert not proche(bougee["direction"], depart["direction"], 1e-3)
+    assert bougee["zoom"] != depart["zoom"]
+
+    # Un run : la 3D garde son STL et sa caméra, puis le nouveau rendu se charge à sa place.
+    emettre(ecran, piece("en_cours", "ok"))
+    expect(page.locator("#ligne-etat")).to_have_attribute("data-etat", "en cours")
+    assert proche(camera(page)["direction"], bougee["direction"])
+    nouvelle = "2026-12-08T16:31:00+01:00"
+    emettre(ecran, piece("ok", "ok", fin=nouvelle))
+    charge(page, stl(fin=nouvelle))
+    apres = camera(page)
+    assert proche(apres["direction"], bougee["direction"]), (apres, bougee)
+    assert apres["zoom"] == bougee["zoom"]
+
+
+def test_le_stl_ne_se_relit_qu_a_un_nouveau_rendu(ecran: Ecran) -> None:
+    lus: list[str] = []
+    ecran.page.on("request", lambda r: lus.append(r.url) if ".stl" in r.url else None)
+    ouvrir(ecran, piece("ok", "ok"), piece("echec", "autre"))
+    page = ecran.page
+    charge(page, stl())
+    # Un événement sans nouveau rendu de la pièce affichée ne relit pas le STL.
+    emettre(ecran, piece("ok", "ok"), piece("en_cours", "autre"))
+    expect(page.get_by_role("button", name="autre en cours")).to_be_visible()
+    emettre(ecran, piece("ok", "ok"), piece("echec", "autre"))
+    expect(page.get_by_role("button", name="autre ÉCHEC")).to_be_visible()
+    assert lus == [stl()]
+
+
+def test_la_camera_revient_au_depart_au_changement_de_piece(ecran: Ecran) -> None:
+    # Les deux pièces montrent le même STL : seul le changement de pièce remet la caméra.
+    vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
+    ouvrir(ecran, piece("ok", "ok"), piece("perime", "autre", vues=vues))
+    page = ecran.page
+    charge(page, stl())
+    tourner(page)
+    page.get_by_role("button", name="autre périmé").click()
+    assert proche(camera(page)["direction"], unitaire(AUTRE_ISO[0])), camera(page)
+    tourner(page)
+    page.get_by_role("button", name="ok OK").click()
+    direction = AFFICHAGES["ok"]["vues"]["iso_avant_droite"][0]
+    assert proche(camera(page)["direction"], unitaire(direction)), camera(page)
+
+
+def test_recadrer_et_le_double_clic_reviennent_au_depart(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    depart = camera(page)
+    tourner(page)
+    page.mouse.wheel(0, -300)
+    assert not proche(camera(page)["direction"], depart["direction"], 1e-3)
+    page.get_by_role("button", name="recadrer").click()
+    recadree = camera(page)
+    assert proche(recadree["direction"], depart["direction"]), recadree
+    assert proche(recadree["cible"], depart["cible"]), recadree
+    assert recadree["zoom"] == depart["zoom"]
+    tourner(page)
+    page.locator(".toile-3d").dblclick()
+    assert proche(camera(page)["direction"], depart["direction"])
+
+
+def test_la_piece_se_dessine_sur_le_plateau(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    # La pièce, grise, occupe le centre de la vue ; le fond de la zone n'est pas uniforme.
+    image = page.locator(".toile-3d").screenshot()
+    vue = Image.open(io.BytesIO(image)).convert("RGB")
+    largeur, hauteur = vue.size
+    rouge, vert, bleu = vue.getpixel((largeur // 2, hauteur // 2))
+    assert min(rouge, vert, bleu) > 60, (rouge, vert, bleu)
+    couleurs = vue.resize((32, 32)).getcolors(1024)
+    assert couleurs and len(couleurs) > 3
+
+
+def test_sans_webgl_ni_toile_ni_recadrer(ecran: Ecran) -> None:
+    ecran.page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    assert page.locator(".toile-3d").count() == 0
+    expect(page.get_by_role("button", name="recadrer")).to_be_hidden()
+    expect(page.locator(".repli-iso")).to_be_visible()
+
+
+def test_un_stl_absent_dit_de_regenerer(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("echec", "echec"))
+    page = ecran.page
+    expect(page.locator(".texte-3d")).to_have_text("pas de STL : régénérer")
+    expect(page.get_by_role("button", name="recadrer")).to_be_hidden()
+    assert page.locator(f"{ZONE}[data-chargee]").count() == 0
+
+
+def vignettes(page: Page) -> list[str]:
+    return page.locator(".vignette:visible").evaluate_all("(f) => f.map((e) => e.dataset.vue)")
+
+
+def test_plus_six_vues_deplie_et_se_memorise(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    assert vignettes(page) == ["dessus", "face", "droite", "iso_avant_droite"]
+    plus = page.get_by_role("button", name="+6 vues")
+    expect(plus).to_have_attribute("aria-expanded", "false")
+    plus.click()
+    assert vignettes(page)[4:] == SECONDAIRES
+    moins = page.get_by_role("button", name="−6 vues")
+    expect(moins).to_have_attribute("aria-expanded", "true")
+    assert ecran.appels("noter_preferences") == [
+        {"preferences": {"derniere_piece": "ok", "vues_depliees": True}}
+    ]
+    moins.click()
+    assert len(vignettes(page)) == 4
+    assert ecran.appels("noter_preferences")[-1] == {
+        "preferences": {"derniere_piece": "ok", "vues_depliees": False}
+    }
+
+
+def test_le_depli_note_se_rouvre_deplie(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"), depliees=True)
+    assert vignettes(ecran.page)[4:] == SECONDAIRES
+    expect(ecran.page.get_by_role("button", name="−6 vues")).to_be_visible()
+
+
+def test_sans_png_pas_de_depli(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("jamais", "jamais"), depliees=True)
+    assert vignettes(ecran.page) == []
+    expect(ecran.page.locator("#plus-de-vues")).to_be_hidden()
+
+
+@pytest.mark.parametrize(("largeur", "hauteur"), [(1440, 540), (1100, 480)])
+def test_une_vue_s_ouvre_en_grand_a_sa_taille_reelle(
+    ecran: Ecran, largeur: int, hauteur: int
+) -> None:
+    ecran.page.set_viewport_size({"width": largeur, "height": hauteur})
+    ecran.sortie["exemple/dessus.png"] = png(1500, 459)
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    tourner(page)
+    tournee = camera(page)
+    page.get_by_role("button", name="vue dessus").click()
+    grande = page.get_by_role("region", name="vue 3D").get_by_role("img", name="vue dessus")
+    expect(grande).to_be_visible()
+    assert grande.evaluate("(i) => [i.naturalWidth, i.naturalHeight]") == [1500, 459]
+    boite = grande.bounding_box()
+    assert boite and (round(boite["width"]), round(boite["height"])) == (1500, 459)
+    # La zone défile : la page ne déborde pas de la fenêtre.
+    assert page.evaluate("document.documentElement.scrollWidth") == largeur
+    assert page.evaluate("document.documentElement.scrollHeight") == hauteur
+    retour = page.get_by_role("button", name="← 3D")
+    expect(retour).to_be_focused()
+    expect(page.locator(".legende-grand")).to_have_text("dessus")
+    expect(page.get_by_role("button", name="recadrer")).to_be_hidden()
+
+    page.keyboard.press("Escape")
+    expect(grande).to_be_hidden()
+    expect(page.get_by_role("button", name="vue dessus")).to_be_focused()
+    expect(page.get_by_role("button", name="recadrer")).to_be_visible()
+    # La 3D revient telle qu'on l'avait laissée.
+    assert proche(camera(page)["direction"], tournee["direction"])
+
+
+def test_le_retour_a_la_3d_par_son_bouton_et_par_un_changement_de_piece(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"), piece("perime", "autre"), depliees=True)
+    page = ecran.page
+    page.get_by_role("button", name="vue arrière").click()
+    grand = page.locator(".grand")
+    expect(grand.get_by_role("img", name="vue arrière")).to_be_visible()
+    expect(page.locator(".legende-grand")).to_have_text("arrière")
+    page.get_by_role("button", name="← 3D").click()
+    expect(grand).to_be_hidden()
+    page.get_by_role("button", name="vue iso arrière droite").click()
+    expect(grand).to_be_visible()
+    page.get_by_role("button", name="autre périmé").click()
+    expect(grand).to_be_hidden()
+    # Échap sans vue en grand ne fait rien.
+    page.keyboard.press("Escape")
+    expect(page.locator(".toile-3d")).to_be_visible()
+
+
+def test_la_vue_en_grand_porte_la_marque_des_vues_png(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    page.get_by_role("button", name="vue face").click()
+    image = page.locator(".image-grand")
+    expect(image).to_be_visible()
+    emettre(ecran, piece("en_cours", "ok"))
+    expect(image).to_have_class("image-grand grise")
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("en cours")
+    emettre(ecran, piece("perime", "ok"))
+    expect(image).to_have_class("image-grand")
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("périmé")
+    # Plus de PNG (état supprimé) : retour à la 3D.
+    emettre(ecran, piece("jamais", "ok"))
+    expect(image).to_be_hidden()
