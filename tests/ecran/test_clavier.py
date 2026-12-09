@@ -881,3 +881,51 @@ def test_la_ligne_d_etat_garde_sa_hauteur_quand_un_run_commence(ecran: Ecran) ->
     emettre(ecran, piece("en_cours", "exemple"))
     expect(page.get_by_role("button", name="Arrêter")).to_be_visible()
     assert zone.bounding_box() == avant
+
+
+def test_arreter_ne_bouge_pas_a_la_dixieme_minute(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    arreter = page.get_by_role("button", name="Arrêter")
+    page.clock.run_for((9 * 60 + 43) * 1000)
+    expect(page.locator("#ligne-etat .age")).to_have_text(re.compile(r"· 9:59$"))
+    avant = arreter.bounding_box()
+    page.clock.run_for(1000)
+    expect(page.locator("#ligne-etat .age")).to_have_text(re.compile(r"· 10:00$"))
+    assert arreter.bounding_box() == avant
+
+
+def test_une_saisie_tapee_pendant_l_ecriture_part_apres_une_liste_refaite(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "exemple"))
+    page = ecran.page
+    ecran.retenir("ecrire_cote")
+    champ(ecran).fill("15,5")
+    page.keyboard.press("Enter")
+    champ(ecran).fill("16")
+    page.get_by_role("main", name="pièce").locator("#ligne-etat").focus()
+    decalee = lecture(("PAS", 2, "14.0", True), ("TOTAL", 3, "2 * PAS", False), empreinte="e" * 64)
+    emettre(ecran, piece("ok", "exemple", cotes=decalee))
+    expect(champ(ecran)).to_have_value("16")
+    ecran.relacher()
+    attendre_appels(ecran, "ecrire_cote", 2)
+    appels = ecran.appels("ecrire_cote")
+    assert [(a["saisie"], a["ligne"], a["empreinte"]) for a in appels] == [("15,5", 1, LUE), ("16", 2, ECRITE)]
+
+
+def test_un_champ_atteint_au_clavier_garde_son_anneau_dans_la_colonne(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    nombreuses = lecture(*[(f"C{i:02d}", i, f"{i}.0", i % 4 != 3) for i in range(1, 19)])
+    ouvrir(ecran, piece("ok", "exemple", cotes=nombreuses))
+    page = ecran.page
+    page.get_by_role("button", name="+6 vues").click()
+    page.locator(".colonne").focus()
+    colonne = page.locator(".colonne").bounding_box()
+    assert colonne
+    # Aller jusqu'au dernier champ, puis revenir jusqu'aux vignettes du haut.
+    for touche in ["Tab"] * 24 + ["Shift+Tab"] * 24:
+        page.keyboard.press(touche)
+        if not page.evaluate("document.activeElement.parentElement?.closest('.colonne') != null"):
+            continue
+        boite = page.locator(":focus").bounding_box()
+        assert boite and boite["y"] - 4 >= colonne["y"] - 0.5
+        assert boite["y"] + boite["height"] + 4 <= colonne["y"] + colonne["height"] + 0.5

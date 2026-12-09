@@ -505,6 +505,7 @@ function saisiesEnCours(liste) {
       depart: champ.depart,
       refusee: champ.getAttribute("aria-invalid") === "true",
       raison: champ.nextElementSibling.textContent,
+      enVol: Boolean(champ.enVol),
       focus: document.activeElement === champ,
     });
   }
@@ -558,6 +559,8 @@ function dessinerCotes(p) {
         poserRetour(champ.nextElementSibling, saisie.raison);
       }
       if (saisie.focus) champ.focus();
+      // Tapée pendant une écriture du champ remplacé, et déjà quittée : elle part à sa suite.
+      else if (saisie.enVol) ecrireCote(champ, true);
     } else if (!champ.depart && !champ.enVol && champ.value !== cote.texte) {
       champ.value = cote.texte;
     }
