@@ -164,7 +164,13 @@ attendues sous leur nom Ubuntu, dont ICU 74 (`libicu74`) ; le résumé en donne 
 navigateur qui démarre, le banc est sauté : il ne prouve alors rien.
 
 Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans la vraie appli
-(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main.
+(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main. Non vérifié non plus :
+
+- revenir sur une pièce dont le run a vidé `out/<nom>/` repose l'adresse de PNG déjà chargés ;
+  ils ne s'affichent que si le cache d'images de la webview les garde (Chromium oui, WebKitGTK
+  à voir à la recette) ;
+- la relecture toutes les 2 s d'une surveillance incomplète : les tests prouvent le passage en
+  repli, pas la relecture elle-même, qu'un test de bout en bout n'isole pas des événements.
 
 ## Poste
 
