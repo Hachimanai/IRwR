@@ -36,7 +36,7 @@
       <button id="recadrer" class="bouton recadrer" type="button" title="revenir à l'angle de départ (double-clic)" hidden>recadrer</button>
       <div class="grand" hidden>
         <p class="tete-grand"><button id="retour-3d" class="bouton" type="button" title="Échap">← 3D</button> <span class="legende-grand"></span></p>
-        <div class="cadre-grand"><img class="image-grand" alt=""></div>
+        <div class="cadre-grand" tabindex="0" aria-label="vue en grand"><img class="vue image-grand" alt=""></div>
       </div>
       <p class="bandeau" hidden></p>
     </section>
@@ -50,6 +50,7 @@
   <aside class="colonne" tabindex="0" aria-label="vues et cotes">
     <section id="vues" class="vues" aria-label="vues">
       <p class="bandeau" hidden></p>
+      <button id="plus-de-vues" class="bouton" type="button" aria-expanded="false" aria-controls="vues" hidden>+6 vues</button>
       <div class="grille">
         <figure class="vue vignette" data-vue="dessus"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue dessus" hidden></button><figcaption>dessus</figcaption></figure>
         <figure class="vue vignette" data-vue="face"><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue face" hidden></button><figcaption>face</figcaption></figure>
@@ -62,7 +63,6 @@
         <figure class="vue vignette" data-vue="arriere" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue arrière" hidden></button><figcaption>arrière</figcaption></figure>
         <figure class="vue vignette" data-vue="gauche" data-secondaire><button class="ouvrir" type="button" title="ouvrir en grand"><img alt="vue gauche" hidden></button><figcaption>gauche</figcaption></figure>
       </div>
-      <button id="plus-de-vues" class="bouton" type="button" aria-expanded="false" aria-controls="vues" hidden>+6 vues</button>
     </section>
     <section class="cotes" aria-label="cotes">
       <h2 class="intitule">Cotes</h2>

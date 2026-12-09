@@ -110,9 +110,9 @@ class Ecran:
     serveur: str
     distantes: list[str] = field(default_factory=list)
     erreurs: list[str] = field(default_factory=list)
-    # Fichiers de out/ servis par le protocole asset, par chemin relatif à `out/` ; à défaut,
-    # un pixel pour un PNG, le pavé pour un STL et une trace pour un .log.
-    sortie: dict[str, bytes] = field(default_factory=dict)
+    # Fichiers de out/ servis par le protocole asset, par chemin relatif à `out/` (None : effacé,
+    # 404) ; à défaut, un pixel pour un PNG, le pavé pour un STL et une trace pour un .log.
+    sortie: dict[str, bytes | None] = field(default_factory=dict)
 
     def lire(self, relatif: str) -> bytes | None:
         """Le contenu servi pour `out/<relatif>`, `None` pour un 404."""

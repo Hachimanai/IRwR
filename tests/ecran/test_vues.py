@@ -3,13 +3,14 @@ départ au changement de pièce, « recadrer », repli WebGL, « +6 vues » et v
 
 import io
 import math
+import re
 from typing import Any
 from urllib.parse import quote
 
 import pytest
-from banc import AFFICHAGES, SORTIE, Ecran, atelier, png, reponses_par_defaut
+from banc import AFFICHAGES, SORTIE, Ecran, atelier, pave, png, reponses_par_defaut
 from PIL import Image
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 ZONE = ".contenu-3d"
 SECONDAIRES = [
@@ -25,11 +26,13 @@ AUTRE_ISO = [[2.0, -1.0, 0.5], [0.0, 0.0, 1.0]]
 
 
 def piece(cas: str, nom: str, **affichage: Any) -> dict[str, Any]:
+    """Une pièce `nom` affichée comme le cas de référence `cas`, champs d'`affichage` remplacés."""
     p = atelier(cas)["pieces"][0]
     return {**p, "nom": nom, "affichage": {**p["affichage"], **affichage}}
 
 
 def ouvrir(ecran: Ecran, *pieces: dict[str, Any], depliees: bool = False) -> None:
+    """Ouvre l'Établi sur `pieces`, la première affichée."""
     reponses = reponses_par_defaut()
     reponses["atelier"] = {**atelier("ok"), "pieces": list(pieces)}
     reponses["preferences"] = {"derniere_piece": pieces[0]["nom"], "vues_depliees": depliees}
@@ -280,9 +283,15 @@ def test_le_retour_a_la_3d_par_son_bouton_et_par_un_changement_de_piece(ecran: E
     expect(grand).to_be_visible()
     page.get_by_role("button", name="autre périmé").click()
     expect(grand).to_be_hidden()
-    # Échap sans vue en grand ne fait rien.
-    page.keyboard.press("Escape")
-    expect(page.locator(".toile-3d")).to_be_visible()
+    # Échap sans vue en grand est laissé aux autres usages (L10) : rien ne le consomme.
+    consomme = page.evaluate(
+        """() => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      return e.defaultPrevented;
+    }"""
+    )
+    assert consomme is False
 
 
 def test_la_vue_en_grand_porte_la_marque_des_vues_png(ecran: Ecran) -> None:
@@ -292,11 +301,134 @@ def test_la_vue_en_grand_porte_la_marque_des_vues_png(ecran: Ecran) -> None:
     image = page.locator(".image-grand")
     expect(image).to_be_visible()
     emettre(ecran, piece("en_cours", "ok"))
-    expect(image).to_have_class("image-grand grise")
+    expect(image).to_have_class(re.compile(r"\bgrise\b"))
     expect(page.locator("#zone-3d .bandeau")).to_have_text("en cours")
     emettre(ecran, piece("perime", "ok"))
-    expect(image).to_have_class("image-grand")
+    expect(image).not_to_have_class(re.compile(r"\bgrise\b"))
     expect(page.locator("#zone-3d .bandeau")).to_have_text("périmé")
     # Plus de PNG (état supprimé) : retour à la 3D.
     emettre(ecran, piece("jamais", "ok"))
     expect(image).to_be_hidden()
+
+
+def test_la_3d_du_dernier_rendu_reussi_revient_apres_un_detour(ecran: Ecran) -> None:
+    """generer vide out/<nom>/ à chaque run : au retour sur la pièce, son STL n'existe plus,
+    la géométrie gardée est remontrée, avec l'angle gardé de l'état."""
+    lus: list[str] = []
+    ecran.page.on("request", lambda r: lus.append(r.url) if ".stl" in r.url else None)
+    vues = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
+    autre = piece("ok", "autre", stl="autre/autre.stl")
+    ouvrir(ecran, piece("ok", "ok", vues=vues), autre)
+    page = ecran.page
+    charge(page, stl())
+    # Un run : ni STL ni vues dans l'état, et le dossier de la pièce est vidé.
+    emettre(ecran, piece("en_cours", "ok"), autre)
+    ecran.sortie["exemple/exemple.stl"] = None
+    page.get_by_role("button", name="autre OK").click()
+    charge(page, stl("autre/autre.stl"))
+    page.get_by_role("button", name="ok en cours").click()
+    charge(page, stl())
+    assert proche(camera(page)["direction"], unitaire(AUTRE_ISO[0])), camera(page)
+    expect(page.locator(".texte-3d")).to_be_hidden()
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("en cours")
+    # Le run échoue : la 3D reste celle du dernier rendu réussi, sous son bandeau.
+    emettre(ecran, piece("echec", "ok", vues=vues), autre)
+    expect(page.locator("#zone-3d .bandeau")).to_have_text(
+        "dernier rendu réussi, pas la version actuelle"
+    )
+    expect(page.get_by_role("button", name="recadrer")).to_be_visible()
+    assert lus.count(stl()) == 1, lus
+
+
+def test_un_stl_illisible_le_dit_puis_s_efface_quand_il_se_relit(ecran: Ecran) -> None:
+    ecran.sortie["exemple/exemple.stl"] = b"pas un STL"
+    ouvrir(ecran, piece("ok", "ok"), piece("ok", "autre", stl="autre/autre.stl"))
+    page = ecran.page
+    expect(page.locator(".texte-3d")).to_have_text("STL illisible : régénérer")
+    expect(page.get_by_role("button", name="recadrer")).to_be_hidden()
+    # Le même fichier, réécrit lisible, se relit au retour sur la pièce : le message s'efface.
+    del ecran.sortie["exemple/exemple.stl"]
+    page.get_by_role("button", name="autre OK").click()
+    charge(page, stl("autre/autre.stl"))
+    page.get_by_role("button", name="ok OK").click()
+    charge(page, stl())
+    expect(page.locator(".texte-3d")).to_be_hidden()
+    expect(page.get_by_role("button", name="recadrer")).to_be_visible()
+
+
+def test_un_chargement_depasse_est_ignore(ecran: Ecran) -> None:
+    retenus: list[Route] = []
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    # Le STL du premier rendu tarde ; le second arrive d'abord.
+    lent = "2026-12-08T16:31:00+01:00"
+    seul_le_stl = re.compile(re.escape(f".stl?fin={quote(lent, safe='')}") + "$")
+    page.route(seul_le_stl, lambda route: retenus.append(route))
+    emettre(ecran, piece("ok", "ok", fin=lent))
+    page.wait_for_function("true")
+    assert len(retenus) == 1
+    rapide = "2026-12-08T16:32:00+01:00"
+    emettre(ecran, piece("ok", "ok", fin=rapide))
+    charge(page, stl(fin=rapide))
+    retenus[0].fulfill(status=200, body=pave(100, 100, 100))
+    page.evaluate("new Promise((fin) => setTimeout(fin, 100))")
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", stl(fin=rapide))
+    assert proche(camera(page)["cible"], [10, 5, 5]), camera(page)
+
+
+def test_une_piece_agrandie_reste_entre_les_plans_de_coupe(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    charge(page, stl())
+    tourner(page)
+    direction = camera(page)["direction"]
+    ecran.sortie["exemple/exemple.stl"] = pave(200, 200, 150)
+    nouvelle = "2026-12-08T16:31:00+01:00"
+    emettre(ecran, piece("ok", "ok", fin=nouvelle))
+    charge(page, stl(fin=nouvelle))
+    vu = camera(page)
+    assert proche(vu["direction"], direction), vu
+    # Toute la pièce, à au plus sa demi-diagonale de la cible, tient entre near et far.
+    rayon = math.dist(vu["cible"], [0, 0, 0]) + math.dist([0, 0, 0], [200, 200, 150]) / 2
+    assert vu["recul"] - rayon > 0.1, vu
+    assert vu["recul"] + rayon < vu["loin"], vu
+
+
+def test_la_vue_en_grand_suit_la_piece_choisie_quand_elle_disparait(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"), piece("perime", "autre"))
+    page = ecran.page
+    page.get_by_role("button", name="vue face").click()
+    expect(page.locator(".grand")).to_be_visible()
+    emettre(ecran, piece("perime", "autre"))
+    expect(page.locator("#nom-piece")).to_have_text("autre")
+    expect(page.locator(".grand")).to_be_hidden()
+
+
+def test_le_focus_revient_a_plus_six_vues_quand_la_vignette_est_repliee(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"), depliees=True)
+    page = ecran.page
+    page.get_by_role("button", name="vue dessous").click()
+    page.get_by_role("button", name="−6 vues").click()
+    page.keyboard.press("Escape")
+    expect(page.locator(".grand")).to_be_hidden()
+    expect(page.get_by_role("button", name="+6 vues")).to_be_focused()
+
+
+def test_le_focus_ne_se_perd_pas_quand_le_coeur_ferme_la_vue_en_grand(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    page.get_by_role("button", name="vue face").click()
+    expect(page.get_by_role("button", name="← 3D")).to_be_focused()
+    emettre(ecran, piece("jamais", "ok"))
+    expect(page.locator(".grand")).to_be_hidden()
+    assert page.evaluate("document.activeElement !== document.body")
+
+
+def test_le_grise_des_vues_png_passe_par_un_fondu(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "ok"))
+    page = ecran.page
+    page.get_by_role("button", name="vue face").click()
+    for selecteur in (".vignette img", ".image-grand", ".contenu-3d"):
+        duree = page.locator(selecteur).first.evaluate("(e) => getComputedStyle(e).transition")
+        assert "opacity 0.15s ease-out" in duree, (selecteur, duree)

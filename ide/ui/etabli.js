@@ -43,15 +43,19 @@ const ecran = {
   copie: null,
 };
 
-const webgl = (() => {
+// WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
+function sonderWebgl() {
   try {
-    const toile = document.createElement("canvas");
-    if (!(toile.getContext("webgl2") || toile.getContext("webgl"))) return false;
+    const contexte = document.createElement("canvas").getContext("webgl2");
+    contexte?.getExtension("WEBGL_lose_context")?.loseContext();
+    return Boolean(contexte);
   } catch {
     return false;
   }
-  return vue3d.brancher(document.querySelector(".contenu-3d"));
-})();
+}
+
+// Vue 3D branchée dans sa zone ; faux sans WebGL : l'iso PNG la remplace (7A).
+const webgl = sonderWebgl() && vue3d.brancher(document.querySelector(".contenu-3d"));
 
 function piece() {
   return ecran.atelier?.pieces.find((p) => p.nom === ecran.choisie) ?? null;
@@ -105,6 +109,7 @@ function appliquer(atelier) {
   retenir(atelier);
   if (!atelier.pieces.some((p) => p.nom === ecran.choisie)) {
     ecran.choisie = atelier.pieces[0]?.nom ?? null;
+    ecran.grande = null;
   }
   dessiner();
 }
@@ -248,9 +253,29 @@ function bandeauDesVues(marque, montre) {
   return marque === "en cours" || (montre && marque === "périmé") ? marque : null;
 }
 
+// Vue PNG ouverte en grand, à la place de la 3D, avec la marque des vues PNG ; rend vrai si
+// elle est ouverte. Sans son PNG, elle se ferme.
+function dessinerEnGrand(p) {
+  const garde = p ? ecran.memoire.get(p.nom) : null;
+  const adresse = ecran.grande ? adressePng(garde, ecran.grande) : null;
+  const vignette = adresse ? $("vues").querySelector(`[data-vue="${ecran.grande}"]`) : null;
+  const vueGrande = $("zone-3d").querySelector(".grand");
+  if (!adresse && ecran.grande) {
+    const vue = ecran.grande;
+    ecran.grande = null;
+    if (vueGrande.contains(document.activeElement)) rendreLeFocus(vue);
+  }
+  vueGrande.hidden = !adresse;
+  const image = vueGrande.querySelector(".image-grand");
+  poserImage(image, adresse);
+  image.alt = vignette?.querySelector("img").alt ?? "";
+  image.classList.toggle("grise", p?.affichage.vues_png === "en cours");
+  texte(vueGrande.querySelector(".legende-grand"), vignette?.querySelector("figcaption").textContent);
+  return Boolean(adresse);
+}
+
 // Zone 3D : le STL gardé de la pièce, sa marque et les messages de 7A. Sans WebGL, l'iso PNG
-// la remplace, avec la marque et le bandeau des vues PNG. Une vue PNG ouverte en grand la
-// couvre, avec la marque des vues PNG.
+// la remplace, avec la marque et le bandeau des vues PNG, comme une vue ouverte en grand.
 function dessinerVue3d(p) {
   const zone = $("zone-3d");
   const marque = p?.affichage.vue_3d ?? "vide";
@@ -260,8 +285,10 @@ function dessinerVue3d(p) {
   zone.dataset.stl = garde?.stl ?? "";
   const stl = garde?.stl ? adresseVersionnee(garde.stl, garde.versionStl) : null;
   if (webgl) {
-    vue3d.montrer(p?.nom ?? null, stl, garde?.vues?.iso_avant_droite ?? null, () => {
-      ecran.stlIllisible = stl;
+    vue3d.montrer(p?.nom ?? null, stl, garde?.vues?.iso_avant_droite ?? null, (erreur) => {
+      const illisible = erreur ? stl : null;
+      if (ecran.stlIllisible === illisible) return;
+      ecran.stlIllisible = illisible;
       dessinerVue3d(piece());
     });
   }
@@ -269,25 +296,15 @@ function dessinerVue3d(p) {
   poserImage(zone.querySelector(".repli-iso"), repli);
   const montree = webgl ? marque : marquePng;
   zone.querySelector(".contenu-3d").classList.toggle("grise", montree === "en cours");
+  const enGrand = dessinerEnGrand(p);
 
-  const grande = ecran.grande ? adressePng(garde, ecran.grande) : null;
-  if (!grande) ecran.grande = null;
-  const enGrand = Boolean(grande);
-  const vueGrande = zone.querySelector(".grand");
-  vueGrande.hidden = !enGrand;
-  const image = vueGrande.querySelector(".image-grand");
-  poserImage(image, grande);
-  // Nom et légende de la vignette ouverte.
-  const vignette = enGrand ? $("vues").querySelector(`[data-vue="${ecran.grande}"]`) : null;
-  image.alt = vignette?.querySelector("img").alt ?? "";
-  image.classList.toggle("grise", marquePng === "en cours");
-  texte(vueGrande.querySelector(".legende-grand"), vignette?.querySelector("figcaption").textContent);
-
-  const montre = Boolean(stl) && stl !== ecran.stlIllisible;
+  const illisible = Boolean(stl) && stl === ecran.stlIllisible;
+  const montre = Boolean(stl) && !illisible;
   let message = "";
   if (!p) message = "aucune pièce dans pieces/";
   else if (marque === "vide") message = "jamais générée";
   else if (!webgl) message = "vue 3D indisponible (WebGL)";
+  else if (illisible) message = "STL illisible : régénérer";
   else if (!montre && marque !== "en cours") message = "pas de STL : régénérer";
   zone.querySelector(".message-3d").hidden = !message || enGrand;
   texte(zone.querySelector(".texte-3d"), message);
@@ -414,7 +431,16 @@ function dessinerCotes(p) {
 function ouvrirEnGrand(vue) {
   ecran.grande = vue;
   dessinerPiece();
+  // Chaque vue s'ouvre par son coin haut gauche, pas au défilement de la précédente.
+  $("zone-3d").querySelector(".cadre-grand").scrollTo(0, 0);
   $("retour-3d").focus();
+}
+
+// Rend le focus à la vignette de la vue `vue`, ou à « +6 vues » si elle est repliée.
+function rendreLeFocus(vue) {
+  const vignette = document.querySelector(`.vignette[data-vue="${vue}"]`);
+  const cible = vignette && !vignette.hidden ? vignette.querySelector(".ouvrir") : $("plus-de-vues");
+  cible.focus();
 }
 
 // Revient à la 3D ; le focus retourne à la vignette qui avait ouvert la vue.
@@ -422,7 +448,7 @@ function fermerEnGrand() {
   const vue = ecran.grande;
   ecran.grande = null;
   dessinerPiece();
-  document.querySelector(`.vignette[data-vue="${vue}"] .ouvrir`)?.focus();
+  rendreLeFocus(vue);
 }
 
 function generer() {

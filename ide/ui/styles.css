@@ -94,12 +94,15 @@ body {
   opacity: var(--grise);
 }
 
-.vue {
+/* Le grisé se pose sur la zone 3D, l'image en grand et l'image de chaque vignette. */
+.vue,
+.vignette img {
   transition: opacity var(--fondu) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vue {
+  .vue,
+  .vignette img {
     transition: none;
   }
 }
@@ -358,10 +361,12 @@ body {
   height: 100%;
 }
 
+/* Posé sur la toile : un fond opaque garde son contraste quand la pièce passe dessous. */
 .recadrer {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  background: var(--panneau);
 }
 
 /* Vue PNG en grand, à la place de la 3D : à sa taille réelle, la zone défile. */
