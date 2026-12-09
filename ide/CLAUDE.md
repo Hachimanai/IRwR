@@ -74,7 +74,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 - **CSP** : `'self'` partout, plus `ipc:` dans `connect-src`, le protocole local de l'IPC de
   Tauri, qui ne l'ajoute pas de lui-même ; sans lui, chaque fenêtre essuie un échec puis passe
   par le repli `postMessage` (mesuré dans la fenêtre réelle). `asset:` et
-  `http://asset.localhost` dans `img-src` et `connect-src` seulement, pour les PNG et le STL.
+  `http://asset.localhost` dans `img-src` et `connect-src` seulement, pour les PNG et le STL ;
+  `blob:` dans `img-src` seul, pour les PNG que l'écran garde en mémoire.
 - **Protocole asset** : `assetProtocol.scope` reste vide dans `tauri.conf.json` ; `preparer`
   (`commandes.rs`) ouvre `<racine>/out/` au démarrage. Tauri y refuse `..`, les fichiers cachés
   et un lien qui sort de `out/` (testé). L'écran forme l'adresse par `adresseDeSortie` de
@@ -84,8 +85,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   fenêtre, capabilities en ligne) l'y ajoute, avec son test.
 - **Écran** : le JS ne parle à Rust que par `ui/pont.js`, seul module qui touche
   `window.__TAURI__`. Il ne déduit aucun état : il dessine l'`Affichage` reçu, garde par pièce
-  le STL et les PNG qu'il a vraiment chargés pour les remontrer quand le cœur envoie `null`, et
-  pose tout texte venu du cœur (messages, écarts, trace, refus) par `textContent`, jamais en
+  le STL et les PNG qu'il a vraiment chargés (les PNG relus en `blob:`, libérés au rendu
+  suivant) pour les remontrer quand le cœur envoie `null`, même si la webview a vidé son cache,
+  et pose tout texte venu du cœur (messages, écarts, trace, refus) par `textContent`, jamais en
   HTML (testé). Aucun script, style ni gestionnaire d'événement en ligne dans le HTML : la CSP
   les refuse.
   Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,

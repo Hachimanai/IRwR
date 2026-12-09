@@ -27,6 +27,8 @@ const SOURCES_ADMISES: &[&str] = &["'self'", "'none'", "ipc:"];
 /// ailleurs ; admis dans ces seules directives.
 const SOURCES_ASSET: &[&str] = &["asset:", "http://asset.localhost"];
 const DIRECTIVES_ASSET: &[&str] = &["img-src", "connect-src"];
+/// PNG gardés en mémoire par l'écran (URL `blob:`) : admis dans `img-src` seul.
+const DIRECTIVE_BLOB: &str = "img-src";
 /// Clés admises dans `tauri.conf.json` : une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`,
 /// capabilities en ligne…) passe par ce test, avec la sienne.
 const CLES_RACINE: &[&str] = &[
@@ -126,8 +128,9 @@ fn la_csp_ne_nomme_que_le_dossier_servi() {
     for mots in directives {
         for source in &mots[1..] {
             let asset = SOURCES_ASSET.contains(source) && DIRECTIVES_ASSET.contains(&mots[0]);
+            let blob = *source == "blob:" && mots[0] == DIRECTIVE_BLOB;
             assert!(
-                SOURCES_ADMISES.contains(source) || asset,
+                SOURCES_ADMISES.contains(source) || asset || blob,
                 "{} admet {source}, hors de 'self'",
                 mots[0]
             );

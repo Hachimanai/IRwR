@@ -194,6 +194,24 @@ def test_un_stl_absent_dit_de_regenerer(ecran: Ecran) -> None:
     assert page.locator(f"{ZONE}[data-chargee]").count() == 0
 
 
+def suivre_la_memoire(page: Page) -> list[str]:
+    """Adresses des PNG que l'écran a relus pour sa mémoire, au fil de la page."""
+    gardes: list[str] = []
+    page.on(
+        "requestfinished",
+        lambda r: gardes.append(r.url) if r.resource_type == "fetch" and ".png" in r.url else None,
+    )
+    return gardes
+
+
+def attendre_la_memoire(page: Page, gardes: list[str], combien: int, fin: str = "") -> None:
+    """Attend, 2 s au plus, que `combien` PNG d'adresse finie par `fin` soient passés en mémoire."""
+    for _ in range(200):
+        if sum(adresse.endswith(fin) for adresse in gardes) >= combien:
+            return
+        page.wait_for_timeout(10)
+
+
 def vignettes(page: Page) -> list[str]:
     return page.locator(".vignette:visible").evaluate_all("(f) => f.map((e) => e.dataset.vue)")
 
@@ -508,6 +526,7 @@ def test_un_run_sans_png_efface_les_png_gardes_du_run_precedent(ecran: Ecran) ->
 
 
 def test_des_vues_repliees_puis_un_nouveau_rendu_ne_melangent_pas_deux_runs(ecran: Ecran) -> None:
+    gardes = suivre_la_memoire(ecran.page)
     ouvrir(ecran, piece("ok", "ok"), depliees=True)
     page = ecran.page
     charges = "(sel) => [...document.querySelectorAll(sel)].every((i) => i.complete && i.naturalWidth)"
@@ -519,8 +538,35 @@ def test_des_vues_repliees_puis_un_nouveau_rendu_ne_melangent_pas_deux_runs(ecra
         "() => [...document.querySelectorAll('.vignette:not([data-secondaire]) img')]"
         ".every((i) => i.src.endsWith('jeton=second') && i.complete && i.naturalWidth)"
     )
+    attendre_la_memoire(page, gardes, 4, fin="jeton=second")
     emettre(ecran, piece("en_cours", "ok"))
     page.get_by_role("button", name="+6 vues").click()
+    # Les 4 vues du second rendu, gardées en mémoire ; aucune vue repliée du premier.
     expect(page.locator(".vignette:visible")).to_have_count(4)
     srcs = page.locator(".vignette:visible img").evaluate_all("(i) => i.map((e) => e.src)")
-    assert all(src.endswith("jeton=second") for src in srcs), srcs
+    assert all(src.startswith("blob:") for src in srcs), srcs
+
+
+def test_les_png_charges_reviennent_apres_un_detour_meme_sans_cache(ecran: Ecran) -> None:
+    page = ecran.page
+    # Sans cache du navigateur : seule la mémoire de l'écran peut remontrer un PNG effacé.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+    gardes = suivre_la_memoire(page)
+    pngs = AFFICHAGES["ok"]["pngs"]
+    autre = piece("ok", "autre", affichage={"pngs": [f.replace("exemple/", "autre/") for f in pngs]})
+    ouvrir(ecran, piece("ok", "ok"), autre)
+    attendre_la_memoire(page, gardes, 4)
+    page.get_by_role("button", name="autre OK").click()
+    for chemin in pngs:
+        ecran.sortie[chemin] = None
+    emettre(ecran, piece("en_cours", "ok"), autre)
+    page.get_by_role("button", name="ok en cours").click()
+    # Chromium remontre une adresse déjà décodée même sans cache ; WebKitGTK n'est pas vu : les
+    # vignettes doivent venir de la mémoire de l'écran (`blob:`), pas des fichiers effacés.
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('.vignette:not([data-secondaire]) img')]"
+        ".every((i) => !i.closest('figure').hidden && i.src.startsWith('blob:')"
+        " && i.complete && i.naturalWidth > 0)"
+    )

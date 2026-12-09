@@ -105,9 +105,9 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
 | ? état illisible | `out/<nom>.json` illisible, incomplet ou d'une version inconnue : la raison | dernière montrée gardée, sans marque | dernières montrées gardées, sans marque |
 
 - **Vues d'un ÉCHEC ou d'un interrompu** : `generer` vide `out/<nom>/` en début de run ; la
-  3D d'un ÉCHEC, et la 3D et les PNG d'un interrompu, sont ceux que l'écran a chargés depuis
-  l'ouverture de l'appli. Une pièce jamais affichée, ou des vues restées repliées, n'en ont
-  pas ; après un redémarrage non plus : la 3D dit « pas de STL : régénérer ».
+  3D d'un ÉCHEC, et la 3D et les PNG d'un interrompu, sont ceux que l'écran a chargés et gardés
+  en mémoire depuis l'ouverture de l'appli. Une pièce jamais affichée, ou des vues restées
+  repliées, n'en ont pas ; après un redémarrage non plus : la 3D dit « pas de STL : régénérer ».
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
   attente, Générer devient « Relancer ». Un enregistrement ne relance pas une pièce dont un
@@ -164,13 +164,14 @@ attendues sous leur nom Ubuntu, dont ICU 74 (`libicu74`) ; le résumé en donne 
 navigateur qui démarre, le banc est sauté : il ne prouve alors rien.
 
 Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans la vraie appli
-(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main. Non vérifié non plus :
+(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main.
 
-- revenir sur une pièce dont le run a vidé `out/<nom>/` repose l'adresse de PNG déjà chargés ;
-  ils ne s'affichent que si le cache d'images de la webview les garde (Chromium oui, WebKitGTK
-  à voir à la recette) ;
-- la relecture toutes les 2 s d'une surveillance incomplète : les tests prouvent le passage en
-  repli, pas la relecture elle-même, qu'un test de bout en bout n'isole pas des événements.
+### Non vérifié
+
+- La relecture toutes les 2 s d'une surveillance incomplète n'a pas de test de bout en bout :
+  la permission qui coupe la surveillance d'un dossier vide aussi l'instantané des sources, et
+  n'importe quelle relecture déclenche alors la demande. Les tests prouvent le passage en repli
+  (`en_repli`, surveillance incomplète).
 
 ## Poste
 

@@ -32,8 +32,8 @@ const ecran = {
   recu: false,
   // Préférences lues : l'atelier reçu avant elles attend, la pièce à rouvrir n'est pas connue.
   pret: false,
-  // Par pièce : le STL et les PNG que l'écran a vraiment chargés, et les directions des vues ;
-  // montrés quand le cœur envoie null.
+  // Par pièce : le STL et les PNG (en `blob:`) que l'écran a vraiment chargés, et les directions
+  // des vues ; montrés quand le cœur envoie null.
   memoire: new Map(),
   // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
   trace: "",
@@ -105,7 +105,7 @@ function retenir(atelier) {
       garde.vues = a.vues;
     }
     if (a.vues_png === "vide" || (a.pngs !== null && a.jeton !== garde.jetonPngs)) {
-      garde.pngs.clear();
+      oublierPngs(garde);
       garde.jetonPngs = a.vues_png === "vide" ? null : a.jeton;
     }
   }
@@ -303,15 +303,34 @@ function poserImage(image, adresse, nom = "", vue = "") {
   else if (image.getAttribute("src") !== adresse) image.src = adresse;
 }
 
-// Un PNG chargé du dernier rendu reste montrable quand un run vide out/<nom>/.
-function noterPng(image) {
+// Libère les PNG gardés de la pièce : leurs URL `blob:` ne servent plus.
+function oublierPngs(garde) {
+  for (const adresse of garde.pngs.values()) URL.revokeObjectURL(adresse);
+  garde.pngs.clear();
+}
+
+// Un PNG chargé du dernier rendu est gardé en mémoire (`blob:`) : il reste montrable quand un run
+// vide out/<nom>/, quel que soit le cache de la webview.
+async function noterPng(image) {
   const { pngPiece: nom, pngVue: vue } = image.dataset;
   const adresse = image.getAttribute("src");
   if (!nom || !vue || !adresse) return;
   const garde = memoireDe(nom);
-  if (adresse.endsWith(`?jeton=${encodeURIComponent(garde.jetonPngs ?? "")}`)) {
-    garde.pngs.set(vue, adresse);
+  const jeton = garde.jetonPngs;
+  if (!adresse.endsWith(`?jeton=${encodeURIComponent(jeton ?? "")}`)) return;
+  let contenu;
+  try {
+    const reponse = await fetch(adresse);
+    if (!reponse.ok) return;
+    contenu = await reponse.blob();
+  } catch {
+    return;
   }
+  // Un autre rendu arrivé pendant la lecture : ce PNG n'est plus le dernier.
+  if (garde.jetonPngs !== jeton) return;
+  const ancienne = garde.pngs.get(vue);
+  garde.pngs.set(vue, URL.createObjectURL(contenu));
+  if (ancienne) URL.revokeObjectURL(ancienne);
 }
 
 // Vue PNG ouverte en grand, à la place de la 3D, avec la marque des vues PNG ; rend vrai si
