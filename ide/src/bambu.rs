@@ -107,10 +107,7 @@ pub fn export(lu: &EtatLu, affichage: &Affichage, filiere: Filiere) -> Option<St
         Filiere::Blender => ".stl",
         Filiere::Deux => return None,
     };
-    etat.fichiers
-        .iter()
-        .find(|f| f.ends_with(extension))
-        .cloned()
+    etat.fichier(extension).cloned()
 }
 
 /// Le chemin absolu de l'export `relatif` (`<nom>/<fichier>`), s'il est un fichier régulier
@@ -295,6 +292,20 @@ mod tests {
         let ok = lu("ok.json", &[]);
         let lance = affichage(&ok, Verrou::Libre, Some(crate::runs::Demande::Lance));
         assert_eq!(export(&ok, &lance, Filiere::Build123d), None);
+    }
+
+    #[test]
+    fn la_3d_et_bambu_studio_ouvrent_le_meme_stl() {
+        let EtatLu::Lu { mut etat, perimes } = lu("ok.json", &[]) else {
+            panic!("ok.json se lit");
+        };
+        etat.fichiers = ["exemple/a.png", "exemple/b.stl", "exemple/c.stl"]
+            .map(str::to_owned)
+            .to_vec();
+        let lu = EtatLu::Lu { etat, perimes };
+        let vu = affichage(&lu, Verrou::Libre, None);
+        assert_eq!(vu.stl.as_deref(), Some("exemple/b.stl"));
+        assert_eq!(export(&lu, &vu, Filiere::Blender), vu.stl);
     }
 
     #[test]

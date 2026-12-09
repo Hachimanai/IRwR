@@ -49,9 +49,7 @@ pub fn inventaire(racine: &Path) -> Inventaire {
     let dossiers = match fs::read_dir(&pieces) {
         Ok(dossiers) => dossiers,
         Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                crate::tracer_une_fois(&pieces, &e);
-            }
+            crate::tracer_sauf_absent(&pieces, &e);
             return Inventaire::default();
         }
     };

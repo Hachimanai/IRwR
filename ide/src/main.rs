@@ -106,7 +106,9 @@ fn main() {
                     .app_config_dir()
                     .ok()
                     .map(|dossier| dossier.join(ide::preferences::FICHIER)),
-                bambu: ide::bambu::trouver(std::env::var_os("PATH").as_deref()),
+                chercher_bambu: Box::new(|| {
+                    ide::bambu::trouver(std::env::var_os("PATH").as_deref())
+                }),
             };
             Ok(commandes::preparer(app.handle(), &racine, reglage)?)
         })

@@ -30,9 +30,7 @@ pub fn lire(fichier: &Path) -> Preferences {
     }) {
         Ok(preferences) => preferences,
         Err(e) => {
-            if e.kind() != ErrorKind::NotFound {
-                crate::tracer_une_fois(fichier, &e);
-            }
+            crate::tracer_sauf_absent(fichier, &e);
             Preferences::default()
         }
     }

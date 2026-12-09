@@ -89,6 +89,13 @@ pub struct Etat {
     pub vues: Option<Vues>,
 }
 
+impl Etat {
+    /// Le premier fichier écrit qui finit par `extension` (« .stl », « .step »), relatif à `out/`.
+    pub fn fichier(&self, extension: &str) -> Option<&String> {
+        self.fichiers.iter().find(|f| f.ends_with(extension))
+    }
+}
+
 /// Pourquoi un fichier d'état n'est pas lu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refus {
@@ -256,9 +263,7 @@ pub fn sonder_verrou(chemin: &Path) -> Verrou {
     let fichier = match ouvert {
         Ok(fichier) => fichier,
         Err(e) => {
-            if e.kind() != ErrorKind::NotFound {
-                crate::tracer_une_fois(chemin, &e);
-            }
+            crate::tracer_sauf_absent(chemin, &e);
             return Verrou::Libre;
         }
     };

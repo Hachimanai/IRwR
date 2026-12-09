@@ -101,7 +101,8 @@ pub struct Reglage {
     pub commande: Commande,
     pub journal: Option<Journal>,
     pub preferences: Option<PathBuf>,
-    pub bambu: Option<Lanceur>,
+    /// Cherche Bambu Studio ; appelée hors du fil principal, la fenêtre ne l'attend pas.
+    pub chercher_bambu: Box<dyn FnOnce() -> Option<Lanceur> + Send>,
 }
 
 /// `preferences.json` dans le dossier de configuration de l'appli, `None` sans ce dossier ; le
@@ -338,12 +339,12 @@ pub fn preparer<R: Runtime>(
         .allow_directory(racine.join("out"), true)?;
     let surveillance = Surveillance::demarrer(racine);
     let runs = Runs::new(racine, reglage.commande);
-    let atelier = photographier(racine, &runs.file(), reglage.bambu.is_some());
+    let atelier = photographier(racine, &runs.file(), false);
     app.manage(Mutex::new(runs));
     app.manage(Mutex::new(Ecran {
         racine: racine.to_path_buf(),
         atelier,
-        bambu: reglage.bambu,
+        bambu: None,
     }));
     let (reveil, reception) = mpsc::channel();
     app.manage(Pilote {
@@ -364,6 +365,15 @@ pub fn preparer<R: Runtime>(
     std::thread::Builder::new()
         .name("runs".to_owned())
         .spawn(move || piloter(&pour_piloter, &reception))?;
+    let pour_bambu = app.clone();
+    let chercher = reglage.chercher_bambu;
+    std::thread::Builder::new()
+        .name("bambu".to_owned())
+        .spawn(move || {
+            let trouve = chercher();
+            verrouiller(&pour_bambu.state::<Mutex<Ecran>>()).bambu = trouve;
+            rafraichir(&pour_bambu);
+        })?;
     Ok(())
 }
 
@@ -408,23 +418,34 @@ fn piloter<R: Runtime>(app: &AppHandle<R>, reception: &Receiver<()>) {
     }
 }
 
+/// Vrai sans surveillance complète : l'atelier et les sources se relisent toutes les 2 s.
+fn en_repli(veille: Option<&Surveillance>) -> bool {
+    veille.is_none_or(|surveillance| !surveillance.complete())
+}
+
 /// Relit l'atelier après chaque lot d'événements, et toutes les 2 s tant qu'un run est en vue ;
-/// sans surveillance, toutes les 2 s. Une source changée demande les runs qu'elle touche ; un
-/// état écrit met à jour les dépendances relevées de sa pièce.
+/// en repli, toutes les 2 s. Une source changée demande les runs qu'elle touche ; un état écrit
+/// met à jour les dépendances relevées de sa pièce.
 fn veiller<R: Runtime>(
     app: &AppHandle<R>,
     mut veille: Option<(Surveillance, Receiver<BTreeSet<Cible>>)>,
 ) {
+    let mut repli_trace = veille.is_none();
     loop {
         let en_vue = verrouiller(&app.state::<Mutex<Ecran>>())
             .atelier
             .run_en_vue();
+        let repli = en_repli(veille.as_ref().map(|(surveillance, _)| surveillance));
+        if repli && !repli_trace {
+            eprintln!("ide : surveillance incomplète, relecture toutes les 2 s");
+        }
+        repli_trace = repli;
         let cibles = match &veille {
             None => {
                 std::thread::sleep(RELECTURE);
                 BTreeSet::new()
             }
-            Some((_, reception)) if en_vue => match reception.recv_timeout(RELECTURE) {
+            Some((_, reception)) if en_vue || repli => match reception.recv_timeout(RELECTURE) {
                 Ok(cibles) => cibles,
                 Err(RecvTimeoutError::Timeout) => BTreeSet::new(),
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -453,8 +474,7 @@ fn veiller<R: Runtime>(
                 runs.relire_l_etat(nom);
             }
         }
-        let sources =
-            veille.is_none() || cibles.contains(&Cible::Sources) || cibles.contains(&Cible::Tout);
+        let sources = repli || cibles.contains(&Cible::Sources) || cibles.contains(&Cible::Tout);
         if sources
             && !verrouiller(&app.state::<Mutex<Runs>>())
                 .sources_changees(Instant::now())
@@ -517,7 +537,7 @@ mod tests {
             },
             journal: None,
             preferences: Some(racine.join("config/preferences.json")),
-            bambu: None,
+            chercher_bambu: Box::new(|| None),
         }
     }
 
@@ -963,11 +983,13 @@ mod tests {
         fs::create_dir_all(racine.join("out/exemple")).unwrap();
         fs::write(racine.join("out/exemple/exemple.step"), "step").unwrap();
         let app = tauri::test::mock_app();
+        let lanceur = faux_bambu(&racine);
         let reglage = Reglage {
-            bambu: Some(faux_bambu(&racine)),
+            chercher_bambu: Box::new(move || Some(lanceur)),
             ..reglage(&racine)
         };
         preparer(app.handle(), &racine, reglage).unwrap();
+        attendre_bambu(&app);
         let atelier = atelier(app.state());
         assert!(atelier.bambu);
         assert_eq!(
@@ -1012,6 +1034,50 @@ mod tests {
             obtenu.to_string(),
             "export refusé, hors de son dossier de out/ : exemple/exemple.step"
         );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Attend que le fil de recherche ait posé Bambu Studio.
+    fn attendre_bambu<R: Runtime>(app: &tauri::App<R>) {
+        let fin = Instant::now() + Duration::from_secs(10);
+        while !atelier(app.state()).bambu {
+            assert!(Instant::now() < fin, "Bambu Studio jamais posé");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn une_surveillance_incomplete_passe_en_relecture_de_repli() {
+        use std::os::unix::fs::PermissionsExt;
+        let racine = depot("repli");
+        assert!(en_repli(None));
+        let droits = |mode| fs::Permissions::from_mode(mode);
+        fs::set_permissions(racine.join("pieces"), droits(0o000)).unwrap();
+        let (mut surveillance, _reception) = Surveillance::demarrer(&racine).unwrap();
+        assert!(en_repli(Some(&surveillance)));
+        fs::set_permissions(racine.join("pieces"), droits(0o755)).unwrap();
+        surveillance.suivre_les_dossiers();
+        assert!(!en_repli(Some(&surveillance)));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn la_recherche_de_bambu_studio_ne_retient_pas_le_demarrage() {
+        let racine = depot("bambu-lent");
+        let app = tauri::test::mock_app();
+        let (liberer, attente) = mpsc::channel::<()>();
+        let lanceur = faux_bambu(&racine);
+        let reglage = Reglage {
+            chercher_bambu: Box::new(move || attente.recv().ok().map(|()| lanceur)),
+            ..reglage(&racine)
+        };
+        preparer(app.handle(), &racine, reglage).unwrap();
+        assert!(
+            !atelier(app.state()).bambu,
+            "écran posé avant la fin de la recherche"
+        );
+        liberer.send(()).unwrap();
+        attendre_bambu(&app);
         fs::remove_dir_all(racine).unwrap();
     }
 

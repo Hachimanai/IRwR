@@ -232,7 +232,7 @@ fn interrompu(lu: &EtatLu) -> Affichage {
 /// Un état final : les vues et le STL qu'il a écrits.
 fn rendu(lu: &EtatLu, etat: &Etat, etat_affiche: EtatAffiche) -> Affichage {
     let mut affichage = Affichage::depuis(lu, etat_affiche);
-    affichage.stl = etat.fichiers.iter().find(|f| f.ends_with(".stl")).cloned();
+    affichage.stl = etat.fichier(".stl").cloned();
     affichage.pngs = Some(
         etat.fichiers
             .iter()

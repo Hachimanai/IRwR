@@ -400,6 +400,8 @@ pub struct Runs {
     /// Fichiers relevés au dernier état final de chaque pièce : un état « en cours » ne porte que
     /// la source.
     dependances: BTreeMap<String, BTreeSet<String>>,
+    /// Appli fermée : plus aucun run ne se demande.
+    ferme: bool,
 }
 
 impl Runs {
@@ -414,6 +416,7 @@ impl Runs {
             pieces: BTreeMap::new(),
             sources: empreintes_des_sources(racine),
             dependances: BTreeMap::new(),
+            ferme: false,
         };
         runs.relire_les_dependances();
         runs
@@ -426,25 +429,29 @@ impl Runs {
     /// Demande un run. Pendant un run de l'appli, l'annule et le relance : tout de suite pour un
     /// bouton, après l'attente pour un enregistrement, qui regroupe les suivants.
     pub fn demander(&mut self, nom: &str, declencheur: Declencheur, maintenant: Instant) {
+        if self.ferme {
+            return;
+        }
         let echeance = match declencheur {
             Declencheur::Bouton => maintenant,
             Declencheur::Enregistrement | Declencheur::Dependance => maintenant + ATTENTE,
         };
+        let derriere = self.derriere_un_autre_run(nom, echeance);
         let suivi = self.pieces.entry(nom.to_owned()).or_default();
         suivi.erreur = None;
-        if matches!(suivi.bloque, Some(Blocage::File)) {
-            suivi.bloque = None;
-        }
-        // Sans run de l'appli, un verrou tenu est celui d'un terminal : l'écran montre l'attente
-        // dès la demande. La sonde suivante tombe à l'échéance, ou `SONDE` plus tard.
+        // Sans run de l'appli, un verrou tenu est celui d'un terminal, sinon un autre run passe
+        // avant : l'écran montre l'attente dès la demande. La sonde suivante tombe à l'échéance.
         if suivi.run.is_none() {
             let prochaine = if echeance > maintenant {
                 echeance
             } else {
                 maintenant + SONDE
             };
-            suivi.bloque =
-                (sonder(&self.sortie, nom) == Verrou::Tenu).then_some(Blocage::Verrou(prochaine));
+            suivi.bloque = if sonder(&self.sortie, nom) == Verrou::Tenu {
+                Some(Blocage::Verrou(prochaine))
+            } else {
+                derriere.then_some(Blocage::File)
+            };
         }
         let relance = match &mut suivi.run {
             Some(_) => true,
@@ -460,6 +467,19 @@ impl Runs {
         if let Some(run) = &mut suivi.run {
             run.terminer(maintenant);
         }
+    }
+
+    /// Vrai si un autre run de l'appli tourne, ou partira avant celui de `nom` voulu à `echeance`.
+    fn derriere_un_autre_run(&self, nom: &str, echeance: Instant) -> bool {
+        self.pieces.iter().any(|(autre, s)| {
+            autre != nom
+                && (s.run.is_some()
+                    || (s.externe.is_none()
+                        && !matches!(s.bloque, Some(Blocage::Verrou(_)))
+                        && s.voulu
+                            .as_ref()
+                            .is_some_and(|v| (v.echeance, autre.as_str()) < (echeance, nom))))
+        })
     }
 
     /// Arrêter : retire le run voulu, termine celui de l'appli, sinon signale le run externe
@@ -578,6 +598,11 @@ impl Runs {
                 continue;
             };
             suivi.bloque = None;
+            if voulu.declencheur != Declencheur::Bouton
+                && deja_produit(&self.racine, &self.sortie, &nom)
+            {
+                continue;
+            }
             match self.commande.lancer(&self.racine, &nom) {
                 Ok(enfant) => {
                     suivi.run = Some(RunDeLAppli {
@@ -718,9 +743,10 @@ impl Runs {
         }
     }
 
-    /// À la fermeture de l'appli : retire les runs voulus, termine ceux de l'appli et attend leur
-    /// fin, SIGKILL compris. Rend les runs terminés.
+    /// À la fermeture de l'appli : refuse toute demande, retire les runs voulus, termine ceux de
+    /// l'appli et attend leur fin, SIGKILL compris. Rend les runs terminés.
     pub fn fermer(&mut self) -> Vec<Fin> {
+        self.ferme = true;
         let debut = Instant::now();
         for suivi in self.pieces.values_mut() {
             suivi.voulu = None;
@@ -743,6 +769,18 @@ impl Runs {
 /// Le verrou `out/<nom>.lock` de la pièce, sondé sans le prendre.
 fn sonder(sortie: &Path, nom: &str) -> Verrou {
     etat::sonder_verrou(&sortie.join(format!("{nom}.lock")))
+}
+
+/// Vrai si `out/<nom>.json` est un état final produit (ni en cours, ni interrompu) dont aucune
+/// empreinte n'a changé : un run de terminal a déjà rendu la version courante.
+fn deja_produit(racine: &Path, sortie: &Path, nom: &str) -> bool {
+    matches!(
+        etat::lire(racine, sortie, nom),
+        EtatLu::Lu { etat, perimes } if perimes.is_empty() && matches!(
+            etat.etat,
+            NomEtat::Ok | NomEtat::Avertissement | NomEtat::Echec | NomEtat::ErreurUsage
+        )
+    )
 }
 
 /// Vrai si `out/<nom>.json` a été écrit par le run de ce groupe.
@@ -779,9 +817,7 @@ fn empreintes_des_sources(racine: &Path) -> BTreeMap<String, String> {
         let entrees = match fs::read_dir(&dossier) {
             Ok(entrees) => entrees,
             Err(erreur) => {
-                if erreur.kind() != io::ErrorKind::NotFound {
-                    crate::tracer_une_fois(&dossier, &erreur);
-                }
+                crate::tracer_sauf_absent(&dossier, &erreur);
                 continue;
             }
         };
@@ -807,9 +843,7 @@ fn empreintes_des_sources(racine: &Path) -> BTreeMap<String, String> {
                         );
                     }
                     Err(erreur) => {
-                        if erreur.kind() != io::ErrorKind::NotFound {
-                            crate::tracer_une_fois(&chemin, &erreur);
-                        }
+                        crate::tracer_sauf_absent(&chemin, &erreur);
                     }
                 }
             }
@@ -1151,6 +1185,129 @@ mod tests {
         assert_eq!(runs.file(), FileDesRuns::default());
         assert!(!runs.actif());
         assert_eq!(runs.prochain_tour(maintenant), None, "rien ne part");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Une commande qui ne se lance pas : chaque lancement tenté rend une fin, sans processus.
+    fn introuvable(racine: &Path) -> Commande {
+        Commande {
+            programme: racine.join("nulle-part/uv"),
+            ..Commande::generer()
+        }
+    }
+
+    #[test]
+    fn un_enregistrement_ne_relance_pas_un_etat_final_deja_a_jour() {
+        let racine = dossier_jetable("deja-a-jour");
+        fs::create_dir_all(racine.join("pieces/a")).unwrap();
+        fs::create_dir_all(racine.join("commun")).unwrap();
+        fs::create_dir_all(racine.join("out")).unwrap();
+        fs::write(racine.join("pieces/a/piece.py"), "a").unwrap();
+        fs::write(racine.join("commun/kit.py"), "k").unwrap();
+        let a_jour = [
+            ("pieces/a/piece.py".to_owned(), etat::empreinte(b"a")),
+            ("commun/kit.py".to_owned(), etat::empreinte(b"k")),
+        ];
+        let mut runs = Runs::new(&racine, introuvable(&racine));
+        let lance = |runs: &mut Runs, exemple: &str, empreintes: &[(String, String)], quoi| {
+            let mut etat = etat(exemple);
+            etat.log = "a.log".to_owned();
+            etat.fichiers.clear();
+            etat.empreintes = empreintes.iter().cloned().collect();
+            fs::write(
+                racine.join("out/a.json"),
+                serde_json::to_string(&etat).unwrap(),
+            )
+            .unwrap();
+            let maintenant = Instant::now();
+            runs.demander("a", quoi, maintenant);
+            let lances = runs.avancer(maintenant + ATTENTE).len();
+            assert_eq!(runs.file().demande("a"), None, "{exemple}");
+            lances
+        };
+        // Un état final produit et à jour suffit : un enregistrement ne relance pas.
+        for exemple in [
+            "ok.json",
+            "avertissement.json",
+            "echec.json",
+            "erreur_usage.json",
+        ] {
+            assert_eq!(
+                lance(&mut runs, exemple, &a_jour, Declencheur::Enregistrement),
+                0,
+                "{exemple}"
+            );
+            assert_eq!(
+                lance(&mut runs, exemple, &a_jour, Declencheur::Dependance),
+                0,
+                "{exemple}"
+            );
+        }
+        // Générer lance toujours ; un état périmé, interrompu ou en cours relance.
+        assert_eq!(lance(&mut runs, "ok.json", &a_jour, Declencheur::Bouton), 1);
+        let ancien = [("pieces/a/piece.py".to_owned(), "0".repeat(64))];
+        assert_eq!(
+            lance(&mut runs, "ok.json", &ancien, Declencheur::Enregistrement),
+            1
+        );
+        // Arrêté avant d'importer kit.py : sa sauvegarde relance quand même.
+        let source_seule = &a_jour[..1];
+        assert_eq!(
+            lance(
+                &mut runs,
+                "interrompu.json",
+                source_seule,
+                Declencheur::Dependance
+            ),
+            1
+        );
+        assert_eq!(
+            lance(
+                &mut runs,
+                "en_cours.json",
+                source_seule,
+                Declencheur::Enregistrement
+            ),
+            1
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_demande_derriere_un_autre_run_se_lit_en_attente_des_la_demande() {
+        let racine = dossier_jetable("en-file");
+        let commande = Commande {
+            programme: PathBuf::from("/bin/sh"),
+            arguments: vec!["-c".into(), "sleep 30".into()],
+        };
+        let mut runs = Runs::new(&racine, commande);
+        let maintenant = Instant::now();
+        runs.demander("a", Declencheur::Bouton, maintenant);
+        assert!(runs.avancer(maintenant).is_empty());
+        assert!(runs.actif(), "a tourne");
+        runs.demander("b", Declencheur::Enregistrement, maintenant);
+        assert_eq!(runs.file().demande("b"), Some(Demande::EnAttente));
+        runs.fermer();
+        // Sans run, deux demandes ensemble : la seconde attend la première.
+        let mut runs = Runs::new(&racine, introuvable(&racine));
+        runs.demander("c", Declencheur::Enregistrement, maintenant);
+        runs.demander("d", Declencheur::Enregistrement, maintenant);
+        assert_eq!(runs.file().demande("c"), Some(Demande::Lance));
+        assert_eq!(runs.file().demande("d"), Some(Demande::EnAttente));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn apres_la_fermeture_aucun_run_ne_part() {
+        let racine = dossier_jetable("ferme");
+        let mut runs = Runs::new(&racine, introuvable(&racine));
+        runs.fermer();
+        let maintenant = Instant::now();
+        runs.demander("exemple", Declencheur::Enregistrement, maintenant);
+        runs.demander("exemple", Declencheur::Bouton, maintenant);
+        assert!(runs.avancer(maintenant + ATTENTE).is_empty(), "rien lancé");
+        assert_eq!(runs.file(), FileDesRuns::default());
+        assert!(!runs.actif());
         fs::remove_dir_all(racine).unwrap();
     }
 

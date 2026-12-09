@@ -109,7 +109,10 @@ chaque vue. Un symbole et un mot, jamais la couleur seule :
   disque : la 3D dit « pas de STL : régénérer ».
 - **Relance** : un run annulé parce qu'un autre le remplace (enregistrement, Générer pendant
   un run) n'est jamais montré « interrompu » : l'écran reste « ↻ en cours ». En cours ou en
-  attente, Générer devient « Relancer ».
+  attente, Générer devient « Relancer ». Un enregistrement ne relance pas une pièce dont un
+  run de terminal a déjà rendu la version courante (état final, empreintes à jour).
+- **Bambu Studio cherché** au démarrage, sans retenir la fenêtre : grisé « Bambu Studio
+  introuvable » le temps de la recherche.
 - **Lancement impossible** : un run qui ne part pas (« uv introuvable ») ou qui sort sans écrire
   son état s'affiche « ✗ lancement impossible : <raison> » sous la ligne d'état.
 - **Bambu Studio** : ouvre l'export de la pièce affichée, `.step` (build123d) ou `.stl`

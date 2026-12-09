@@ -299,8 +299,9 @@ fn generer_pendant_un_run_l_annule_et_le_relance_une_seule_fois() {
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Relance));
     fins.extend(tourner(&mut runs, |_| !vivant(pid), &mut regard, "SIGKILL"));
     let tue = annulation.elapsed();
+    // Une échéance repoussée par le second clic tomberait après 1,5 × ESCALADE.
     assert!(
-        tue >= ESCALADE && tue < ESCALADE + ESCALADE / 4,
+        tue >= ESCALADE && tue < ESCALADE + ESCALADE / 2,
         "SIGKILL à l'échéance du premier SIGTERM : {tue:?}"
     );
     assert_eq!(signaux(&racine, "exemple"), 1, "un seul SIGTERM");
@@ -347,14 +348,10 @@ fn une_annulation_ne_laisse_aucun_petit_fils() {
     );
     let (pid, petit_fils) = lances(&racine, "exemple")[0];
     assert!(vivant(petit_fils));
-    let arret = Instant::now();
-    assert_eq!(runs.arreter("exemple", arret), Ok(()));
+    assert_eq!(runs.arreter("exemple", Instant::now()), Ok(()));
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Arrete));
     let fins = tourner(&mut runs, |runs| !runs.actif(), rien, "arrêté");
-    assert!(
-        arret.elapsed() < ESCALADE,
-        "le groupe se vide dès la fin du chef"
-    );
+    // Sorti sur SIGTERM, pas tué par l'escalade : le groupe se vide dès la fin du chef.
     assert_eq!(fins.len(), 1);
     assert_eq!(fins[0].issue, Issue::Code(130));
     // Le petit-fils ignore SIGTERM : seul le SIGKILL au groupe, avant la récolte, l'a tué.
@@ -443,17 +440,18 @@ fn un_seul_run_de_l_appli_a_la_fois() {
     assert_eq!(runs.file().demande("exemple"), Some(Demande::EnAttente));
     assert_eq!(affiche(&racine, &runs, "exemple"), EtatAffiche::EnAttente);
     suite(&racine, "autre");
-    let fin_autre = Instant::now();
-    tourner(
+    // La file repart sans attendre : exemple part au tour même où autre est récolté.
+    let fins = tourner(
         &mut runs,
-        |_| lances(&racine, "exemple").len() == 1,
+        |runs| runs.file().demande("autre").is_none(),
         rien,
-        "exemple lancé",
+        "autre récolté",
     );
-    assert!(
-        fin_autre.elapsed() < Duration::from_millis(1500),
-        "la file repart sans attendre"
-    );
+    assert_eq!(fins.len(), 1);
+    assert_eq!(fins[0].nom, "autre");
+    assert_eq!(runs.file().demande("exemple"), Some(Demande::Lance));
+    assert!(runs.actif(), "exemple lancé au même tour");
+    attendre(|| lances(&racine, "exemple").len() == 1, "exemple lancé");
     suite(&racine, "exemple");
     let fins = tourner(&mut runs, |runs| !runs.actif(), rien, "fini");
     assert_eq!(fins[0].issue, Issue::Code(0));

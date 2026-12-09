@@ -31,6 +31,12 @@ pub fn tracer_une_fois(chemin: &Path, erreur: &io::Error) -> bool {
     nouvelle
 }
 
+/// Trace une erreur de lecture comme `tracer_une_fois`, sauf un fichier absent, cas ordinaire ;
+/// vrai si elle vient d'être tracée.
+pub fn tracer_sauf_absent(chemin: &Path, erreur: &io::Error) -> bool {
+    erreur.kind() != io::ErrorKind::NotFound && tracer_une_fois(chemin, erreur)
+}
+
 /// Racine du dépôt : premier ancêtre de `depart` (lui compris) qui contient `pieces/` et
 /// `atelier/generer.py`. `depart` est un chemin absolu, comme le dossier courant.
 pub fn racine_du_depot(depart: &Path) -> Option<PathBuf> {
@@ -92,6 +98,16 @@ pub(crate) mod tests {
             &io::Error::from(io::ErrorKind::IsADirectory)
         ));
         assert!(tracer_une_fois(Path::new("/nulle-part/autre.lock"), &refus));
+    }
+
+    #[test]
+    fn un_fichier_absent_ne_se_trace_pas() {
+        let chemin = Path::new("/nulle-part/sauf-absent.json");
+        let absent = io::Error::from(io::ErrorKind::NotFound);
+        assert!(!tracer_sauf_absent(chemin, &absent));
+        let refus = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(tracer_sauf_absent(chemin, &refus));
+        assert!(!tracer_sauf_absent(chemin, &refus), "une fois");
     }
 
     #[test]

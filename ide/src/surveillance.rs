@@ -19,7 +19,8 @@ const DOSSIERS: [(&str, RecursiveMode); 3] = [
     ("out", RecursiveMode::NonRecursive),
 ];
 
-/// Ce qu'un événement a touché ; l'écran se relit en entier, la cible sert aux tests et aux dossiers.
+/// Ce qu'un événement a touché : `veiller` relit l'état d'une pièce, les sources ou les dossiers
+/// surveillés selon la cible, puis l'écran.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cible {
     /// Une source ou une dépendance : l'inventaire et les empreintes de toutes les pièces.
@@ -70,6 +71,8 @@ pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
 pub struct Surveillance {
     racine: PathBuf,
     veille: Debouncer<RecommendedWatcher, RecommendedCache>,
+    /// Faux si un dossier existant n'a pas pu être surveillé (limite inotify) : relire en repli.
+    complete: bool,
 }
 
 impl Surveillance {
@@ -113,6 +116,7 @@ impl Surveillance {
         let mut surveillance = Surveillance {
             racine: racine.to_path_buf(),
             veille,
+            complete: false,
         };
         surveillance
             .veille
@@ -124,6 +128,7 @@ impl Surveillance {
     /// (Re)surveille ceux de `pieces/`, `commun/` et `out/` qui existent ; à rappeler sur
     /// `Cible::Dossiers`.
     pub fn suivre_les_dossiers(&mut self) {
+        self.complete = true;
         for (dossier, mode) in DOSSIERS {
             let chemin = self.racine.join(dossier);
             let _ = self.veille.unwatch(&chemin);
@@ -131,8 +136,15 @@ impl Surveillance {
                 && let Err(erreur) = self.veille.watch(&chemin, mode)
             {
                 eprintln!("ide : surveillance de {} : {erreur}", chemin.display());
+                self.complete = false;
             }
         }
+    }
+
+    /// Vrai si chaque dossier existant est surveillé ; sinon, des sauvegardes échappent aux
+    /// événements.
+    pub fn complete(&self) -> bool {
+        self.complete
     }
 }
 
@@ -229,6 +241,21 @@ mod tests {
         )
         .unwrap();
         assert!(attendre(&reception, &Cible::Etat("exemple".into())));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_dossier_qu_on_ne_peut_pas_surveiller_rend_la_surveillance_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+        let racine = dossier_jetable("incomplete");
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+        let droits = |mode| fs::Permissions::from_mode(mode);
+        fs::set_permissions(racine.join("pieces"), droits(0o000)).unwrap();
+        let (mut surveillance, _reception) = Surveillance::demarrer(&racine).unwrap();
+        assert!(!surveillance.complete());
+        fs::set_permissions(racine.join("pieces"), droits(0o755)).unwrap();
+        surveillance.suivre_les_dossiers();
+        assert!(surveillance.complete());
         fs::remove_dir_all(racine).unwrap();
     }
 

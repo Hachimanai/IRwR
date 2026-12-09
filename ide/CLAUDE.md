@@ -49,12 +49,12 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     `preferences.json` du dossier de configuration de l'appli ;
   - `<nom>` validé par la règle de nom avant tout usage ;
   - `uv` lancé directement, jamais à travers un shell ;
-  - Bambu Studio (`ouvrir_bambu`) aussi : trouvé au démarrage comme dans `init.sh`
+  - Bambu Studio (`ouvrir_bambu`) aussi : cherché au démarrage comme dans `init.sh`
     (`bambu-studio`, `BambuStudio`, puis `flatpak run com.bambulab.BambuStudio`), dans les
-    seuls dossiers absolus du `PATH`, et lancé dans son propre groupe. La commande ne reçoit que
-    le nom : le fichier est l'`export` de l'atelier affiché (`.step` ou `.stl` d'un rendu
-    réussi), refusé s'il n'est pas un fichier régulier posé dans `out/<nom>/`, sans lien
-    symbolique (`bambu::valider`).
+    seuls dossiers absolus du `PATH`, par un fil à part que la fenêtre n'attend pas, et lancé
+    dans son propre groupe. La commande ne reçoit que le nom : le fichier est l'`export` de
+    l'atelier affiché (`.step` ou `.stl` d'un rendu réussi), refusé s'il n'est pas un fichier
+    régulier posé dans `out/<nom>/`, sans lien symbolique (`bambu::valider`).
 - **Commandes Tauri** : toute commande `#[tauri::command]` figure dans `COMMANDES`
   (`build.rs`), et n'est appelable que par sa permission `allow-<commande>` accordée dans
   `capabilities/`. Le lot qui l'ajoute pose les deux, ajoute la permission à
@@ -114,7 +114,12 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     plein run annule le run et le relance après 1 s, qui regroupe les enregistrements
     rapprochés ; Générer pendant un run de l'appli l'annule et le relance tout de suite (un
     second clic pendant l'annulation ne renvoie aucun signal) ; derrière un run de
-    terminal, un seul run attend que le verrou se libère ;
+    terminal, un seul run attend que le verrou se libère ; une demande derrière un autre run
+    se lit « en attente » dès la demande ;
+  - un run demandé par un enregistrement ne part pas si l'état sur disque est un état final
+    produit (OK, AVERTISSEMENT, ÉCHEC, erreur d'usage) dont aucune empreinte n'a changé : un
+    run de terminal a déjà rendu la version courante. Interrompu ou en cours relance ; Générer
+    lance toujours ;
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
   - Arrêter un run de terminal (D21) : aucun signal hors de la garde `groupe_a_signaler`
@@ -123,7 +128,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
     `<app_log_dir>/runs.log`, hors du dépôt ; un lancement impossible (« uv introuvable »)
     arrive à l'écran dans le champ `lancement` de la pièce ;
-  - à la fermeture de l'appli, ses runs s'arrêtent (SIGTERM, puis SIGKILL après 2 s).
+  - à la fermeture de l'appli, ses runs s'arrêtent (SIGTERM, puis SIGKILL après 2 s), et
+    plus aucun run ne se demande.
 - **Surveillance** (`notify`) :
   - surveiller les dossiers `pieces/`, `commun/` et `out/`, pas les fichiers : une sauvegarde
     par fichier temporaire puis renommage échapperait à une surveillance de fichier ;
@@ -133,7 +139,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     seul signe d'un verrou relâché par un `kill -9` ; jamais ouverture ni fermeture en lecture,
     sinon la sonde du verrou se verrait elle-même ;
   - sonde du verrou : `out/<nom>.lock` ouvert en lecture seule, jamais créé, pris en partagé
-    (`try_lock_shared`) puis relâché ; relecture toutes les 2 s tant qu'un run est en vue.
+    (`try_lock_shared`) puis relâché ; relecture toutes les 2 s tant qu'un run est en vue ;
+  - surveillance impossible, ou un dossier non surveillé (limite inotify) : relecture de
+    l'atelier et des sources toutes les 2 s, tracée sur stderr.
 - **Affichage** : `affichage()` (pure) est la seule source de l'écran. `cargo test` écrit ses
   sorties de référence dans `tests/fixtures/contrat/affichage/` si elles manquent et les
   compare sinon ; un changement voulu supprime le fichier, puis le relit au diff. `stl` et
