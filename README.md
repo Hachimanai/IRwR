@@ -15,6 +15,21 @@ uv run generer eprouvette_jeux    # → out/eprouvette_jeux/ : STEP, STL, dix vu
 uv run generer vase_torsade       # → out/vase_torsade/ : STL, .blend, dix vues PNG
 ```
 
+## Poste neuf
+
+Sur Arch, avec l'IDE de l'atelier (facultatif : le travail de pièce s'en passe) :
+
+```sh
+sudo pacman -S uv blender rustup webkit2gtk-4.1   # rustup et webkit2gtk-4.1 : IDE seulement
+rustup default stable
+git clone https://github.com/Hachimanai/IRwR.git && cd IRwR
+uv run playwright install chromium   # navigateur du banc d'écran de l'IDE
+sh init.sh                           # contrôle les outils, synchronise, génère, teste
+sh ide/ouvrir.sh --menu              # entrée « Atelier IRwR » du menu du bureau
+```
+
+Bambu Studio, mise à jour d'un poste et détail de chaque outil : `docs/postes.md`.
+
 ## Filière Blender
 
 `scene.py` expose `construire()`, qui rend l'objet Blender maillé (type MESH) à imprimer.
