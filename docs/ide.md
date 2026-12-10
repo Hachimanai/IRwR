@@ -177,6 +177,7 @@ Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans l
 
 cargo (via `rustup`) et WebKitGTK 4.1 sont facultatifs : `init.sh` les signale sans
 échouer. `sh ide/ide.sh` construit l'appli, lance `cargo test` et l'ouvre ; `--test` vérifie
-sans l'ouvrir. `cargo test` lance un vrai `generer` : uv et l'environnement synchronisé sont
+sans l'ouvrir. `sh ide/ouvrir.sh` l'ouvre sans tests, après une recompilation en release si
+le code a changé ; une erreur de compilation s'affiche aussi en notification. `cargo test` lance un vrai `generer` : uv et l'environnement synchronisé sont
 requis. La règle de fenêtre KWin qui range Konsole sous l'appli se décrit dans
 `docs/postes.md`.

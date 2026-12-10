@@ -25,6 +25,10 @@ travail de pièce s'en passe.
   `sh ide/ide.sh --test` vérifie sans ouvrir (`cargo build --locked`, `cargo test --locked`,
   `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`). Le premier build
   télécharge les crates de `ide/Cargo.lock`, que `--locked` interdit de modifier.
+- **Menu du bureau** : `sh ide/ouvrir.sh --menu`, une fois par poste, écrit l'entrée
+  « Atelier IRwR » (`~/.local/share/applications/irwr-atelier.desktop`) avec le chemin du
+  clone. Elle lance `ide/ouvrir.sh` : recompilation en release si le code a changé, sans
+  tests. À relancer si le dépôt change de dossier.
 - **`cargo test` lance un vrai `generer`** (`ide/tests/generer.rs`) : uv et l'environnement du
   dépôt synchronisé (`sh init.sh`) sont requis. Sans Blender, le test qui arrête un vrai run
   Blender (`ide/tests/runs.rs`) rend la main sans rien vérifier et compte comme passé : il

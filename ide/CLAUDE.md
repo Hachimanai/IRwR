@@ -21,6 +21,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 | `DESIGN.md` | seule source des jetons de design |
 | `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) ; runs sur un faux `generer` et arrêt d'un vrai run Blender (`runs.rs`, sauté sans Blender) |
 | `ide.sh` | construit, teste et lance ; `--test` sans lancer |
+| `ouvrir.sh` | lance sans tests : recompile en release si le code a changé ; `--menu` écrit l'entrée de menu du bureau qui le lance |
 
 - **Racine du dépôt** : premier ancêtre du dossier courant qui contient `pieces/` et
   `atelier/generer.py` (`racine_du_depot`). Sans elle, l'appli refuse de démarrer (code 1).
