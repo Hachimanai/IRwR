@@ -182,15 +182,19 @@ du jalon 2 : `ide/src/terminal.rs`, commandes `terminal_ouvrir`, `terminal_ecrir
 
 | Seuil D3 | Mesuré | Tenu |
 | --- | --- | --- |
-| frappe p95 ≤ 50 ms sur 200 touches (écho du shell) | p95 34 ms (p50 27, max 36) | oui |
-| 20 000 lignes en ≤ 2 s | 110 ms, puis 80 ms | oui |
-| aucun gel > 200 ms (écart entre deux images) | 71 ms, puis 59 ms | oui |
+| frappe p95 ≤ 50 ms sur 200 touches (écho du shell) | p95 34 ms (p50 28, max 37) | oui |
+| 20 000 lignes en ≤ 2 s | 92 ms, puis 66 ms | oui |
+| aucun gel > 200 ms (écart entre deux images) | 57 ms, puis 47 ms | oui |
 | CSP sans relâchement, ou un relâchement nommé | `'unsafe-inline'` dans `style-src-elem` seul | oui (q005) |
 
-- Écho de `claude` relevé à côté, même méthode : p95 35 ms (p50 28, max 45).
+- Mesures rejouées sur le code livré, frappes en file une à une : shell `bash -i`. Premier
+  passage, avant la file : frappe p95 34 ms (p50 27, max 36), 20 000 lignes en 110 ms puis
+  80 ms, écart 71 puis 59 ms.
+- Écho de `claude` relevé au premier passage, même méthode : p95 35 ms (p50 28, max 45) ; pas
+  rejoué.
 - Konsole sur le même fichier : `cat` rend la main en 114 ms, puis 89 ms (durée de `cat`, pas
   du rendu ; la frappe n'y est pas mesurée, faute de saisie simulée hors de la page).
-- Rafraîchissement de la fenêtre : 62 images par seconde au repos, avant comme après.
+- Rafraîchissement de la fenêtre : 62 à 63 images par seconde au repos, avant comme après.
 
 **CSP retenue** : celle d'avant plus `style-src-elem 'self' 'unsafe-inline'`, avec le rendu WebGL
 d'xterm.js (`addon-webgl`). Dans la vraie fenêtre (écoute de `securitypolicyviolation`) : CSP
@@ -256,8 +260,9 @@ retouchée par fichier, décrite dans `SOURCES.md`. API relues dans la copie, to
 
 Banc temporaire, retiré de la branche : une commande `mesure(texte)` qui écrit
 `ide : mesure <texte>` sur stderr, un module de page importé à la fin de `demarrer`, et une
-variable d'environnement qui fait lancer `bash --norc --noprofile -i` au lieu de `claude` pour
-une pièce. Appli en release, lancée depuis la racine du dépôt sans `CLAUDECODE` ni `CLAUDE_*`.
+variable d'environnement qui fait lancer le shell au lieu de `claude` pour une pièce. Appli en
+release, lancée depuis la racine du dépôt avec `SHELL=/bin/bash`, sans `CLAUDECODE` ni
+`CLAUDE_*` ; la release embarque `ui/` : toucher `src/main.rs` avant de la reconstruire.
 
 1. Fichier de 20 000 lignes tiré d'une transcription Claude Code (`~/.claude/projects/…/*.jsonl` :
    textes et entrées d'outils, coupés à 160 colonnes, dernière ligne `FIN-DE-LA-MESURE`), hors du
