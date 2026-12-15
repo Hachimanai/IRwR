@@ -49,6 +49,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     `pieces/<nom>/piece.py` ou `scene.py` ; `noter_preferences` écrit hors du dépôt, dans
     `preferences.json` du dossier de configuration de l'appli ;
   - `<nom>` validé par la règle de nom avant tout usage ;
+  - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`) : l'écran ne
+    donne que le nom, la taille et les frappes ; Rust choisit programme, arguments, dossier et
+    environnement. Une frappe vaut une commande lancée avec les droits de l'utilisateur, hors de
+    la règle « une seule commande écrit » : d'où la CSP sans origine distante ;
   - `uv` lancé directement, jamais à travers un shell ;
   - Bambu Studio (`ouvrir_bambu`) aussi : cherché au démarrage comme dans `init.sh`
     (`bambu-studio`, `BambuStudio`, puis `flatpak run com.bambulab.BambuStudio`), dans les

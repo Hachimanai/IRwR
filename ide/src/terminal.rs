@@ -39,9 +39,16 @@ pub struct Lancement {
     pub environnement: Vec<(OsString, OsString)>,
 }
 
-/// Terminaux vivants, par nom de pièce.
+/// Terminaux ouverts, par nom de pièce ; un terminal fini y reste jusqu'à sa réouverture.
 #[derive(Default)]
 pub struct Terminaux(pub HashMap<String, Terminal>);
+
+impl Terminaux {
+    /// Le terminal de la pièce, s'il n'est pas fini.
+    pub fn vivant(&self, nom: &str) -> Option<&Terminal> {
+        self.0.get(nom).filter(|terminal| !terminal.fini())
+    }
+}
 
 pub struct Terminal {
     maitre: File,
@@ -50,14 +57,22 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Ouvre le pseudo-terminal, lance `premier`, puis `ensuite` quand il se termine.
+    /// Ouvre le pseudo-terminal à la taille donnée, lance `premier`, puis `ensuite` quand il se
+    /// termine ; `ensuite` tout de suite si `premier` ne se lance pas. Un lot vide de la sortie
+    /// marque la fin du terminal.
     pub fn ouvrir(
         premier: &Lancement,
         ensuite: Option<Lancement>,
+        (colonnes, lignes): (u16, u16),
         sortie: Sortie,
     ) -> io::Result<Self> {
         let (maitre, esclave) = ouvrir_pty()?;
-        let enfant = lancer(premier, &esclave)?;
+        poser_taille(&maitre, colonnes, lignes)?;
+        let (enfant, ensuite) = match (lancer(premier, &esclave), ensuite) {
+            (Ok(enfant), ensuite) => (enfant, ensuite),
+            (Err(_), Some(repli)) => (lancer(&repli, &esclave)?, None),
+            (Err(erreur), None) => return Err(erreur),
+        };
         let sortie = Arc::new(Mutex::new(sortie));
         let fini = Arc::new(AtomicBool::new(false));
         let lecteur = maitre.try_clone()?;
@@ -93,19 +108,26 @@ impl Terminal {
 
     /// Nouvelle taille, en cellules ; le programme reçoit SIGWINCH.
     pub fn taille(&self, colonnes: u16, lignes: u16) -> io::Result<()> {
-        let taille = libc::winsize {
-            ws_row: lignes,
-            ws_col: colonnes,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY : `taille` est une winsize valide, lue par l'ioctl sur le maître ouvert.
-        if unsafe { libc::ioctl(self.maitre.as_raw_fd(), libc::TIOCSWINSZ, &raw const taille) } != 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        poser_taille(&self.maitre, colonnes, lignes)
     }
+}
+
+/// Taille du pseudo-terminal, en cellules ; une taille nulle est refusée.
+fn poser_taille(maitre: &File, colonnes: u16, lignes: u16) -> io::Result<()> {
+    if colonnes == 0 || lignes == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "taille nulle"));
+    }
+    let taille = libc::winsize {
+        ws_row: lignes,
+        ws_col: colonnes,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY : `taille` est une winsize valide, lue par l'ioctl sur le maître ouvert.
+    if unsafe { libc::ioctl(maitre.as_raw_fd(), libc::TIOCSWINSZ, &raw const taille) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Maître et esclave d'un pseudo-terminal neuf, tous deux fermés à l'exec d'un autre enfant.
@@ -211,8 +233,8 @@ fn attendre_sans_recolter(enfant: &Child) {
     }
 }
 
-/// Lit le maître et envoie la sortie par lots de 16 ms au plus ; s'arrête quand plus personne ne
-/// tient l'esclave.
+/// Lit le maître et envoie la sortie par lots de 16 ms au plus ; quand plus personne ne tient
+/// l'esclave, envoie un lot vide et s'arrête.
 fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
     let mut lot = Vec::new();
     let mut bloc = vec![0u8; 65536];
@@ -224,7 +246,8 @@ fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
     };
     loop {
         let attente = echeance.map_or(-1, |fin| {
-            i32::try_from(fin.saturating_duration_since(Instant::now()).as_millis()).unwrap_or(0)
+            let reste = fin.saturating_duration_since(Instant::now()).as_micros();
+            i32::try_from(reste.div_ceil(1000)).unwrap_or(i32::MAX)
         });
         let mut attendu = libc::pollfd {
             fd: maitre.as_raw_fd(),
@@ -253,6 +276,7 @@ fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
         }
     }
     envoyer(&mut lot);
+    (sortie.lock().unwrap_or_else(PoisonError::into_inner))(Vec::new());
 }
 
 /// Identifiant de session Claude de la pièce : UUID v8 (RFC 9562) tiré du SHA-256 du nom.

@@ -336,52 +336,72 @@ pub fn tracer_ecran<R: Runtime>(
 /// `PATH` du shell interactif, capté au premier terminal ouvert ; `None` si le shell s'est tu.
 static PATH_DU_SHELL: OnceLock<Option<OsString>> = OnceLock::new();
 
-/// Ouvre le terminal de la pièce, ou rattache sa sortie à ce `canal` s'il vit déjà. Rust choisit
-/// le programme : `claude` sur la session de la pièce, puis le shell ; le shell seul sans `claude`.
+/// Ouvre le terminal de la pièce à la taille de sa zone, ou rattache sa sortie à ce `canal` s'il
+/// vit déjà. Rust choisit le programme : `claude` sur la session de la pièce, puis le shell ; le
+/// shell seul sans `claude`.
 #[tauri::command]
 pub async fn terminal_ouvrir(
     ecran: State<'_, Mutex<Ecran>>,
     terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
     canal: Channel,
+    colonnes: u16,
+    lignes: u16,
 ) -> Result<(), ErreurDeCommande> {
+    let sortie = move || -> terminal::Sortie {
+        let canal = canal.clone();
+        Box::new(move |octets| {
+            let _ = canal.send(InvokeResponseBody::Raw(octets));
+        })
+    };
+    if let Some(vivant) = verrouiller(&terminaux).vivant(&nom) {
+        vivant.rattacher(sortie());
+        return Ok(());
+    }
     let racine = verrouiller(&ecran).racine.clone();
     verifier(&racine, &nom)?;
-    let sortie: terminal::Sortie = Box::new(move |octets| {
-        let _ = canal.send(InvokeResponseBody::Raw(octets));
-    });
+    let pour_lancer = nom.clone();
+    let (premier, ensuite) =
+        tauri::async_runtime::spawn_blocking(move || lancements(&racine, &pour_lancer))
+            .await
+            .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
+    let mut terminaux = verrouiller(&terminaux);
+    if let Some(vivant) = terminaux.vivant(&nom) {
+        vivant.rattacher(sortie());
+        return Ok(());
+    }
+    let ouvert = Terminal::ouvrir(&premier, ensuite, (colonnes, lignes), sortie())
+        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
+    terminaux.0.insert(nom, ouvert);
+    Ok(())
+}
+
+/// Programmes du terminal de la pièce : `claude` puis le shell, ou le shell seul. Capte le `PATH`
+/// du shell au premier appel, jusqu'à 5 s.
+fn lancements(racine: &Path, nom: &str) -> (Lancement, Option<Lancement>) {
     let shell = terminal::shell();
     let path = PATH_DU_SHELL
         .get_or_init(|| terminal::capter_path(&shell, terminal::DELAI_DU_SHELL))
         .clone();
-    let environnement = terminal::environnement(std::env::vars_os(), path.as_deref(), &nom);
+    let environnement = terminal::environnement(std::env::vars_os(), path.as_deref(), nom);
     let dans_le_shell = Lancement {
         programme: shell,
         arguments: vec!["-i".into()],
-        dossier: racine.clone(),
+        dossier: racine.to_path_buf(),
         environnement: environnement.clone(),
     };
-    let (premier, ensuite) = match path.as_deref().and_then(|p| terminal::trouver(p, "claude")) {
+    match path.as_deref().and_then(|p| terminal::trouver(p, "claude")) {
         Some(claude) => (
             Lancement {
                 programme: claude,
-                arguments: terminal::arguments_de_claude(&nom),
-                dossier: racine,
+                arguments: terminal::arguments_de_claude(nom),
+                dossier: racine.to_path_buf(),
                 environnement,
             },
             Some(dans_le_shell),
         ),
         None => (dans_le_shell, None),
-    };
-    let mut terminaux = verrouiller(&terminaux);
-    if let Some(vivant) = terminaux.0.get(&nom).filter(|t| !t.fini()) {
-        vivant.rattacher(sortie);
-        return Ok(());
     }
-    let ouvert = Terminal::ouvrir(&premier, ensuite, sortie)
-        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
-    terminaux.0.insert(nom, ouvert);
-    Ok(())
 }
 
 /// Frappes de l'écran vers le terminal de la pièce.
@@ -394,8 +414,7 @@ pub async fn terminal_ecrire(
 ) -> Result<(), ErreurDeCommande> {
     let terminaux = verrouiller(&terminaux);
     let terminal = terminaux
-        .0
-        .get(&nom)
+        .vivant(&nom)
         .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
     terminal
         .ecrire(texte.as_bytes())
@@ -412,8 +431,7 @@ pub async fn terminal_taille(
 ) -> Result<(), ErreurDeCommande> {
     let terminaux = verrouiller(&terminaux);
     let terminal = terminaux
-        .0
-        .get(&nom)
+        .vivant(&nom)
         .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
     terminal
         .taille(colonnes, lignes)

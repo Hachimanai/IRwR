@@ -54,7 +54,8 @@ const ecran = {
   // Demandes d'écriture qui attendent leur tour dans la file.
   demandesEnFile: new Set(),
   // Par pièce : son xterm, son ajustement à la zone, son élément, gardé caché hors de sa pièce,
-  // `lance` dès que le cœur a lancé son programme, et la dernière taille envoyée.
+  // `lance` dès que le cœur a lancé son programme, la dernière taille envoyée et la file de ses
+  // frappes.
   terminaux: new Map(),
 };
 
@@ -180,6 +181,7 @@ function ajuster(nom, t) {
 function dessinerTerminal() {
   const nom = ecran.choisie;
   const bouton = $("ouvrir-terminal");
+  $("terminal").hidden = !nom;
   for (const [autre, t] of ecran.terminaux) t.element.hidden = autre !== nom;
   const t = ecran.terminaux.get(nom);
   bouton.hidden = !nom || Boolean(t);
@@ -215,28 +217,54 @@ function ouvrirTerminal(nom = ecran.choisie) {
   // Rendu WebGL : sans lui, le rendu DOM pose des attributs style que la CSP refuse.
   try {
     const rendu = new WebglAddon();
-    rendu.onContextLoss(() => rendu.dispose());
+    rendu.onContextLoss(() => {
+      rendu.dispose();
+      refuser("rendu WebGL du terminal")("contexte perdu");
+    });
     xterm.loadAddon(rendu);
   } catch (erreur) {
     refuser("rendu WebGL du terminal")(erreur);
   }
   const t = { xterm, fit, element, lance: false, taille: "" };
   ecran.terminaux.set(nom, t);
-  xterm.onData((saisie) => invoquer("terminal_ecrire", { nom, texte: saisie }).catch(refuser("terminal")));
   dessinerTerminal();
-  invoquer("terminal_ouvrir", { nom, canal: canal((octets) => xterm.write(octets)) })
-    .then(() => {
+  fit.fit();
+  t.taille = `${xterm.cols}×${xterm.rows}`;
+  const ouverture = Promise.resolve().then(() =>
+    invoquer("terminal_ouvrir", {
+      nom,
+      canal: canal((octets) => (octets.length ? xterm.write(octets) : fermerTerminal(nom, t))),
+      colonnes: xterm.cols,
+      lignes: xterm.rows,
+    }),
+  );
+  // Les frappes partent une à une, dans l'ordre, une fois le terminal ouvert.
+  t.file = ouverture.catch(() => {});
+  xterm.onData((saisie) => {
+    t.file = t.file
+      .then(() => invoquer("terminal_ecrire", { nom, texte: saisie }))
+      .catch(refuser("terminal"));
+  });
+  ouverture.then(
+    () => {
       t.lance = true;
       ajuster(nom, t);
-      xterm.focus();
-    })
-    .catch((erreur) => {
-      ecran.terminaux.delete(nom);
-      xterm.dispose();
-      element.remove();
-      dessinerTerminal();
+      if (ecran.choisie === nom) xterm.focus();
+    },
+    (erreur) => {
+      fermerTerminal(nom, t);
       refuser("terminal")(erreur);
-    });
+    },
+  );
+}
+
+// Retire l'xterm d'un terminal fini ou qui n'a pas pu s'ouvrir : le bouton d'ouverture revient.
+function fermerTerminal(nom, t) {
+  if (ecran.terminaux.get(nom) !== t) return;
+  ecran.terminaux.delete(nom);
+  t.xterm.dispose();
+  t.element.remove();
+  dessinerTerminal();
 }
 
 function noterPreferences() {

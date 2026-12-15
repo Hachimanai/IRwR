@@ -28,16 +28,17 @@ fn lancement(programme: &str, arguments: &[&str]) -> Lancement {
     }
 }
 
-fn ouvrir(premier: &Lancement, ensuite: Option<Lancement>) -> (Terminal, Receiver<Vec<u8>>) {
+fn sortie() -> (ide::terminal::Sortie, Receiver<Vec<u8>>) {
     let (envoi, reception) = mpsc::channel();
-    let terminal = Terminal::ouvrir(
-        premier,
-        ensuite,
-        Box::new(move |octets| {
-            let _ = envoi.send(octets);
-        }),
-    )
-    .unwrap();
+    let sortie = Box::new(move |octets| {
+        let _ = envoi.send(octets);
+    });
+    (sortie, reception)
+}
+
+fn ouvrir(premier: &Lancement, ensuite: Option<Lancement>) -> (Terminal, Receiver<Vec<u8>>) {
+    let (envoi, reception) = sortie();
+    let terminal = Terminal::ouvrir(premier, ensuite, (80, 24), envoi).unwrap();
     (terminal, reception)
 }
 
@@ -80,11 +81,20 @@ fn le_programme_suivant_part_quand_le_premier_sort() {
 
 #[test]
 fn le_programme_mene_sa_session_sur_le_pseudo_terminal() {
-    let script = "sleep 0.3; stty size; ps -o sid=,pgid= -p $$; echo pid $$; tty";
-    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
-    terminal.taille(100, 30).unwrap();
+    let script = "stty size; ps -o sid=,pgid= -p $$; echo pid $$; tty; read _; stty size; echo fin";
+    let (envoi, sortie) = sortie();
+    let terminal = Terminal::ouvrir(
+        &lancement("/bin/sh", &["-c", script]),
+        None,
+        (100, 30),
+        envoi,
+    )
+    .unwrap();
     let lu = attendre(&sortie, "/dev/pts/");
-    assert!(lu.contains("30 100"), "taille non reçue : {lu:?}");
+    assert!(
+        lu.contains("30 100"),
+        "taille d'ouverture non reçue : {lu:?}"
+    );
     let pid = lu
         .split("pid ")
         .nth(1)
@@ -93,12 +103,82 @@ fn le_programme_mene_sa_session_sur_le_pseudo_terminal() {
         .next()
         .unwrap();
     let session = format!("{pid} {pid}");
-    let ids: Vec<&str> = lu.lines().map(str::trim).collect();
     assert!(
-        ids.iter()
+        lu.lines()
             .any(|ligne| ligne.split_whitespace().collect::<Vec<_>>().join(" ") == session),
         "session et groupe {session} attendus : {lu:?}"
     );
+    terminal.taille(120, 40).unwrap();
+    terminal.ecrire(b"\n").unwrap();
+    assert!(
+        attendre(&sortie, "fin").contains("40 120"),
+        "nouvelle taille non reçue"
+    );
+    assert!(terminal.taille(0, 40).is_err(), "taille nulle acceptée");
+}
+
+#[test]
+fn la_fin_du_dernier_programme_envoie_un_lot_vide() {
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", "echo seul"]), None);
+    attendre(&sortie, "seul");
+    let fin = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reste = fin.saturating_duration_since(Instant::now());
+        let lot = sortie.recv_timeout(reste).expect("aucun lot vide à la fin");
+        if lot.is_empty() {
+            break;
+        }
+    }
+    assert!(terminal.fini());
+}
+
+#[test]
+fn le_groupe_du_programme_sorti_est_tue() {
+    let dossier = dossier_jetable("groupe");
+    let temoin = dossier.join("pid");
+    // Le sleep ignore SIGHUP : seul le SIGKILL du groupe l'arrête.
+    let script = format!(
+        "trap '' HUP; sleep 30 & echo $! > {}; echo lance",
+        temoin.display()
+    );
+    let (_terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", &script]), None);
+    attendre(&sortie, "lance");
+    let pid = fs::read_to_string(&temoin).unwrap().trim().to_owned();
+    let fin = Instant::now() + Duration::from_secs(5);
+    while Path::new(&format!("/proc/{pid}")).exists() {
+        let etat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        if etat.split_whitespace().nth(2) == Some("Z") {
+            break;
+        }
+        assert!(
+            Instant::now() < fin,
+            "le sleep {pid} du groupe survit à son chef"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::remove_dir_all(dossier).unwrap();
+}
+
+#[test]
+fn un_rattachement_envoie_la_sortie_au_nouvel_ecran_seul() {
+    let (terminal, ancienne) = ouvrir(&lancement("/bin/cat", &[]), None);
+    let (envoi, nouvelle) = sortie();
+    terminal.rattacher(envoi);
+    terminal.ecrire(b"apres\n").unwrap();
+    attendre(&nouvelle, "apres");
+    let reste: Vec<u8> = ancienne.try_iter().flatten().collect();
+    assert!(
+        !String::from_utf8_lossy(&reste).contains("apres"),
+        "l'ancien écran reçoit encore"
+    );
+}
+
+#[test]
+fn le_shell_part_si_le_premier_programme_ne_se_lance_pas() {
+    let absent = lancement("/nulle-part/claude", &[]);
+    let repli = lancement("/bin/sh", &["-c", "echo repli"]);
+    let (_terminal, sortie) = ouvrir(&absent, Some(repli));
+    attendre(&sortie, "repli");
 }
 
 #[test]

@@ -306,6 +306,10 @@ body {
   height: 300px;
 }
 
+.ecran-terminal .xterm-viewport {
+  background-color: var(--panneau);
+}
+
 .terminal > .bouton {
   align-self: center;
 }
