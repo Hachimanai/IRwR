@@ -543,7 +543,7 @@ fn un_groupe_dont_le_chef_est_recolte_n_est_jamais_signale() {
     assert!(signaler_le_groupe(&vif, libc::SIGKILL), "chef vivant");
     assert_eq!(vif.wait().unwrap().signal(), Some(libc::SIGKILL));
 
-    // Fermer un terminal fini ne signale plus rien.
+    // Fermer un terminal fini ne fait rien : son fil de vie, seul à signaler, est sorti.
     let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", "echo seul"]), None);
     jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
     terminal.fermer();
@@ -552,6 +552,25 @@ fn un_groupe_dont_le_chef_est_recolte_n_est_jamais_signale() {
         terminal.ecrire(b"x").is_err(),
         "écriture dans un terminal fini"
     );
+}
+
+#[test]
+fn une_ecriture_en_cours_s_arrete_quand_le_programme_sort() {
+    let (terminal, sortie) = ouvrir(
+        &lancement("/bin/sh", &["-c", "echo lance; sleep 0.3"]),
+        None,
+    );
+    attendre(&sortie, "lance");
+    let debut = Instant::now();
+    // Personne ne lit : l'écriture attend la place jusqu'à la sortie du programme.
+    let ecrit = terminal.ecrire("x\n".repeat(400_000).as_bytes());
+    let duree = debut.elapsed();
+    assert!(ecrit.is_err(), "une écriture non lue a abouti");
+    assert!(
+        duree < Duration::from_millis(900),
+        "écriture rendue en {duree:?}, pas à la sortie du programme"
+    );
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
 }
 
 #[test]

@@ -24,8 +24,12 @@ const LOT: Duration = Duration::from_millis(16);
 const LOT_MAXIMAL: usize = 1 << 20;
 /// Délai maximal de l'interrogation du shell.
 pub const DELAI_DU_SHELL: Duration = Duration::from_secs(5);
-/// Fermeture : délai entre SIGTERM et SIGKILL.
-const ESCALADE: Duration = Duration::from_secs(2);
+/// Fermeture : chaque signal au groupe du programme, à son délai depuis la demande.
+const ESCALADE: [(Duration, i32); 3] = [
+    (Duration::ZERO, libc::SIGHUP),
+    (Duration::from_millis(500), libc::SIGTERM),
+    (Duration::from_secs(2), libc::SIGKILL),
+];
 /// Au-delà, une frappe que le programme ne lit pas est refusée.
 const DELAI_D_ECRITURE: Duration = Duration::from_secs(1);
 /// Intervalle de la veille du programme du terminal.
@@ -77,11 +81,6 @@ impl Terminal {
     ) -> io::Result<Self> {
         let (maitre, esclave) = ouvrir_pty()?;
         poser_taille(&maitre, colonnes, lignes)?;
-        let (enfant, ensuite) = match (lancer(premier, &esclave), ensuite) {
-            (Ok(enfant), ensuite) => (enfant, ensuite),
-            (Err(_), Some(repli)) => (lancer(&repli, &esclave)?, None),
-            (Err(erreur), None) => return Err(erreur),
-        };
         let sortie = Arc::new(Mutex::new(sortie));
         let fini = Arc::new(AtomicBool::new(false));
         let fermeture = Arc::new(AtomicBool::new(false));
@@ -91,6 +90,11 @@ impl Terminal {
         let lecture = std::thread::Builder::new()
             .name("terminal-lecture".to_owned())
             .spawn(move || lire(lecteur, &arret, &pour_lire))?;
+        let (enfant, ensuite) = match (lancer(premier, &esclave), ensuite) {
+            (Ok(enfant), ensuite) => (enfant, ensuite),
+            (Err(_), Some(repli)) => (lancer(&repli, &esclave)?, None),
+            (Err(erreur), None) => return Err(erreur),
+        };
         let maitre = Arc::new(Mutex::new(Some(maitre)));
         let pour_fermer = Arc::clone(&maitre);
         let pour_veiller = Arc::clone(&fermeture);
@@ -121,7 +125,7 @@ impl Terminal {
         })
     }
 
-    /// Ferme le terminal : SIGHUP puis SIGTERM au groupe du programme, SIGKILL après 2 s ; le
+    /// Ferme le terminal : SIGHUP au groupe du programme, SIGTERM 0,5 s après, SIGKILL à 2 s ; le
     /// programme suivant ne part pas. Rend la main tout de suite.
     pub fn fermer(&self) {
         self.fermeture.store(true, Ordering::Relaxed);
@@ -173,8 +177,8 @@ impl Terminal {
     }
 }
 
-/// Envoie `signal` au groupe du chef tant qu'il n'est pas sorti ; rend vrai si le signal part.
-/// Un chef sorti ou récolté ne fait rien signaler : son numéro de groupe a pu être repris.
+/// Envoie `signal` au groupe d'un chef qui n'est pas sorti ; rend vrai si le signal part. Un
+/// chef sorti n'est jamais signalé, récolté ou non.
 pub fn signaler_le_groupe(chef: &Child, signal: i32) -> bool {
     if chef_sorti(chef) {
         return false;
@@ -203,33 +207,44 @@ fn tube() -> io::Result<(OwnedFd, OwnedFd)> {
     })
 }
 
-/// Attend que le maître accepte une écriture, jusqu'à `echeance`.
+/// Attend que le maître accepte une écriture, jusqu'à `echeance` ; refuse si plus personne ne
+/// tient l'esclave.
 fn attendre_la_place(maitre: &File, echeance: Instant) -> io::Result<()> {
-    let reste = echeance
-        .saturating_duration_since(Instant::now())
-        .as_millis();
+    let reste = echeance.saturating_duration_since(Instant::now());
+    let trop_long = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "le programme ne lit pas ses frappes",
+        )
+    };
+    if reste.is_zero() {
+        return Err(trop_long());
+    }
     let mut attendu = libc::pollfd {
         fd: maitre.as_raw_fd(),
         events: libc::POLLOUT,
         revents: 0,
     };
+    let attente = i32::try_from(reste.as_millis().max(1)).unwrap_or(i32::MAX);
     // SAFETY : `attendu` est un pollfd valide sur le maître ouvert.
-    match unsafe {
-        libc::poll(
-            &raw mut attendu,
-            1,
-            i32::try_from(reste).unwrap_or(i32::MAX),
-        )
-    } {
-        0 => Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "le programme ne lit pas ses frappes",
-        )),
-        n if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted => {
-            Err(io::Error::last_os_error())
-        }
-        _ => Ok(()),
+    let pret = unsafe { libc::poll(&raw mut attendu, 1, attente) };
+    if pret < 0 {
+        let erreur = io::Error::last_os_error();
+        return match erreur.kind() {
+            io::ErrorKind::Interrupted => Ok(()),
+            _ => Err(erreur),
+        };
     }
+    if pret == 0 {
+        return Err(trop_long());
+    }
+    if attendu.revents & libc::POLLOUT == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "le programme du terminal est sorti",
+        ));
+    }
+    Ok(())
 }
 
 /// Taille du pseudo-terminal, en cellules ; une taille nulle est refusée.
@@ -326,17 +341,17 @@ fn lancer(lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
     commande.spawn()
 }
 
-/// Seul à signaler et à récolter le chef : à sa sortie, tue son groupe puis le récolte, et lance
-/// `ensuite` sur le même esclave, sauf fermeture. Fermeture : SIGHUP et SIGTERM, SIGKILL à 2 s.
+/// Seul fil qui signale et récolte le chef : à sa sortie, tue son groupe, le récolte, puis lance
+/// `ensuite` sauf fermeture, qui suit `ESCALADE`.
 fn veiller(mut chef: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, fermeture: &AtomicBool) {
     let mut suivant = ensuite;
-    let mut sigkill: Option<Instant> = None;
+    let mut demande: Option<Instant> = None;
+    let mut envoyes = 0;
     loop {
         if chef_sorti(&chef) {
             // Le groupe se vide avant que son numéro se libère.
             signaler(groupe(&chef), libc::SIGKILL);
             let _ = chef.wait();
-            sigkill = None;
             let lance = suivant
                 .take()
                 .filter(|_| !fermeture.load(Ordering::Relaxed))
@@ -348,24 +363,20 @@ fn veiller(mut chef: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, ferme
             continue;
         }
         if fermeture.load(Ordering::Relaxed) {
-            match sigkill {
-                None => {
-                    signaler_le_groupe(&chef, libc::SIGHUP);
-                    signaler_le_groupe(&chef, libc::SIGTERM);
-                    sigkill = Some(Instant::now() + ESCALADE);
-                }
-                Some(echeance) if Instant::now() >= echeance => {
-                    signaler_le_groupe(&chef, libc::SIGKILL);
-                }
-                Some(_) => {}
+            let depuis = demande.get_or_insert_with(Instant::now).elapsed();
+            while let Some(&(delai, signal)) = ESCALADE.get(envoyes)
+                && depuis >= delai
+            {
+                signaler_le_groupe(&chef, signal);
+                envoyes += 1;
             }
         }
         std::thread::sleep(PAS);
     }
 }
 
-/// Lit le maître et envoie la sortie par lots de 16 ms au plus, jusqu'à ce que plus personne ne
-/// tienne l'esclave ou que `arret` se ferme ; il rend alors ce qui reste à lire, 1 Mio au plus.
+/// Lit le maître et envoie la sortie par lots de 16 ms, jusqu'à la fin de l'esclave ou la
+/// fermeture d'`arret`, puis 1 Mio au plus de reste.
 fn lire(mut maitre: File, arret: &OwnedFd, sortie: &Mutex<Sortie>) {
     let mut lot = Vec::new();
     let mut apres_l_arret = 0;
