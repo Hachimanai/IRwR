@@ -15,19 +15,21 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Fichiers et genres d'erreur déjà tracés : une relecture toutes les 2 s ne répète pas la ligne.
 static DEJA_TRACEES: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+/// Le contenu du `mutex`, même empoisonné par un fil qui a paniqué.
+pub fn verrouiller<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Trace sur stderr une erreur de lecture, une fois par fichier et par genre d'erreur ; vrai si
 /// elle vient d'être tracée.
 pub fn tracer_une_fois(chemin: &Path, erreur: &io::Error) -> bool {
     let cle = (chemin.to_path_buf(), format!("{:?}", erreur.kind()));
-    let nouvelle = DEJA_TRACEES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(cle);
+    let nouvelle = verrouiller(&DEJA_TRACEES).insert(cle);
     if nouvelle {
         eprintln!("ide : {} illisible : {erreur}", chemin.display());
     }

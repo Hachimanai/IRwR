@@ -13,13 +13,14 @@ use ide::surveillance::{Cible, Surveillance};
 use ide::terminal::{
     self, EtatDesTerminaux, Indisponible, Lancement, Programmes, Terminal, Terminaux,
 };
+use ide::verrouiller;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -233,10 +234,6 @@ fn verifier(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
         return Err(ErreurDeCommande::PieceInconnue(nom.to_owned()));
     }
     Ok(())
-}
-
-fn verrouiller<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// L'atelier tel qu'affiché : l'écran l'appelle à son chargement, puis suit l'événement.

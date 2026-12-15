@@ -2,6 +2,7 @@
 //! pièce (reprise si elle existe), puis le shell ; sortie par lots, retenue sans acquittement.
 
 use crate::runs::{chef_sorti, signaler};
+use crate::verrouiller;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{CStr, OsStr, OsString};
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Regroupement de la sortie : un envoi par image environ.
@@ -111,6 +112,24 @@ pub enum Indisponible {
     VerrouImpossible(String),
 }
 
+impl Raison {
+    /// Le texte de la zone du terminal de la pièce `nom`.
+    pub fn message(&self, nom: &str) -> String {
+        match self {
+            Raison::ClaudeIntrouvable { shell } => {
+                format!("claude introuvable via {shell} : voir docs/postes.md")
+            }
+            Raison::SessionIntrouvable => {
+                format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
+            }
+            Raison::LancementEnEchec { programme, erreur } => {
+                format!("{programme} non lancé : {erreur}")
+            }
+        }
+    }
+}
+
+/// Le texte de la zone du terminal et du refus d'ouvrir.
 impl std::fmt::Display for Indisponible {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -247,10 +266,6 @@ struct Commun {
     debut: Mutex<Vec<u8>>,
 }
 
-fn verrou<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 pub fn ferme() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "terminal fermé")
 }
@@ -258,7 +273,7 @@ pub fn ferme() -> io::Error {
 impl Commun {
     /// Lance un programme sur l'esclave, chef du terminal, son début de sortie remis à vide.
     fn lancer(&self, lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
-        verrou(&self.debut).clear();
+        verrouiller(&self.debut).clear();
         let chef = lancer(lancement, esclave)?;
         self.chef
             .store(i32::try_from(chef.id()).unwrap_or(0), Ordering::Relaxed);
@@ -269,7 +284,7 @@ impl Commun {
     fn debut_contient(&self, texte: &str, delai: Duration) -> bool {
         let fin = Instant::now() + delai;
         loop {
-            if verrou(&self.debut)
+            if verrouiller(&self.debut)
                 .windows(texte.len())
                 .any(|morceau| morceau == texte.as_bytes())
             {
@@ -287,7 +302,7 @@ impl Commun {
         if self.fermeture.load(Ordering::Relaxed) {
             return Err(ferme());
         }
-        let mut maitre = verrou(&self.maitre)
+        let mut maitre = verrouiller(&self.maitre)
             .as_ref()
             .ok_or_else(ferme)?
             .try_clone()?;
@@ -391,7 +406,7 @@ impl Terminal {
                 introuvable(),
             ),
         };
-        *verrou(&commun.vie) = vie;
+        *verrouiller(&commun.vie) = vie;
         let pid = chef.id();
         let pour_veiller = Arc::clone(&commun);
         let vie = std::thread::Builder::new()
@@ -400,13 +415,13 @@ impl Terminal {
                 let raison = veiller(chef, etape, &shell, &esclave, &pour_veiller, &changement);
                 // Une tâche d'une autre session qui tient l'esclave ne garde ni le pty ni la lecture.
                 drop(esclave);
-                verrou(&pour_veiller.maitre).take();
+                verrouiller(&pour_veiller.maitre).take();
                 drop(signal_d_arret);
                 let _ = lecture.join();
                 {
                     // Sous le verrou de la sortie : un rattachement voit la fin ou reçoit le lot vide.
-                    let sortie = verrou(&pour_veiller.sortie);
-                    *verrou(&pour_veiller.vie) = Vie::Fini(raison);
+                    let sortie = verrouiller(&pour_veiller.sortie);
+                    *verrouiller(&pour_veiller.vie) = Vie::Fini(raison);
                     sortie(Vec::new());
                 }
                 changement();
@@ -436,7 +451,7 @@ impl Terminal {
     /// redessiner le programme. Terminal fini : le lot vide de fin.
     pub fn rattacher(&self, sortie: Sortie, (colonnes, lignes): (u16, u16)) -> io::Result<()> {
         {
-            let mut actuelle = verrou(&self.commun.sortie);
+            let mut actuelle = verrouiller(&self.commun.sortie);
             *actuelle = sortie;
             self.commun.non_acquittes.store(0, Ordering::Relaxed);
             if self.fini() {
@@ -468,12 +483,12 @@ impl Terminal {
     }
 
     pub fn vie(&self) -> Vie {
-        verrou(&self.commun.vie).clone()
+        verrouiller(&self.commun.vie).clone()
     }
 
     /// Vrai quand le dernier programme du terminal est sorti.
     pub fn fini(&self) -> bool {
-        matches!(*verrou(&self.commun.vie), Vie::Fini(_))
+        matches!(*verrouiller(&self.commun.vie), Vie::Fini(_))
     }
 
     /// Groupe du chef qui tourne : son PID.
@@ -486,16 +501,12 @@ impl Terminal {
         self.ecrivain.clone()
     }
 
-    /// Frappes de l'écran, vers le programme du terminal ; refusées si le programme ne les lit
-    /// pas en 1 s.
-    pub fn ecrire(&self, octets: &[u8]) -> io::Result<()> {
-        self.ecrivain.ecrire(octets.to_vec())
-    }
-
     /// Nouvelle taille, en cellules ; le programme reçoit SIGWINCH.
     pub fn taille(&self, colonnes: u16, lignes: u16) -> io::Result<()> {
         poser_taille(
-            verrou(&self.commun.maitre).as_ref().ok_or_else(ferme)?,
+            verrouiller(&self.commun.maitre)
+                .as_ref()
+                .ok_or_else(ferme)?,
             colonnes,
             lignes,
         )
@@ -725,7 +736,7 @@ fn veiller(
                 Ok(nouveau) => {
                     chef = nouveau;
                     etape = apres;
-                    *verrou(&commun.vie) = vie;
+                    *verrouiller(&commun.vie) = vie;
                     changement();
                 }
                 Err(erreur) => {
@@ -762,7 +773,7 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
     let envoyer = |lot: &mut Vec<u8>| {
         if !lot.is_empty() {
             commun.non_acquittes.fetch_add(lot.len(), Ordering::Relaxed);
-            (verrou(&commun.sortie))(std::mem::take(lot));
+            (verrouiller(&commun.sortie))(std::mem::take(lot));
         }
     };
     let en_ms =
@@ -803,7 +814,7 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
             match maitre.read(&mut bloc) {
                 Ok(0) => break,
                 Ok(lus) => {
-                    let mut debut = verrou(&commun.debut);
+                    let mut debut = verrouiller(&commun.debut);
                     let place = DEBUT.saturating_sub(debut.len()).min(lus);
                     debut.extend_from_slice(&bloc[..place]);
                     drop(debut);

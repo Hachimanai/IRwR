@@ -364,8 +364,9 @@ struct Suivi {
     voulu: Option<Voulu>,
     /// Arrêter demandé sur le run de l'appli.
     arrete: bool,
-    /// Arrêt d'un run externe : son groupe et l'heure du SIGKILL.
-    externe: Option<(i32, Instant)>,
+    /// Arrêt d'un run externe : son groupe, l'heure du SIGKILL et les groupes interdits par
+    /// Arrêter.
+    externe: Option<(i32, Instant, Vec<i32>)>,
     /// Pourquoi le run voulu attend, une fois son échéance passée.
     bloque: Option<Blocage>,
     erreur: Option<String>,
@@ -515,7 +516,7 @@ impl Runs {
         ) {
             Ok(groupe) => {
                 signaler(groupe, libc::SIGTERM);
-                suivi.externe = Some((groupe, maintenant + ESCALADE));
+                suivi.externe = Some((groupe, maintenant + ESCALADE, interdits.to_vec()));
                 Ok(())
             }
             Err(_) if retire => Ok(()),
@@ -564,15 +565,19 @@ impl Runs {
                     run.sigkill = true;
                 }
             }
-            if let Some((groupe, sigkill)) = suivi.externe
-                && maintenant >= sigkill
+            if let Some((groupe, sigkill, interdits)) = &suivi.externe
+                && maintenant >= *sigkill
             {
-                // Garde relue : le verrou relâché ou un autre run, et le SIGKILL ne part pas ; le
-                // groupe a été comparé aux terminaux vivants par Arrêter.
-                if groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli, &[])
-                    == Ok(groupe)
-                {
-                    signaler(groupe, libc::SIGKILL);
+                // Garde relue : le verrou relâché ou un autre run, et le SIGKILL ne part pas.
+                let admis = groupe_externe(
+                    &self.racine,
+                    &self.sortie,
+                    nom,
+                    self.groupe_de_l_appli,
+                    interdits,
+                );
+                if admis == Ok(*groupe) {
+                    signaler(*groupe, libc::SIGKILL);
                 }
                 suivi.externe = None;
             }
@@ -666,7 +671,7 @@ impl Runs {
                         });
                 voulu
                     .into_iter()
-                    .chain(s.externe.map(|(_, sigkill)| sigkill))
+                    .chain(s.externe.as_ref().map(|(_, sigkill, _)| *sigkill))
             })
             .min()
             .map(|echeance| echeance.saturating_duration_since(maintenant))
@@ -1393,6 +1398,41 @@ mod tests {
     }
 
     #[test]
+    fn le_sigkill_d_arreter_garde_les_groupes_interdits_du_premier_signal() {
+        use std::os::unix::process::CommandExt;
+        let racine = dossier_jetable("sigkill-interdits");
+        fs::create_dir_all(racine.join("out")).unwrap();
+        let verrou = fs::File::create(racine.join("out/exemple.lock")).unwrap();
+        verrou.lock().unwrap();
+        let mut enfant = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let groupe = i32::try_from(enfant.id()).unwrap();
+        let etat = fs::read_to_string(fixtures().join("etats/en_cours.json"))
+            .unwrap()
+            .replace("48213", &groupe.to_string());
+        fs::write(racine.join("out/exemple.json"), etat).unwrap();
+        let mut runs = Runs::new(&racine, Commande::generer());
+        let maintenant = Instant::now();
+        // Interdit au premier signal : le SIGKILL ne part pas ; sinon la garde l'admet.
+        for (interdits, tue) in [(vec![groupe], false), (Vec::new(), true)] {
+            runs.pieces.insert(
+                "exemple".to_owned(),
+                Suivi {
+                    externe: Some((groupe, maintenant, interdits)),
+                    ..Suivi::default()
+                },
+            );
+            runs.avancer(maintenant);
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(enfant.try_wait().unwrap().is_some(), tue, "tué : {tue}");
+        }
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
     fn pendant_l_arret_d_un_run_externe_le_run_voulu_n_emballe_pas_la_boucle() {
         let racine = dossier_jetable("sans-boucle");
         let mut runs = Runs::new(&racine, Commande::generer());
@@ -1400,7 +1440,7 @@ mod tests {
         runs.pieces.insert(
             "exemple".to_owned(),
             Suivi {
-                externe: Some((5000, maintenant + ESCALADE)),
+                externe: Some((5000, maintenant + ESCALADE, Vec::new())),
                 ..Suivi::default()
             },
         );
@@ -1440,7 +1480,7 @@ mod tests {
                 Some(Demande::EnAttente),
             ),
             (
-                Suivi { externe: Some((5000, maintenant)), ..Suivi::default() },
+                Suivi { externe: Some((5000, maintenant, Vec::new())), ..Suivi::default() },
                 Some(Demande::Arrete),
             ),
         ];

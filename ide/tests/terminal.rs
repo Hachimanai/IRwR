@@ -87,7 +87,7 @@ fn attendre(reception: &Receiver<Vec<u8>>, attendu: &str) -> String {
 #[test]
 fn une_frappe_revient_en_echo_par_la_sortie() {
     let (terminal, sortie) = ouvrir(&lancement("/bin/cat", &[]), None);
-    terminal.ecrire(b"bonjour\n").unwrap();
+    terminal.ecrivain().ecrire(b"bonjour\n".to_vec()).unwrap();
     attendre(&sortie, "bonjour");
 }
 
@@ -134,7 +134,7 @@ fn le_programme_mene_sa_session_sur_le_pseudo_terminal() {
         "session et groupe {session} attendus : {lu:?}"
     );
     terminal.taille(120, 40).unwrap();
-    terminal.ecrire(b"\n").unwrap();
+    terminal.ecrivain().ecrire(b"\n".to_vec()).unwrap();
     assert!(
         attendre(&sortie, "fin").contains("40 120"),
         "nouvelle taille non reçue"
@@ -216,7 +216,7 @@ fn un_rattachement_envoie_la_sortie_au_nouvel_ecran_seul() {
     let (terminal, ancienne) = ouvrir(&lancement("/bin/cat", &[]), None);
     let (envoi, nouvelle) = sortie();
     terminal.rattacher(envoi, (80, 24)).unwrap();
-    terminal.ecrire(b"apres\n").unwrap();
+    terminal.ecrivain().ecrire(b"apres\n".to_vec()).unwrap();
     attendre(&nouvelle, "apres");
     let reste: Vec<u8> = ancienne.try_iter().flatten().collect();
     assert!(
@@ -486,7 +486,7 @@ fn fermer_a_ne_laisse_aucun_processus_de_a_et_b_vit() {
     attendre_que(|| membres(groupe_a).is_empty(), "groupe de A vidé");
 
     assert!(!b.fini(), "B fini avec A");
-    b.ecrire(b"vivant\n").unwrap();
+    b.ecrivain().ecrire(b"vivant\n".to_vec()).unwrap();
     attendre(&sortie_b, "vivant");
     let fds: Vec<String> = fs::read_dir(format!("/proc/{pid_b}/fd"))
         .unwrap()
@@ -594,7 +594,7 @@ fn un_groupe_dont_le_chef_est_recolte_n_est_jamais_signale() {
     terminal.fermer();
     assert!(terminal.fini());
     assert!(
-        terminal.ecrire(b"x").is_err(),
+        terminal.ecrivain().ecrire(b"x".to_vec()).is_err(),
         "écriture dans un terminal fini"
     );
 }
@@ -608,7 +608,9 @@ fn une_ecriture_en_cours_s_arrete_quand_le_programme_sort() {
     attendre(&sortie, "lance");
     let debut = Instant::now();
     // Personne ne lit : l'écriture attend la place jusqu'à la sortie du programme.
-    let ecrit = terminal.ecrire("x\n".repeat(400_000).as_bytes());
+    let ecrit = terminal
+        .ecrivain()
+        .ecrire("x\n".repeat(400_000).into_bytes());
     let duree = debut.elapsed();
     assert!(ecrit.is_err(), "une écriture non lue a abouti");
     assert!(
@@ -634,7 +636,11 @@ fn une_tache_d_une_autre_session_ne_garde_ni_le_pty_ni_la_lecture() {
     attendre(&sortie, "lance");
     let ecrit = std::thread::scope(|fil| {
         // Une écriture que personne ne lit, en cours à la fin du chef.
-        let ecriture = fil.spawn(|| terminal.ecrire("x\n".repeat(400_000).as_bytes()));
+        let ecriture = fil.spawn(|| {
+            terminal
+                .ecrivain()
+                .ecrire("x\n".repeat(400_000).into_bytes())
+        });
         assert!(
             jusqu_a_la_fin(&sortie, Duration::from_secs(5)).is_some(),
             "aucune fin tant que la tâche tient l'esclave"

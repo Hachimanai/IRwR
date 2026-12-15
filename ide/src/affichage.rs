@@ -352,7 +352,7 @@ pub fn terminal(
     indisponible: Option<&Indisponible>,
     disparue: bool,
 ) -> ZoneDuTerminal {
-    let message = |raison: &Option<Raison>| raison.as_ref().map(|r| message(nom, r));
+    let message = |raison: &Option<Raison>| raison.as_ref().map(|r| r.message(nom));
     let (etat, texte) = match (indisponible, vie) {
         (Some(raison), _) => (EtatDuTerminal::AutreFenetre, Some(raison.to_string())),
         (None, None) => (EtatDuTerminal::Aucun, None),
@@ -370,20 +370,6 @@ pub fn terminal(
             texte
         },
         pastille,
-    }
-}
-
-fn message(nom: &str, raison: &Raison) -> String {
-    match raison {
-        Raison::ClaudeIntrouvable { shell } => {
-            format!("claude introuvable via {shell} : voir docs/postes.md")
-        }
-        Raison::SessionIntrouvable => {
-            format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
-        }
-        Raison::LancementEnEchec { programme, erreur } => {
-            format!("{programme} non lancé : {erreur}")
-        }
     }
 }
 
