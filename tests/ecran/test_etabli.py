@@ -199,6 +199,17 @@ def test_l_ouverture_reprend_la_derniere_piece_sans_rien_relancer(ecran: Ecran) 
     ]
 
 
+def test_une_piece_disparue_s_affiche_sans_filiere_et_ne_se_note_pas(ecran: Ecran) -> None:
+    disparue = piece("ok", "vieille", filiere=None, cotes=None, disparue=True)
+    ouvrir(ecran, "ok", disparue)
+    page = ecran.page
+    page.locator('.ligne-piece[data-nom="vieille"]').click()
+    assert page.locator("#nom-piece").inner_text() == "vieille"
+    assert page.locator("#filiere").inner_text() == ""
+    assert page.locator("#refus").is_hidden()
+    assert ecran.appels("noter_preferences") == []
+
+
 def test_une_piece_notee_disparue_ouvre_la_premiere(ecran: Ecran) -> None:
     reponses = reponses_par_defaut()
     reponses["preferences"] = {"derniere_piece": "disparue", "vues_depliees": False}

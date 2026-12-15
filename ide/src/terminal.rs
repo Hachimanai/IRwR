@@ -1,6 +1,5 @@
-//! Terminal d'une pièce : un pseudo-terminal dont le maître reste dans l'appli, `claude` lancé
-//! dans sa propre session, repris si sa session existe déjà, puis le shell quand il se termine ;
-//! la sortie part par lots, retenue au-delà de ce que l'écran n'a pas acquitté.
+//! Terminal d'une pièce : un pseudo-terminal tenu par l'appli, `claude` sur la session de la
+//! pièce (reprise si elle existe), puis le shell ; sortie par lots, retenue sans acquittement.
 
 use crate::runs::{chef_sorti, signaler};
 use sha2::{Digest, Sha256};
@@ -157,6 +156,7 @@ pub struct Terminaux {
     ouverts: HashMap<String, Terminal>,
     ouvertures: BTreeSet<String>,
     instance: Result<File, Indisponible>,
+    fermes: bool,
 }
 
 impl Terminaux {
@@ -166,6 +166,7 @@ impl Terminaux {
             ouverts: HashMap::new(),
             ouvertures: BTreeSet::new(),
             instance,
+            fermes: false,
         }
     }
 
@@ -214,9 +215,15 @@ impl Terminaux {
         self.ouverts.values().filter_map(Terminal::groupe).collect()
     }
 
-    /// Ferme tous les terminaux ; rend la main tout de suite.
-    pub fn fermer(&self) {
+    /// Ferme tous les terminaux, et plus aucun ne s'ouvre ; rend la main tout de suite.
+    pub fn fermer(&mut self) {
+        self.fermes = true;
         self.ouverts.values().for_each(Terminal::fermer);
+    }
+
+    /// Vrai après `fermer`, à la fermeture de l'appli.
+    pub fn fermes(&self) -> bool {
+        self.fermes
     }
 
     /// Vrai quand aucun terminal ne tourne plus.
@@ -244,7 +251,7 @@ fn verrou<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn ferme() -> io::Error {
+pub fn ferme() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "terminal fermé")
 }
 
@@ -329,8 +336,8 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Ouvre le pseudo-terminal à la taille donnée et y lance `claude`, sinon le shell. Les fils
-    /// du terminal appellent `changement` à chaque passage d'un programme au suivant et à la fin.
+    /// Ouvre le pseudo-terminal à cette taille et y lance `claude`, sinon le shell ; `changement`
+    /// est appelé à chaque programme suivant et à la fin.
     pub fn ouvrir(
         programmes: Programmes,
         (colonnes, lignes): (u16, u16),
@@ -425,9 +432,8 @@ impl Terminal {
         self.commun.fermeture.store(true, Ordering::Relaxed);
     }
 
-    /// Envoie la sortie à un nouvel écran (page rechargée), l'ancien ne reçoit plus rien ; pose
-    /// sa taille en la changeant d'une ligne d'abord, pour que le programme se redessine. Un
-    /// terminal déjà fini lui envoie le lot vide de fin.
+    /// Envoie la sortie au nouvel écran seul et pose sa taille, après une ligne de moins qui fait
+    /// redessiner le programme. Terminal fini : le lot vide de fin.
     pub fn rattacher(&self, sortie: Sortie, (colonnes, lignes): (u16, u16)) -> io::Result<()> {
         {
             let mut actuelle = verrou(&self.commun.sortie);
@@ -438,10 +444,17 @@ impl Terminal {
                 return Ok(());
             }
         }
-        if lignes > 1 {
-            self.taille(colonnes, lignes - 1)?;
+        let redessiner = || {
+            if lignes > 1 {
+                self.taille(colonnes, lignes - 1)?;
+            }
+            self.taille(colonnes, lignes)
+        };
+        match redessiner() {
+            // Maître déjà fermé : la fin est engagée, le lot vide suivra sur cette sortie.
+            Err(erreur) if erreur.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            autre => autre,
         }
-        self.taille(colonnes, lignes)
     }
 
     /// L'écran a affiché `octets` de la sortie : la lecture reprend sous `REPRISE`.
@@ -669,9 +682,8 @@ fn lancer(lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
     commande.spawn()
 }
 
-/// Seul fil qui signale et récolte le chef : à sa sortie, tue son groupe, le récolte, puis lance
-/// la suite (reprise de `claude` sur un refus de sa session, sinon le shell), sauf fermeture, qui
-/// suit `ESCALADE`. Rend la raison de la fin, s'il y en a une.
+/// Seul fil qui signale et récolte le chef : lance le programme suivant à sa sortie, suit
+/// `ESCALADE` à la fermeture. Rend la raison de la fin, s'il y en a une.
 fn veiller(
     mut chef: Child,
     mut etape: Etape,
@@ -706,6 +718,9 @@ fn veiller(
                     (shell.clone(), Etape::Shell, Vie::Shell(None))
                 }
             };
+            if commun.fermeture.load(Ordering::Relaxed) {
+                return None;
+            }
             match commun.lancer(&suivant, esclave) {
                 Ok(nouveau) => {
                     chef = nouveau;
@@ -735,15 +750,15 @@ fn veiller(
     }
 }
 
-/// Lit le maître et envoie la sortie par lots de 16 ms, jusqu'à la fin de l'esclave ou la
-/// fermeture d'`arret`, puis 1 Mio au plus de reste. Ne lit plus au-delà de `PAUSE` octets non
-/// acquittés, jusqu'à ce qu'il en reste moins de `REPRISE`.
+/// Envoie la sortie du maître par lots de 16 ms jusqu'à `arret`, puis 1 Mio de reste au plus.
+/// En pause de `PAUSE` octets non acquittés jusqu'à `REPRISE`.
 fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
     let mut lot = Vec::new();
     let mut apres_l_arret = 0;
     let mut bloc = vec![0u8; 65536];
     let mut echeance: Option<Instant> = None;
     let mut en_pause = false;
+    let mut arret_vu = false;
     let envoyer = |lot: &mut Vec<u8>| {
         if !lot.is_empty() {
             commun.non_acquittes.fetch_add(lot.len(), Ordering::Relaxed);
@@ -754,7 +769,7 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
         |duree: Duration| i32::try_from(duree.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
     loop {
         let retenus = commun.non_acquittes.load(Ordering::Relaxed);
-        en_pause = retenus >= if en_pause { REPRISE } else { PAUSE };
+        en_pause = !arret_vu && retenus >= if en_pause { REPRISE } else { PAUSE };
         let mut attente = echeance.map_or(-1, |fin| {
             en_ms(fin.saturating_duration_since(Instant::now()))
         });
@@ -779,6 +794,11 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
         }
         let lisible = pret > 0 && attendus[0].revents != 0;
         let arrete = pret > 0 && attendus[1].revents != 0;
+        if arrete && en_pause {
+            // Le reste du pty part quand même, dans la limite d'après l'arrêt.
+            arret_vu = true;
+            continue;
+        }
         if lisible {
             match maitre.read(&mut bloc) {
                 Ok(0) => break,

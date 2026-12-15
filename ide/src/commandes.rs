@@ -406,12 +406,9 @@ fn refus_du_terminal(erreur: std::io::Error) -> ErreurDeCommande {
     }
 }
 
-/// Ouvre le terminal de la pièce à la taille de sa zone, ou rattache sa sortie à ce `canal` et
-/// lui redonne cette taille s'il vit déjà. Rust choisit le programme : `claude` sur la session
-/// de la pièce, puis le shell ; le shell seul sans `claude`. Lancer exige l'inventaire, rattacher
-/// un terminal vivant seulement.
+/// Ouvre le terminal de la pièce de l'inventaire à la taille de sa zone, ou rattache à ce `canal`
+/// celui qui vit. Rust choisit le programme : `claude`, puis le shell.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)] // arguments de la commande, nommés par l'écran
 pub async fn terminal_ouvrir<R: Runtime>(
     app: AppHandle<R>,
     ecran: State<'_, Mutex<Ecran>>,
@@ -439,6 +436,9 @@ pub async fn terminal_ouvrir<R: Runtime>(
         if let Some(raison) = terminaux.indisponible() {
             return Err(ErreurDeCommande::Indisponible(raison.clone()));
         }
+        if terminaux.fermes() {
+            return Err(ErreurDeCommande::TerminalFerme);
+        }
         if let Some(vivant) = terminaux.vivant(&nom) {
             return vivant
                 .rattacher(sortie(), taille)
@@ -459,6 +459,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
     let resultat = {
         let mut terminaux = verrouiller(&terminaux);
         let ouvert = match terminaux.vivant(&nom) {
+            _ if terminaux.fermes() => Err(terminal::ferme()),
             Some(vivant) => vivant.rattacher(sortie(), taille).map(|()| None),
             None => lances
                 .and_then(|lances| Terminal::ouvrir(lances, taille, sortie(), changement(&app)))
@@ -791,9 +792,8 @@ mod tests {
         fs::set_permissions(chemin, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// Faux shell du dépôt jetable : interrogé (`-i -c`), il imprime entre les marques un `PATH`
-    /// où se trouve le faux `claude` ; lancé (`-i`), il annonce son PID puis renvoie ses frappes.
-    /// Faux `claude` : note son PID dans `lances`, annonce ses arguments, puis exécute `corps`.
+    /// Faux shell : rend entre marques un `PATH` qui mène au faux `claude`, sinon renvoie ses
+    /// frappes. Faux `claude` : note son PID dans `lances`, annonce ses arguments, exécute `corps`.
     fn faux_programmes(racine: &Path, claude: &str) {
         let marque = "--irwr-path--";
         script(
@@ -1629,11 +1629,16 @@ mod tests {
         );
         assert_eq!(lances(&racine), 1);
 
-        // Deux ouvertures en même temps : un seul enfant.
+        // Deux ouvertures en même temps, retenues sur le PATH jusqu'à ce que toutes deux aient
+        // passé le premier contrôle : un seul enfant.
         let handle = app.handle();
+        let shell = app.state::<ShellDeLUtilisateur>();
+        let retenue = verrouiller(&shell.path);
         let (a, b) = std::thread::scope(|fil| {
             let a = fil.spawn(|| ouvrir_terminal(handle, "neuve", (80, 24)).0);
             let b = fil.spawn(|| ouvrir_terminal(handle, "neuve", (80, 24)).0);
+            std::thread::sleep(Duration::from_millis(300));
+            drop(retenue);
             (a.join().unwrap(), b.join().unwrap())
         });
         a.unwrap();
@@ -1817,6 +1822,10 @@ mod tests {
             !Path::new(&format!("/proc/{pid}")).exists(),
             "claude {pid} survit à la fermeture"
         );
+        // Après la fermeture, plus aucun terminal ne s'ouvre.
+        let (rouvert, _) = ouvrir_terminal(app.handle(), "neuve", (80, 24));
+        assert_eq!(rouvert.unwrap_err().to_string(), "terminal fermé");
+        assert_eq!(lances(&racine), 1);
         fs::remove_dir_all(racine).unwrap();
     }
 
@@ -1868,28 +1877,28 @@ mod tests {
         );
         preparer(app.handle(), &racine, reglage).unwrap();
         let (fini, attente) = mpsc::channel();
-        let handle = app.handle();
-        let arret = std::sync::atomic::AtomicBool::new(false);
-        std::thread::scope(|fil| {
-            fil.spawn(|| {
-                while !arret.load(std::sync::atomic::Ordering::Relaxed) {
-                    rafraichir(handle);
-                }
-            });
-            fil.spawn(|| {
-                for _ in 0..10 {
-                    for nom in ["exemple", "neuve"] {
-                        let (ouvert, sortie) = ouvrir_terminal(handle, nom, (80, 24));
-                        ouvert.unwrap();
-                        let _ = sortie.iter().find(Vec::is_empty);
-                    }
-                }
-                let _ = fini.send(());
-            });
-            let fin = attente.recv_timeout(Duration::from_secs(30));
-            arret.store(true, std::sync::atomic::Ordering::Relaxed);
-            fin.expect("blocage entre les transitions et les rafraîchissements");
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Fils détachés : un blocage fait échouer le test au lieu de le figer.
+        let (pour_rafraichir, rafraichi) = (app.handle().clone(), std::sync::Arc::clone(&arret));
+        std::thread::spawn(move || {
+            while !rafraichi.load(std::sync::atomic::Ordering::Relaxed) {
+                rafraichir(&pour_rafraichir);
+            }
         });
+        let pour_ouvrir = app.handle().clone();
+        std::thread::spawn(move || {
+            for _ in 0..10 {
+                for nom in ["exemple", "neuve"] {
+                    let (ouvert, sortie) = ouvrir_terminal(&pour_ouvrir, nom, (80, 24));
+                    ouvert.unwrap();
+                    let _ = sortie.iter().find(Vec::is_empty);
+                }
+            }
+            let _ = fini.send(());
+        });
+        let fin = attente.recv_timeout(Duration::from_secs(30));
+        arret.store(true, std::sync::atomic::Ordering::Relaxed);
+        fin.expect("blocage entre les transitions et les rafraîchissements");
         assert_eq!(lances(&racine), 20);
         fs::remove_dir_all(racine).unwrap();
     }

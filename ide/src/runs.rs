@@ -260,8 +260,8 @@ impl fmt::Display for RefusDArret {
     }
 }
 
-/// Garde d'Arrêter un run de terminal : son groupe, si l'état « en cours » le porte, le verrou est
-/// tenu, et n'est ni 0, ni 1, ni l'appli, ni l'un des `interdits` (le chef d'un terminal vivant).
+/// Garde d'Arrêter un run de terminal : le groupe de l'état « en cours », verrou tenu, hors de 0,
+/// 1, l'appli et les `interdits` (chefs de terminaux vivants).
 pub fn groupe_a_signaler(
     lu: &EtatLu,
     verrou: Verrou,

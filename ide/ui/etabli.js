@@ -280,8 +280,10 @@ function fermerTerminal(nom, t) {
   if (avaitLeFocus && !$("ouvrir-terminal").hidden) $("ouvrir-terminal").focus();
 }
 
+// Une pièce disparue, hors de l'inventaire, ne se note pas.
 function noterPreferences() {
   clearTimeout(ecran.noteDifferee);
+  if (piece()?.disparue) return;
   invoquer("noter_preferences", {
     preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees },
   }).catch(refuser("préférences"));
@@ -352,7 +354,7 @@ function dessinerPiece() {
   const a = p?.affichage;
   texte($("nom-piece"), p?.nom ?? "aucune pièce");
   $("nom-piece").title = p?.nom ?? "";
-  texte($("filiere"), p ? `· ${FILIERES[p.filiere] ?? p.filiere}` : "");
+  texte($("filiere"), p?.filiere ? `· ${FILIERES[p.filiere] ?? p.filiere}` : "");
 
   const ligne = $("ligne-etat");
   if (a) ligne.dataset.etat = a.etat;

@@ -786,6 +786,22 @@ fn le_shell_de_repli_qui_ne_part_pas_finit_le_terminal_avec_sa_raison() {
 }
 
 #[test]
+fn en_pause_la_fin_du_programme_envoie_encore_le_reste() {
+    let (_terminal, sortie) = ouvrir(
+        &lancement(
+            "/bin/sh",
+            &[
+                "-c",
+                "head -c 1048576 /dev/zero; sleep 0.3; printf FIN-DU-RESTE",
+            ],
+        ),
+        None,
+    );
+    let lu = jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    assert!(lu.ends_with("FIN-DU-RESTE"), "reste perdu en pause");
+}
+
+#[test]
 fn la_lecture_s_arrete_au_seuil_sans_acquittement() {
     let (terminal, sortie) = ouvrir(&lancement("/usr/bin/yes", &[]), None);
     let mut recu = 0;
@@ -860,7 +876,8 @@ fn un_second_verrou_des_terminaux_est_refuse() {
         Indisponible::AutreFenetre
     );
     drop(premier);
-    assert!(prendre_l_instance(&chemin).is_ok(), "verrou relâché");
+    // Un enfant d'un autre test, entre fork et exec, peut tenir le descripteur un instant.
+    attendre_que(|| prendre_l_instance(&chemin).is_ok(), "verrou relâché");
     fs::write(dossier.join("fichier"), "").unwrap();
     assert!(matches!(
         prendre_l_instance(&dossier.join("fichier/terminaux.lock")),
