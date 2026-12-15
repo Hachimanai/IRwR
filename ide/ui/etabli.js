@@ -1,7 +1,10 @@
 // Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
-import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
+import { adresseDeSortie, canal, ecouter, invoquer } from "./pont.js";
 import * as vue3d from "./vue3d.js";
+import { Terminal } from "./xterm/xterm.mjs";
+import { FitAddon } from "./xterm/addon-fit.mjs";
+import { WebglAddon } from "./xterm/addon-webgl.mjs";
 
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
 const COPIE = "/nouvelle-piece";
@@ -50,6 +53,9 @@ const ecran = {
   fileEcritures: Promise.resolve(),
   // Demandes d'écriture qui attendent leur tour dans la file.
   demandesEnFile: new Set(),
+  // Par pièce : son xterm, son ajustement à la zone, son élément, gardé caché hors de sa pièce,
+  // `lance` dès que le cœur a lancé son programme, et la dernière taille envoyée.
+  terminaux: new Map(),
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -152,6 +158,85 @@ function dessinerAge() {
 function dessiner() {
   dessinerListe();
   dessinerPiece();
+  dessinerTerminal();
+}
+
+// Couleur ou police de la feuille de style, pour xterm qui ne lit pas les variables CSS.
+function variable(nom) {
+  return getComputedStyle(document.documentElement).getPropertyValue(nom).trim();
+}
+
+// Taille de la zone en cellules, envoyée au programme du terminal une fois lancé, à chaque changement.
+function ajuster(nom, t) {
+  t.fit.fit();
+  const taille = `${t.xterm.cols}×${t.xterm.rows}`;
+  if (!t.lance || taille === t.taille) return;
+  t.taille = taille;
+  invoquer("terminal_taille", { nom, colonnes: t.xterm.cols, lignes: t.xterm.rows })
+    .catch(refuser("terminal"));
+}
+
+// Le terminal de la pièce affichée, sinon le bouton qui l'ouvre ; les autres restent cachés.
+function dessinerTerminal() {
+  const nom = ecran.choisie;
+  const bouton = $("ouvrir-terminal");
+  for (const [autre, t] of ecran.terminaux) t.element.hidden = autre !== nom;
+  const t = ecran.terminaux.get(nom);
+  bouton.hidden = !nom || Boolean(t);
+  if (nom) texte(bouton, `Ouvrir le terminal de ${nom}`);
+  if (t) ajuster(nom, t);
+}
+
+// Ouvre le terminal de la pièce : le cœur choisit et lance le programme, l'écran affiche sa sortie.
+function ouvrirTerminal(nom = ecran.choisie) {
+  if (!nom || ecran.terminaux.has(nom)) return;
+  const element = document.createElement("div");
+  element.className = "ecran-terminal";
+  $("terminal").append(element);
+  const xterm = new Terminal({
+    cursorBlink: false,
+    minimumContrastRatio: 6,
+    scrollback: 5000,
+    fontFamily: variable("--police-mono"),
+    fontSize: parseFloat(variable("--taille-texte")),
+    theme: {
+      background: variable("--panneau"),
+      foreground: variable("--texte"),
+      cursor: variable("--action"),
+    },
+    // Un lien OSC 8 ne s'ouvre pas : la fenêtre ne quitte pas l'écran.
+    linkHandler: { activate() {} },
+  });
+  const fit = new FitAddon();
+  xterm.loadAddon(fit);
+  // F6 reste à l'Établi.
+  xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6");
+  xterm.open(element);
+  // Rendu WebGL : sans lui, le rendu DOM pose des attributs style que la CSP refuse.
+  try {
+    const rendu = new WebglAddon();
+    rendu.onContextLoss(() => rendu.dispose());
+    xterm.loadAddon(rendu);
+  } catch (erreur) {
+    refuser("rendu WebGL du terminal")(erreur);
+  }
+  const t = { xterm, fit, element, lance: false, taille: "" };
+  ecran.terminaux.set(nom, t);
+  xterm.onData((saisie) => invoquer("terminal_ecrire", { nom, texte: saisie }).catch(refuser("terminal")));
+  dessinerTerminal();
+  invoquer("terminal_ouvrir", { nom, canal: canal((octets) => xterm.write(octets)) })
+    .then(() => {
+      t.lance = true;
+      ajuster(nom, t);
+      xterm.focus();
+    })
+    .catch((erreur) => {
+      ecran.terminaux.delete(nom);
+      xterm.dispose();
+      element.remove();
+      dessinerTerminal();
+      refuser("terminal")(erreur);
+    });
 }
 
 function noterPreferences() {
@@ -782,6 +867,8 @@ function voisine(bouton, pas) {
 // Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus.
 function clavier(evenement) {
   const cible = document.activeElement;
+  // Toutes les touches du terminal sont au programme qui y tourne.
+  if (cible?.closest(".ecran-terminal")) return;
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
   const { key, ctrlKey } = evenement;
   if (key === "Enter" && ctrlKey) {
@@ -854,6 +941,8 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
+  $("ouvrir-terminal").addEventListener("click", () => ouvrirTerminal());
+  new ResizeObserver(() => dessinerTerminal()).observe($("terminal"));
   for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
     image.addEventListener("load", () => noterPng(image));
   }

@@ -10,13 +10,16 @@ use ide::inventaire::{Filiere, inventaire, nom_valide};
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
+use ide::terminal::{self, Lancement, Terminal, Terminaux};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 /// Relecture tant qu'un run est en vue : un verrou relâché sans événement se voit quand même.
@@ -140,6 +143,8 @@ pub enum ErreurDeCommande {
     Cote(RefusDeCote),
     Preferences(String),
     Bambu(RefusBambu),
+    SansTerminal(String),
+    Terminal(String),
 }
 
 impl fmt::Display for ErreurDeCommande {
@@ -153,6 +158,8 @@ impl fmt::Display for ErreurDeCommande {
                 write!(f, "préférences non enregistrées : {raison}")
             }
             ErreurDeCommande::Bambu(refus) => write!(f, "{refus}"),
+            ErreurDeCommande::SansTerminal(nom) => write!(f, "aucun terminal ouvert pour {nom}"),
+            ErreurDeCommande::Terminal(raison) => write!(f, "terminal : {raison}"),
         }
     }
 }
@@ -326,6 +333,93 @@ pub fn tracer_ecran<R: Runtime>(
     }
 }
 
+/// `PATH` du shell interactif, capté au premier terminal ouvert ; `None` si le shell s'est tu.
+static PATH_DU_SHELL: OnceLock<Option<OsString>> = OnceLock::new();
+
+/// Ouvre le terminal de la pièce, ou rattache sa sortie à ce `canal` s'il vit déjà. Rust choisit
+/// le programme : `claude` sur la session de la pièce, puis le shell ; le shell seul sans `claude`.
+#[tauri::command]
+pub async fn terminal_ouvrir(
+    ecran: State<'_, Mutex<Ecran>>,
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+    canal: Channel,
+) -> Result<(), ErreurDeCommande> {
+    let racine = verrouiller(&ecran).racine.clone();
+    verifier(&racine, &nom)?;
+    let sortie: terminal::Sortie = Box::new(move |octets| {
+        let _ = canal.send(InvokeResponseBody::Raw(octets));
+    });
+    let shell = terminal::shell();
+    let path = PATH_DU_SHELL
+        .get_or_init(|| terminal::capter_path(&shell, terminal::DELAI_DU_SHELL))
+        .clone();
+    let environnement = terminal::environnement(std::env::vars_os(), path.as_deref(), &nom);
+    let dans_le_shell = Lancement {
+        programme: shell,
+        arguments: vec!["-i".into()],
+        dossier: racine.clone(),
+        environnement: environnement.clone(),
+    };
+    let (premier, ensuite) = match path.as_deref().and_then(|p| terminal::trouver(p, "claude")) {
+        Some(claude) => (
+            Lancement {
+                programme: claude,
+                arguments: terminal::arguments_de_claude(&nom),
+                dossier: racine,
+                environnement,
+            },
+            Some(dans_le_shell),
+        ),
+        None => (dans_le_shell, None),
+    };
+    let mut terminaux = verrouiller(&terminaux);
+    if let Some(vivant) = terminaux.0.get(&nom).filter(|t| !t.fini()) {
+        vivant.rattacher(sortie);
+        return Ok(());
+    }
+    let ouvert = Terminal::ouvrir(&premier, ensuite, sortie)
+        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
+    terminaux.0.insert(nom, ouvert);
+    Ok(())
+}
+
+/// Frappes de l'écran vers le terminal de la pièce.
+// shortcut: écriture sous le verrou, bloquante si le programme ne lit plus ; un fil écrivain par terminal avec la vie des terminaux.
+#[tauri::command]
+pub async fn terminal_ecrire(
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+    texte: String,
+) -> Result<(), ErreurDeCommande> {
+    let terminaux = verrouiller(&terminaux);
+    let terminal = terminaux
+        .0
+        .get(&nom)
+        .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
+    terminal
+        .ecrire(texte.as_bytes())
+        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))
+}
+
+/// Taille de la zone du terminal, en cellules, propagée au programme.
+#[tauri::command]
+pub async fn terminal_taille(
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+    colonnes: u16,
+    lignes: u16,
+) -> Result<(), ErreurDeCommande> {
+    let terminaux = verrouiller(&terminaux);
+    let terminal = terminaux
+        .0
+        .get(&nom)
+        .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
+    terminal
+        .taille(colonnes, lignes)
+        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))
+}
+
 /// Ouvre `out/` au protocole asset, lance la surveillance, prend l'instantané des sources
 /// (l'ouverture ne relance rien), puis pose l'écran, sans perdre un changement de la première
 /// lecture.
@@ -351,6 +445,7 @@ pub fn preparer<R: Runtime>(
         journal: reglage.journal,
     });
     app.manage(FichierDePreferences(Mutex::new(reglage.preferences)));
+    app.manage(Mutex::new(Terminaux::default()));
     let veille = surveillance
         .inspect_err(|erreur| {
             eprintln!("ide : surveillance impossible, relecture toutes les 2 s : {erreur}")

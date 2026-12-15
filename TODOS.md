@@ -26,18 +26,6 @@
 **Priority:** P3
 **Depends on:** écran Fiche de l'IDE
 
-### Essai du terminal intégré sous WebKitGTK
-
-**What:** Avant d'engager le jalon 2, brancher xterm.js sur portable-pty dans une appli Tauri 2 minimale et faire défiler une sortie de Claude Code.
-
-**Why:** Le jalon 2 repose sur une hypothèse jamais vérifiée : un terminal fluide dans le moteur web de Tauri sous Linux (WebKitGTK, GTK 3).
-
-**Context:** Noté à la revue d'ingénierie du 2026-12-08 (question D19). Le jalon 1 se fait sans terminal, avec une Konsole rangée par KWin (D2) ; le jalon 2 n'a lieu que si les deux fenêtres gênent à l'usage. cargo 1.100.1 et WebKitGTK 4.1 (2.54.4) sont installés sur le poste principal depuis le 2026-12-08. Mesurer le défilement et la latence de frappe, comparer à Konsole.
-
-**Effort:** S (humain M)
-**Priority:** P3
-**Depends on:** jalon 1 de l'IDE
-
 ### Clic 3D vers le prompt du terminal
 
 **What:** Un clic sur la pièce dans la vue 3D colle dans le prompt du terminal de la pièce le point touché et l'orientation de la surface (« face +X, point (12.0, 4.5, 12.0) mm »), sans Entrée.

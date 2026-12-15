@@ -15,6 +15,9 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-noter-preferences",
     "allow-ouvrir-bambu",
     "allow-tracer-ecran",
+    "allow-terminal-ouvrir",
+    "allow-terminal-ecrire",
+    "allow-terminal-taille",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];
@@ -29,6 +32,8 @@ const SOURCES_ASSET: &[&str] = &["asset:", "http://asset.localhost"];
 const DIRECTIVES_ASSET: &[&str] = &["img-src", "connect-src"];
 /// PNG gardés en mémoire par l'écran (URL `blob:`) : admis dans `img-src` seul.
 const DIRECTIVE_BLOB: &str = "img-src";
+/// Balises `<style>` posées par xterm.js : `'unsafe-inline'` admis dans `style-src-elem` seul.
+const DIRECTIVE_STYLE_EN_LIGNE: &str = "style-src-elem";
 /// Clés admises dans `tauri.conf.json` : une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`,
 /// capabilities en ligne…) passe par ce test, avec la sienne.
 const CLES_RACINE: &[&str] = &[
@@ -47,7 +52,7 @@ const CLES_FENETRE: &[&str] = &["label", "title", "width", "height", "minWidth",
 const CLES_BUNDLE: &[&str] = &["active", "icon"];
 
 /// Dossiers de `ui/` copiés tels quels, hors de ces garde-fous (`SOURCES.md`).
-const COPIES: &[&str] = &["three", "fonts"];
+const COPIES: &[&str] = &["three", "fonts", "xterm"];
 
 fn chemin(relatif: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relatif)
@@ -129,8 +134,9 @@ fn la_csp_ne_nomme_que_le_dossier_servi() {
         for source in &mots[1..] {
             let asset = SOURCES_ASSET.contains(source) && DIRECTIVES_ASSET.contains(&mots[0]);
             let blob = *source == "blob:" && mots[0] == DIRECTIVE_BLOB;
+            let style = *source == "'unsafe-inline'" && mots[0] == DIRECTIVE_STYLE_EN_LIGNE;
             assert!(
-                SOURCES_ADMISES.contains(source) || asset || blob,
+                SOURCES_ADMISES.contains(source) || asset || blob || style,
                 "{} admet {source}, hors de 'self'",
                 mots[0]
             );

@@ -76,7 +76,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   Tauri, qui ne l'ajoute pas de lui-même ; sans lui, chaque fenêtre essuie un échec puis passe
   par le repli `postMessage` (mesuré dans la fenêtre réelle). `asset:` et
   `http://asset.localhost` dans `img-src` et `connect-src` seulement, pour les PNG et le STL ;
-  `blob:` dans `img-src` seul, pour les PNG que l'écran garde en mémoire.
+  `blob:` dans `img-src` seul, pour les PNG que l'écran garde en mémoire. `'unsafe-inline'`
+  dans `style-src-elem` seul, pour les balises `<style>` d'xterm.js (rendu WebGL du
+  terminal) ; `script-src` et `style-src` restent `'self'`.
 - **Protocole asset** : `assetProtocol.scope` reste vide dans `tauri.conf.json` ; `preparer`
   (`commandes.rs`) ouvre `<racine>/out/` au démarrage. Tauri y refuse `..`, les fichiers cachés
   et un lien qui sort de `out/` (testé). L'écran forme l'adresse par `adresseDeSortie` de

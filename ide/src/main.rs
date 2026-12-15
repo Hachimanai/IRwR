@@ -91,7 +91,10 @@ fn main() {
             commandes::preferences,
             commandes::noter_preferences,
             commandes::ouvrir_bambu,
-            commandes::tracer_ecran
+            commandes::tracer_ecran,
+            commandes::terminal_ouvrir,
+            commandes::terminal_ecrire,
+            commandes::terminal_taille
         ])
         .setup(move |app| {
             let reglage = commandes::Reglage {

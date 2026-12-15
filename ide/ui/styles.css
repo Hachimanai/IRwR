@@ -285,6 +285,29 @@ body {
   min-height: 0;
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr) 470px;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.etabli > .pieces {
+  grid-row: 1 / 3;
+}
+
+/* Terminal de la pièce, sous la pièce et la colonne vues et cotes. */
+.terminal {
+  grid-column: 2 / 4;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border-top: 1px solid var(--bordure);
+  background: var(--panneau);
+}
+
+.ecran-terminal {
+  height: 300px;
+}
+
+.terminal > .bouton {
+  align-self: center;
 }
 
 .pieces {

@@ -137,6 +137,9 @@ def reponses_par_defaut() -> dict[str, Any]:
         "ouvrir_bambu": None,
         "tracer_ecran": None,
         "ecrire_cote": ECRITURES["ecrite"]["retour"],
+        "terminal_ouvrir": None,
+        "terminal_ecrire": None,
+        "terminal_taille": None,
     }
 
 

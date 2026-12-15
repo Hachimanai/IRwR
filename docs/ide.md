@@ -15,7 +15,7 @@ retenue). Plan et décisions des revues du 2026-12-08 :
 | Jalon | Contenu |
 | --- | --- |
 | 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Konsole, avec `claude` dedans, rangée sous la fenêtre par une règle de fenêtre KWin. |
-| 2, conditionnel | Terminal intégré (xterm.js et un pont sur `portable-pty`), si les deux fenêtres gênent à l'usage, après un essai sous WebKitGTK (`TODOS.md`). |
+| 2 | Terminal intégré, un par pièce : xterm.js et un pseudo-terminal tenu par le cœur (`libc`), `claude` lancé sur la session de la pièce. Plan : `docs/designs/terminal-par-piece.md` ; essai concluant, voir « Essai du terminal intégré ». |
 | ensuite | Onglets Fiche (cotes du `NOTES.md` reliées aux constantes) et Tirages (saisie d'un tirage, lecture de l'éprouvette de jeux). Pas encore spécifiés. |
 
 ## Flux
@@ -172,6 +172,107 @@ Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans l
   la permission qui coupe la surveillance d'un dossier vide aussi l'instantané des sources, et
   n'importe quelle relecture déclenche alors la demande. Les tests prouvent le passage en repli
   (`en_repli`, surveillance incomplète).
+
+## Essai du terminal intégré (2026-12-15)
+
+Verdict : **continuer** (approche B du plan), les trois seuils D3 tenus dans la vraie fenêtre
+(Tauri 2.13, WebKitGTK 2.54.4, build release, poste principal). Code de l'essai, gardé comme base
+du jalon 2 : `ide/src/terminal.rs`, commandes `terminal_ouvrir`, `terminal_ecrire`,
+`terminal_taille`, zone minimale sous la pièce dans `ui/etabli.js`, xterm.js dans `ui/xterm/`.
+
+| Seuil D3 | Mesuré | Tenu |
+| --- | --- | --- |
+| frappe p95 ≤ 50 ms sur 200 touches (écho du shell) | p95 34 ms (p50 27, max 36) | oui |
+| 20 000 lignes en ≤ 2 s | 110 ms, puis 80 ms | oui |
+| aucun gel > 200 ms (écart entre deux images) | 71 ms, puis 59 ms | oui |
+| CSP sans relâchement, ou un relâchement nommé | `'unsafe-inline'` dans `style-src-elem` seul | oui (q005) |
+
+- Écho de `claude` relevé à côté, même méthode : p95 35 ms (p50 28, max 45).
+- Konsole sur le même fichier : `cat` rend la main en 114 ms, puis 89 ms (durée de `cat`, pas
+  du rendu ; la frappe n'y est pas mesurée, faute de saisie simulée hors de la page).
+- Rafraîchissement de la fenêtre : 62 images par seconde au repos, avant comme après.
+
+**CSP retenue** : celle d'avant plus `style-src-elem 'self' 'unsafe-inline'`, avec le rendu WebGL
+d'xterm.js (`addon-webgl`). Dans la vraie fenêtre (écoute de `securitypolicyviolation`) : CSP
+inchangée, 10 balises `<style>` refusées ; CSP retenue, aucune violation, rendu en trois toiles
+WebGL et aucune ligne DOM. Le rendu DOM demanderait `'unsafe-inline'` dans `style-src` (attributs
+`style`, vu sous Chromium) : il n'est pas retenu. `script-src` ne bouge pas.
+
+**xterm.js** : `@xterm/xterm` 6.0.0, la première version livrée en ESM (`.mjs`), avec
+`addon-fit` 0.11.0 et `addon-webgl` 0.19.0 (`ui/xterm/SOURCES.md`). `freezePrototype` fait
+échouer une affectation `toString` de chacun des deux modules à leur évaluation : une ligne
+retouchée par fichier, décrite dans `SOURCES.md`. API relues dans la copie, toutes présentes :
+`attachCustomKeyEventHandler`, `minimumContrastRatio`, `screenReaderMode`, `cursorBlink`,
+`linkHandler`, `input()`, `onWriteParsed`, `onRender`.
+
+### Relevés
+
+- `claude` 2.1.347, binaire natif (`claude.exe`, ELF) installé sous fnm : il démarre sans `node`
+  dans le `PATH`.
+- `--session-id <uuid v8>`, `--name <nom>` et `--append-system-prompt` acceptés ensemble : la
+  barre de `claude` montre la session nommée `gachette`.
+- `--session-id` sur un UUID déjà pris : code de sortie 1, texte exact
+  `Error: Session ID <uuid> is already in use.`, même quand plus aucun `claude` ne tient la
+  session (elle existe sur disque).
+- `--resume <uuid inconnu>` : code de sortie 1, `No conversation found with session ID: <uuid>`,
+  sans sélecteur.
+- `PATH` capté (`<shell> -i -c`, entrée nulle, sous `setsid`, entre deux marques) :
+  - fish (shell de `passwd`) : `~/.local/state/fnm_multishells/<pid>_<horodatage>/bin` en tête,
+    puis `~/go/bin`, `~/.local/bin`, `/opt/rocm/bin`, `/usr/local/bin:/usr/bin:/bin` ; `claude`
+    y est trouvé ;
+  - bash (sans fnm dans ses fichiers de démarrage) : `/usr/local/bin:/usr/bin:/bin`, `claude`
+    introuvable ;
+  - le dossier fnm est propre à chaque shell (lien vers `fnm/aliases/default`) et fnm efface
+    les anciens : chaque dossier du `PATH` est rendu à son chemin réel
+    (`fnm/node-versions/v24.22.1/installation/bin`), qui survit au shell. Un changement de
+    version par défaut de fnm ne se voit qu'au redémarrage de l'appli.
+- Lancée depuis l'entrée de menu (`irwr-atelier.desktop`, environnement de la session), l'appli
+  ouvre un terminal où `claude` démarre. L'environnement de la session porte
+  `CLAUDE_CODE_TMPDIR`, que le filtre `CLAUDE_CODE_*` retire au `claude` du terminal.
+- Terminal fermé (SIGHUP, puis SIGTERM 0,5 s après, puis SIGKILL 2 s après, au groupe de
+  `claude`) pendant un `sleep 600` lancé par le mode `!` de `claude` : aucun processus ne
+  reste. L'outil Bash lance chaque commande dans **sa propre session** (`zsh -c …` chef de
+  session, le `sleep` dans son groupe) : le signal au groupe ne l'atteint pas, c'est `claude`
+  qui l'arrête en recevant SIGHUP. Un SIGKILL direct à `claude` le laisserait. Aucun serveur
+  MCP local ne tournait (configuration du poste).
+- Groupes : `claude` est chef de sa session (PID = PGID = SID) ; un `uv run generer gachette`
+  lancé par son outil Bash a écrit le groupe 1505249 dans `out/gachette.json`, différent de
+  celui de `claude` (1504379) : Arrêter ce run ne vise pas `claude`.
+- Fermer l'appli ferme le maître : les shells encore ouverts dans les terminaux reçoivent SIGHUP
+  et sortent, aucun ne reste.
+- Lien OSC 8 : un clic simulé sur le lien appelle bien `linkHandler.activate` (vérifié avec un
+  gestionnaire témoin) ; avec le gestionnaire inerte de l'écran, la page ne bouge pas.
+- F6 : une touche F6 simulée dans le terminal remonte au `document` et n'est pas envoyée au
+  programme (`attachCustomKeyEventHandler`). Le passage d'un vrai F6 à travers GTK n'est pas
+  vérifié : il demande une frappe réelle.
+- Rechargement en release : `location.reload()` recharge la page ; `terminal_ouvrir` rattache le
+  terminal vivant et une frappe revient en écho. Rien ne se redessine au rattachement tant que
+  la taille ne change pas (le noyau n'envoie SIGWINCH qu'à un vrai changement) : la vie des
+  terminaux doit forcer ce redessin.
+- Frappe simulée : un `KeyboardEvent` `keydown` posé sur la zone de saisie d'xterm.js atteint
+  `onData` dans WebKitGTK ; `input()` n'a pas servi.
+
+### Rejouer les mesures
+
+Banc temporaire, retiré de la branche : une commande `mesure(texte)` qui écrit
+`ide : mesure <texte>` sur stderr, un module de page importé à la fin de `demarrer`, et une
+variable d'environnement qui fait lancer `bash --norc --noprofile -i` au lieu de `claude` pour
+une pièce. Appli en release, lancée depuis la racine du dépôt sans `CLAUDECODE` ni `CLAUDE_*`.
+
+1. Fichier de 20 000 lignes tiré d'une transcription Claude Code (`~/.claude/projects/…/*.jsonl` :
+   textes et entrées d'outils, coupés à 160 colonnes, dernière ligne `FIN-DE-LA-MESURE`), hors du
+   dépôt.
+2. Images par seconde : `requestAnimationFrame` compté pendant 1 s (62 : pas besoin de focus).
+3. Frappe : 200 touches, une toutes les 30 à 70 ms, chacune un `keydown` simulé sur
+   `xterm.textarea` ; délai de la touche au premier `onRender` qui suit l'`onWriteParsed` de
+   l'écho ; Ctrl+U toutes les 40 touches. Dans le shell, puis dans `claude`.
+4. Défilement : `clear`, puis `cat <fichier>` envoyé par `input()` ; durée jusqu'au premier
+   `onRender` après l'analyse de `FIN-DE-LA-MESURE`, et plus long écart entre deux
+   `requestAnimationFrame` sur cette durée.
+5. Processus : `! uv run generer gachette`, puis `! sleep 600` tapés dans `claude` ; un script
+   relève l'arbre (`ps -o pid,ppid,pgid,sid`), envoie SIGHUP, SIGTERM et SIGKILL au groupe de
+   `claude`, puis liste les restants.
+6. Konsole : `konsole --separate --nofork -e bash --norc -c "time cat <fichier>"`, deux fois.
 
 ## Poste
 

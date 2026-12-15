@@ -10,6 +10,9 @@ const COMMANDES: &[&str] = &[
     "noter_preferences",
     "ouvrir_bambu",
     "tracer_ecran",
+    "terminal_ouvrir",
+    "terminal_ecrire",
+    "terminal_taille",
 ];
 
 fn main() {

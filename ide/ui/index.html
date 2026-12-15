@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Établi</title>
+<link rel="stylesheet" href="xterm/xterm.css">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="etabli.js"></script>
 </head>
@@ -62,6 +63,9 @@
       <dl id="cotes" class="liste-cotes"></dl>
     </section>
   </aside>
+  <section id="terminal" class="terminal" aria-label="terminal">
+    <button id="ouvrir-terminal" class="bouton" type="button" hidden></button>
+  </section>
 </div>
 <!-- Après l'établi : dernier dans l'ordre de tabulation, placé en haut par la feuille de style. -->
 <header class="entete">

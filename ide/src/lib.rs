@@ -8,6 +8,7 @@ pub mod inventaire;
 pub mod preferences;
 pub mod runs;
 pub mod surveillance;
+pub mod terminal;
 
 use std::collections::BTreeSet;
 use std::io;
