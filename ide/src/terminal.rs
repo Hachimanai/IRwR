@@ -81,9 +81,16 @@ impl Terminal {
             .name("terminal-lecture".to_owned())
             .spawn(move || lire(lecteur, &pour_lire))?;
         let pour_veiller = Arc::clone(&fini);
+        let pour_finir = Arc::clone(&sortie);
         std::thread::Builder::new()
             .name("terminal-vie".to_owned())
-            .spawn(move || veiller(enfant, ensuite, &esclave, &pour_veiller))?;
+            .spawn(move || {
+                veiller(enfant, ensuite, &esclave, &pour_veiller);
+                drop(esclave);
+                // Laisse passer le dernier lot de la lecture avant de marquer la fin.
+                std::thread::sleep(Duration::from_millis(100));
+                (pour_finir.lock().unwrap_or_else(PoisonError::into_inner))(Vec::new());
+            })?;
         Ok(Terminal {
             maitre,
             sortie,
@@ -233,8 +240,8 @@ fn attendre_sans_recolter(enfant: &Child) {
     }
 }
 
-/// Lit le maître et envoie la sortie par lots de 16 ms au plus ; quand plus personne ne tient
-/// l'esclave, envoie un lot vide et s'arrête.
+/// Lit le maître et envoie la sortie par lots de 16 ms au plus, jusqu'à ce que plus personne ne
+/// tienne l'esclave.
 fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
     let mut lot = Vec::new();
     let mut bloc = vec![0u8; 65536];
@@ -276,7 +283,6 @@ fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
         }
     }
     envoyer(&mut lot);
-    (sortie.lock().unwrap_or_else(PoisonError::into_inner))(Vec::new());
 }
 
 /// Identifiant de session Claude de la pièce : UUID v8 (RFC 9562) tiré du SHA-256 du nom.

@@ -226,6 +226,7 @@ function ouvrirTerminal(nom = ecran.choisie) {
     refuser("rendu WebGL du terminal")(erreur);
   }
   const t = { xterm, fit, element, lance: false, taille: "" };
+  const ouvert = () => ecran.terminaux.get(nom) === t;
   ecran.terminaux.set(nom, t);
   dessinerTerminal();
   fit.fit();
@@ -233,7 +234,10 @@ function ouvrirTerminal(nom = ecran.choisie) {
   const ouverture = Promise.resolve().then(() =>
     invoquer("terminal_ouvrir", {
       nom,
-      canal: canal((octets) => (octets.length ? xterm.write(octets) : fermerTerminal(nom, t))),
+      canal: canal((octets) => {
+        if (!octets.length) fermerTerminal(nom, t);
+        else if (ouvert()) xterm.write(octets);
+      }),
       colonnes: xterm.cols,
       lignes: xterm.rows,
     }),
@@ -242,11 +246,12 @@ function ouvrirTerminal(nom = ecran.choisie) {
   t.file = ouverture.catch(() => {});
   xterm.onData((saisie) => {
     t.file = t.file
-      .then(() => invoquer("terminal_ecrire", { nom, texte: saisie }))
+      .then(() => ouvert() && invoquer("terminal_ecrire", { nom, texte: saisie }))
       .catch(refuser("terminal"));
   });
   ouverture.then(
     () => {
+      if (!ouvert()) return;
       t.lance = true;
       ajuster(nom, t);
       if (ecran.choisie === nom) xterm.focus();

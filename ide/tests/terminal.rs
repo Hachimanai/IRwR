@@ -9,6 +9,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -129,6 +130,33 @@ fn la_fin_du_dernier_programme_envoie_un_lot_vide() {
             break;
         }
     }
+    assert!(terminal.fini());
+}
+
+#[test]
+fn la_fin_se_signale_meme_si_une_tache_d_une_autre_session_tient_le_terminal() {
+    let dossier = dossier_jetable("tache");
+    let temoin = dossier.join("pid");
+    // La tâche n'écrit son PID qu'une fois dans sa propre session : le SIGKILL du groupe la manque.
+    let script = format!(
+        "setsid sh -c 'echo $$ > {0}; exec sleep 30' & while [ ! -s {0} ]; do :; done; echo lance",
+        temoin.display()
+    );
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", &script]), None);
+    attendre(&sortie, "lance");
+    let fin = Instant::now() + Duration::from_secs(5);
+    let signalee = loop {
+        let reste = fin.saturating_duration_since(Instant::now());
+        match sortie.recv_timeout(reste) {
+            Ok(lot) if lot.is_empty() => break true,
+            Ok(_) => {}
+            Err(_) => break false,
+        }
+    };
+    let pid = fs::read_to_string(&temoin).unwrap().trim().to_owned();
+    let _ = Command::new("kill").arg(&pid).status();
+    fs::remove_dir_all(dossier).unwrap();
+    assert!(signalee, "aucun lot vide tant que la tâche tient l'esclave");
     assert!(terminal.fini());
 }
 
