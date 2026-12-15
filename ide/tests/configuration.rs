@@ -20,6 +20,8 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-terminal-taille",
     "allow-terminal-fermer",
     "allow-terminal-lu",
+    "allow-quitter",
+    "allow-fermeture-montree",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];

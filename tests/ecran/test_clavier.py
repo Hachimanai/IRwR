@@ -1035,3 +1035,78 @@ def test_entree_pendant_l_ecriture_survit_a_une_liste_refaite(ecran: Ecran) -> N
     attendre_appels(ecran, "ecrire_cote", 2)
     appels = ecran.appels("ecrire_cote")
     assert [(a["saisie"], a["ligne"]) for a in appels] == [("15,5", 1), ("16", 2)]
+
+
+# -- Bandeau de fermeture de la fenêtre ----------------------------------------------------------
+
+# Textes formés par le cœur (`message_de_fermeture`, testé par cargo test) : l'écran les pose tels
+# quels.
+FERMETURES = [
+    "Quitter l'atelier ? 2 terminaux tournent : ils s'arrêtent.",
+    "Quitter l'atelier ? 1 terminal tourne : il s'arrête.",
+    "Quitter l'atelier ?",
+]
+
+
+def fermer_la_fenetre(ecran: Ecran, demande: int, message: str = FERMETURES[0]) -> None:
+    """Pousse la demande de bandeau du cœur, comme une croix de la fenêtre."""
+    ecran.page.evaluate(
+        "(p) => window.__BOUCHON__.emettre('fermeture', p)",
+        {"demande": demande, "message": message},
+    )
+
+
+@pytest.mark.parametrize("message", FERMETURES)
+def test_le_bandeau_de_fermeture_dit_le_texte_du_coeur_et_s_accuse(
+    ecran: Ecran, message: str
+) -> None:
+    ouvrir(ecran, piece("ok"))
+    ecran.page.get_by_role("button", name="ok OK").focus()
+    fermer_la_fenetre(ecran, 1, message)
+    bandeau = ecran.page.get_by_role("alertdialog", name=message)
+    expect(bandeau).to_be_visible()
+    assert focus(ecran) == "annuler-fermeture"
+    assert ecran.appels("fermeture_montree") == [{"demande": 1}]
+    entete = ecran.page.locator(".entete").bounding_box()
+    vu = bandeau.bounding_box()
+    assert entete and vu and vu["y"] >= entete["y"] + entete["height"]
+
+
+def test_une_seconde_demande_pendant_le_bandeau_ne_change_rien_mais_s_accuse(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    fermer_la_fenetre(ecran, 1)
+    quitter = ecran.page.get_by_role("button", name="Quitter")
+    quitter.focus()
+    fermer_la_fenetre(ecran, 2, FERMETURES[2])
+    expect(ecran.page.get_by_role("alertdialog")).to_have_accessible_name(FERMETURES[0])
+    assert focus(ecran) == "quitter"
+    assert ecran.appels("fermeture_montree") == [{"demande": 1}, {"demande": 2}]
+    assert ecran.appels("quitter") == []
+
+
+def test_echap_annule_le_bandeau_et_rend_le_focus(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    ligne_ok = ecran.page.get_by_role("button", name="ok OK")
+    ligne_ok.focus()
+    fermer_la_fenetre(ecran, 1)
+    ecran.page.keyboard.press("Escape")
+    expect(ecran.page.get_by_role("alertdialog")).to_be_hidden()
+    expect(ligne_ok).to_be_focused()
+    # Une nouvelle croix remontre le bandeau, avec son propre accusé.
+    fermer_la_fenetre(ecran, 2)
+    expect(ecran.page.get_by_role("alertdialog")).to_be_visible()
+    assert focus(ecran) == "annuler-fermeture"
+    assert ecran.appels("fermeture_montree") == [{"demande": 1}, {"demande": 2}]
+    assert ecran.appels("quitter") == []
+
+
+def test_annuler_et_quitter_au_clic(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    page = ecran.page
+    fermer_la_fenetre(ecran, 1)
+    page.get_by_role("button", name="Annuler").click()
+    expect(page.get_by_role("alertdialog")).to_be_hidden()
+    assert ecran.appels("quitter") == []
+    fermer_la_fenetre(ecran, 2)
+    page.get_by_role("button", name="Quitter").click()
+    attendre_appels(ecran, "quitter", 1)

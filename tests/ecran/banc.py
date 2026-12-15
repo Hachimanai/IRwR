@@ -142,6 +142,8 @@ def reponses_par_defaut() -> dict[str, Any]:
         "terminal_taille": None,
         "terminal_fermer": None,
         "terminal_lu": None,
+        "quitter": None,
+        "fermeture_montree": None,
     }
 
 

@@ -1,12 +1,13 @@
-//! Colle Tauri : trouve le dépôt, ouvre la fenêtre, trace le chargement de l'écran et arrête
-//! les terminaux et les runs de l'appli à sa fermeture.
+//! Colle Tauri : trouve le dépôt, ouvre la fenêtre, trace le chargement de l'écran, fait
+//! confirmer la fermeture de la fenêtre et arrête les terminaux et les runs de l'appli à sa
+//! fermeture.
 
 mod commandes;
 
 use ide::runs::{Commande, Journal};
 use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 /// Vrai pour une adresse de l'écran embarqué : la fenêtre ne navigue nulle part ailleurs.
 fn adresse_de_l_ecran(url: &tauri::Url) -> bool {
@@ -25,7 +26,7 @@ extern "C" fn sur_signal(signal: libc::c_int) {
     unsafe { libc::write(TUBE.load(Ordering::Relaxed), (&raw const octet).cast(), 1) };
 }
 
-/// Un signal de fermeture ferme l'appli comme sa fenêtre : ses terminaux et ses runs s'arrêtent.
+/// Un signal de fermeture ferme l'appli sans bandeau : ses terminaux et ses runs s'arrêtent.
 /// Un gestionnaire, pas un masque : un run lancé hériterait du masque et n'entendrait plus SIGTERM.
 fn fermer_sur_signal(app: AppHandle) {
     let mut tube = [0; 2];
@@ -96,8 +97,16 @@ fn main() {
             commandes::terminal_ecrire,
             commandes::terminal_taille,
             commandes::terminal_fermer,
-            commandes::terminal_lu
+            commandes::terminal_lu,
+            commandes::quitter,
+            commandes::fermeture_montree
         ])
+        .on_window_event(|fenetre, evenement| {
+            if let WindowEvent::CloseRequested { api, .. } = evenement {
+                api.prevent_close();
+                commandes::retenir_la_fermeture(fenetre.app_handle());
+            }
+        })
         .setup(move |app| {
             let reglage = commandes::Reglage {
                 commande: Commande::generer(),
@@ -120,6 +129,10 @@ fn main() {
                     .app_config_dir()
                     .ok()
                     .map(|dossier| dossier.join("terminaux.lock")),
+                quitter: {
+                    let app = app.handle().clone();
+                    Box::new(move || app.exit(0))
+                },
             };
             Ok(commandes::preparer(app.handle(), &racine, reglage)?)
         })

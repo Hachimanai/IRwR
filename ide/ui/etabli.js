@@ -57,6 +57,8 @@ const ecran = {
   // `lance` dès que le cœur a lancé son programme, la dernière taille envoyée et la file de ses
   // frappes.
   terminaux: new Map(),
+  // Élément qui avait le focus avant le bandeau de fermeture : Annuler le lui rend.
+  focusAvantFermeture: null,
 };
 
 // WebGL 2, seul accepté par three.js ; la toile de sonde rend aussitôt son contexte.
@@ -907,6 +909,26 @@ function voisine(bouton, pas) {
   suivant.focus();
 }
 
+// Fenêtre fermée : le bandeau montre le texte du cœur à la première demande, et chaque demande
+// est accusée, pour que le cœur ne ferme pas d'office.
+function demanderFermeture({ demande, message }) {
+  const bandeau = $("fermeture");
+  if (bandeau.hidden) {
+    ecran.focusAvantFermeture = document.activeElement;
+    texte($("texte-fermeture"), message);
+    bandeau.hidden = false;
+    $("annuler-fermeture").focus();
+  }
+  invoquer("fermeture_montree", { demande }).catch(refuser("fermeture"));
+}
+
+function annulerFermeture() {
+  $("fermeture").hidden = true;
+  const avant = ecran.focusAvantFermeture;
+  ecran.focusAvantFermeture = null;
+  if (avant?.isConnected) avant.focus();
+}
+
 // Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus.
 function clavier(evenement) {
   const cible = document.activeElement;
@@ -914,7 +936,9 @@ function clavier(evenement) {
   if (cible?.closest(".ecran-terminal")) return;
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
   const { key, ctrlKey } = evenement;
-  if (key === "Enter" && ctrlKey) {
+  if (key === "Escape" && !$("fermeture").hidden) {
+    annulerFermeture();
+  } else if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
     if (!evenement.repeat && champ?.enVol) {
@@ -984,6 +1008,8 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
+  $("quitter").addEventListener("click", () => invoquer("quitter").catch(refuser("Quitter")));
+  $("annuler-fermeture").addEventListener("click", annulerFermeture);
   $("ouvrir-terminal").addEventListener("click", () => ouvrirTerminal());
   new ResizeObserver(() => dessinerTerminal()).observe($("terminal"));
   for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
@@ -1012,6 +1038,7 @@ async function demarrer() {
   brancher();
   try {
     await ecouter("affichage", recevoir);
+    await ecouter("fermeture", demanderFermeture);
     const preferences = await invoquer("preferences").catch((erreur) => {
       refuser("préférences")(erreur);
       return null;

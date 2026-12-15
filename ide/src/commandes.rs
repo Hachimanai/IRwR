@@ -20,6 +20,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -33,6 +34,12 @@ const FIN_DES_TERMINAUX: Duration = Duration::from_secs(3);
 
 /// Événement qui porte l'`Atelier` entier à l'écran.
 pub const EVENEMENT: &str = "affichage";
+
+/// Événement qui demande à l'écran le bandeau de fermeture de la fenêtre.
+pub const EVENEMENT_FERMETURE: &str = "fermeture";
+
+/// Sans accusé du bandeau dans ce délai, la fenêtre fermée ferme l'appli d'office.
+pub const ACCUSE: Duration = Duration::from_secs(3);
 
 /// Une ligne de la liste : une pièce de l'inventaire, ou une pièce disparue dont le terminal vit
 /// (`filiere`, `cotes` et `export` à `null`).
@@ -141,6 +148,87 @@ pub struct Reglage {
     pub shell: PathBuf,
     /// Fichier du verrou des terminaux, dans le dossier de configuration ; `None` sans ce dossier.
     pub verrou: Option<PathBuf>,
+    /// Sort de l'appli, une fois ses terminaux et ses runs arrêtés.
+    pub quitter: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Fermetures de la fenêtre : numéro de la dernière demandée et de la dernière dont l'écran a
+/// accusé le bandeau.
+pub struct Fermeture {
+    demandee: AtomicU64,
+    accusee: AtomicU64,
+    quitter: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Ce que l'écran reçoit pour montrer le bandeau : le numéro à renvoyer en accusé et le texte.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct DemandeDeFermeture {
+    pub demande: u64,
+    pub message: String,
+}
+
+/// Texte du bandeau de fermeture quand `vivants` terminaux tournent.
+fn message_de_fermeture(vivants: usize) -> String {
+    match vivants {
+        0 => "Quitter l'atelier ?".to_owned(),
+        1 => "Quitter l'atelier ? 1 terminal tourne : il s'arrête.".to_owned(),
+        n => format!("Quitter l'atelier ? {n} terminaux tournent : ils s'arrêtent."),
+    }
+}
+
+/// Fenêtre fermée par l'utilisateur, fermeture retenue : l'écran montre le bandeau ; sans son
+/// accusé sous `ACCUSE`, l'appli sort comme sur un signal.
+pub fn retenir_la_fermeture<R: Runtime>(app: &AppHandle<R>) {
+    let demande = app
+        .state::<Fermeture>()
+        .demandee
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+    let vivants = verrouiller(&app.state::<Mutex<Terminaux>>())
+        .etat()
+        .vies
+        .values()
+        .filter(|vie| vie.vivante())
+        .count();
+    let message = message_de_fermeture(vivants);
+    if let Err(erreur) = app.emit(EVENEMENT_FERMETURE, DemandeDeFermeture { demande, message }) {
+        eprintln!("ide : événement {EVENEMENT_FERMETURE} non envoyé : {erreur}");
+    }
+    let pour_attendre = app.clone();
+    let lance = std::thread::Builder::new()
+        .name("fermeture".to_owned())
+        .spawn(move || {
+            std::thread::sleep(ACCUSE);
+            let accusee = pour_attendre
+                .state::<Fermeture>()
+                .accusee
+                .load(Ordering::SeqCst);
+            if accusee < demande {
+                eprintln!("ide : bandeau de fermeture sans accusé de l'écran, fermeture");
+                sortir(&pour_attendre);
+            }
+        });
+    if let Err(erreur) = lance {
+        eprintln!("ide : fermeture sans bandeau : {erreur}");
+        sortir(app);
+    }
+}
+
+/// L'écran montre le bandeau de la demande `demande` : la fenêtre attend sa réponse.
+#[tauri::command]
+pub fn fermeture_montree(fermeture: State<'_, Fermeture>, demande: u64) {
+    fermeture.accusee.fetch_max(demande, Ordering::SeqCst);
+}
+
+/// Quitter, depuis le bandeau : terminaux et runs arrêtés, puis l'appli sort.
+#[tauri::command]
+pub async fn quitter<R: Runtime>(app: AppHandle<R>) {
+    sortir(&app);
+}
+
+fn sortir<R: Runtime>(app: &AppHandle<R>) {
+    fermer(app);
+    (app.state::<Fermeture>().quitter)();
 }
 
 /// Le shell de l'utilisateur et son `PATH`, capté par un fil au démarrage, recapté à l'ouverture
@@ -585,6 +673,11 @@ pub fn preparer<R: Runtime>(
     });
     app.manage(FichierDePreferences(Mutex::new(reglage.preferences)));
     app.manage(Mutex::new(terminaux));
+    app.manage(Fermeture {
+        demandee: AtomicU64::new(0),
+        accusee: AtomicU64::new(0),
+        quitter: reglage.quitter,
+    });
     app.manage(ShellDeLUtilisateur {
         programme: reglage.shell,
         path: Mutex::new(None),
@@ -823,6 +916,7 @@ mod tests {
             chercher_bambu: Box::new(|| None),
             shell: racine.join("faux-shell"),
             verrou: Some(racine.join("verrou/terminaux.lock")),
+            quitter: Box::new(|| {}),
         }
     }
 
@@ -1796,6 +1890,156 @@ mod tests {
             },
             "ligne retirée à la fin du terminal",
         );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    /// Une appli au terminal `exemple` ouvert et au run de `neuve` lancé, sur un faux `generer` qui
+    /// dort ; rend les PID de claude et du run, et la réception des sorties de l'appli.
+    fn appli_au_travail(
+        racine: &Path,
+    ) -> (
+        tauri::App<tauri::test::MockRuntime>,
+        i32,
+        i32,
+        Receiver<Instant>,
+    ) {
+        script(
+            &racine.join("faux-generer"),
+            &format!(
+                "echo $$ > '{}'\nexec sleep 60",
+                racine.join("generer").display()
+            ),
+        );
+        let (sortie, sorties) = mpsc::channel();
+        let sortie = Mutex::new(sortie);
+        let reglage = Reglage {
+            commande: Commande {
+                programme: racine.join("faux-generer"),
+                arguments: Vec::new(),
+            },
+            quitter: Box::new(move || {
+                let _ = verrouiller(&sortie).send(Instant::now());
+            }),
+            ..reglage(racine)
+        };
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), racine, reglage).unwrap();
+        let (ouvert, lu) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        let claude = lire_jusqu_a(&lu, "claude ")
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        generer(app.state(), app.state(), "neuve".to_owned()).unwrap();
+        attendre_que(|| racine.join("generer").exists(), "run lancé");
+        let run = fs::read_to_string(racine.join("generer"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        (app, claude, run, sorties)
+    }
+
+    /// Les demandes de bandeau poussées à l'écran.
+    fn bandeaux<R: Runtime>(app: &AppHandle<R>) -> Receiver<DemandeDeFermeture> {
+        let (envoi, reception) = mpsc::channel();
+        app.listen(EVENEMENT_FERMETURE, move |evenement| {
+            let _ = envoi.send(serde_json::from_str(evenement.payload()).unwrap());
+        });
+        reception
+    }
+
+    fn mort(pid: i32) -> bool {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    #[test]
+    fn le_bandeau_dit_combien_de_terminaux_s_arretent() {
+        assert_eq!(message_de_fermeture(0), "Quitter l'atelier ?");
+        assert_eq!(
+            message_de_fermeture(1),
+            "Quitter l'atelier ? 1 terminal tourne : il s'arrête."
+        );
+        assert_eq!(
+            message_de_fermeture(2),
+            "Quitter l'atelier ? 2 terminaux tournent : ils s'arrêtent."
+        );
+    }
+
+    #[test]
+    fn un_ecran_muet_laisse_fermer_d_office_apres_le_delai() {
+        let racine = depot("fermeture-muette");
+        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        let demandes = bandeaux(app.handle());
+        let debut = Instant::now();
+        retenir_la_fermeture(app.handle());
+        assert_eq!(
+            demandes.recv_timeout(Duration::from_secs(1)).unwrap(),
+            DemandeDeFermeture {
+                demande: 1,
+                message: "Quitter l'atelier ? 1 terminal tourne : il s'arrête.".to_owned()
+            }
+        );
+        let sortie = sorties
+            .recv_timeout(ACCUSE * 3)
+            .expect("aucune fermeture d'office");
+        assert!(sortie - debut >= ACCUSE, "fermée avant le délai");
+        assert!(
+            mort(claude),
+            "claude {claude} survit à la fermeture d'office"
+        );
+        assert!(mort(run), "le run {run} survit à la fermeture d'office");
+        assert!(!verrouiller(&app.state::<Mutex<Runs>>()).actif());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_bandeau_accuse_attend_la_reponse_meme_a_la_seconde_demande() {
+        let racine = depot("fermeture-accusee");
+        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        let demandes = bandeaux(app.handle());
+        for attendue in [1, 2] {
+            retenir_la_fermeture(app.handle());
+            let demande = demandes
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap()
+                .demande;
+            assert_eq!(demande, attendue);
+            fermeture_montree(app.state(), demande);
+        }
+        assert!(
+            sorties
+                .recv_timeout(ACCUSE + Duration::from_secs(1))
+                .is_err(),
+            "fermée malgré l'accusé"
+        );
+        assert!(!mort(claude) && !mort(run));
+        // Après Annuler, une nouvelle demande a son propre délai.
+        retenir_la_fermeture(app.handle());
+        assert_eq!(
+            demandes
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap()
+                .demande,
+            3
+        );
+        sorties
+            .recv_timeout(ACCUSE * 3)
+            .expect("aucune fermeture d'office");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn quitter_arrete_terminaux_et_runs_puis_sort() {
+        let racine = depot("quitter");
+        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        tauri::async_runtime::block_on(quitter(app.handle().clone()));
+        sorties.try_recv().expect("l'appli ne sort pas");
+        assert!(mort(claude), "claude {claude} survit à Quitter");
+        assert!(mort(run), "le run {run} survit à Quitter");
+        assert!(!verrouiller(&app.state::<Mutex<Runs>>()).actif());
         fs::remove_dir_all(racine).unwrap();
     }
 

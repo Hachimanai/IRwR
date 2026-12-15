@@ -15,6 +15,8 @@ const COMMANDES: &[&str] = &[
     "terminal_taille",
     "terminal_fermer",
     "terminal_lu",
+    "quitter",
+    "fermeture_montree",
 ];
 
 fn main() {

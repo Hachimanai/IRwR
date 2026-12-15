@@ -1,6 +1,6 @@
 {
   "identifier": "defaut",
-  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer, Arrêter, écriture vérifiée d'une cote, lecture et écriture des préférences de l'écran, ouverture de l'export dans Bambu Studio, trace du démarrage de l'écran, terminal d'une pièce (ouverture ou rattachement, frappes, taille, fermeture, acquittement de la sortie).",
+  "description": "Fenêtre principale : lecture de l'atelier, écoute de l'événement « affichage », Générer, Arrêter, écriture vérifiée d'une cote, lecture et écriture des préférences de l'écran, ouverture de l'export dans Bambu Studio, trace du démarrage de l'écran, terminal d'une pièce (ouverture ou rattachement, frappes, taille, fermeture, acquittement de la sortie), bandeau de fermeture de la fenêtre (accusé, Quitter).",
   "local": true,
   "windows": ["main"],
   "permissions": [
@@ -17,6 +17,8 @@
     "allow-terminal-taille",
     "allow-terminal-fermer",
     "allow-terminal-lu",
+    "allow-quitter",
+    "allow-fermeture-montree",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
