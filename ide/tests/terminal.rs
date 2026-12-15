@@ -509,6 +509,24 @@ fn fermer_tue_en_moins_de_2_5_s_un_groupe_qui_ignore_hup_et_term() {
 }
 
 #[test]
+fn fermer_envoie_sigterm_une_demi_seconde_apres_sighup() {
+    let script =
+        "trap 'echo hup' HUP; trap 'echo term; exit' TERM; echo pret; while :; do sleep 0.05; done";
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
+    attendre(&sortie, "pret");
+    terminal.fermer();
+    attendre(&sortie, "hup");
+    let hup = Instant::now();
+    attendre(&sortie, "term");
+    let ecart = hup.elapsed();
+    assert!(
+        ecart >= Duration::from_millis(400) && ecart < Duration::from_millis(1500),
+        "SIGTERM {ecart:?} après SIGHUP, 0,5 s attendu"
+    );
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+}
+
+#[test]
 fn fermer_pendant_le_premier_programme_ne_lance_pas_le_suivant() {
     let premier = lancement("/bin/sh", &["-c", "echo premier; sleep 30"]);
     let ensuite = lancement("/bin/sh", &["-c", "echo ensuite"]);
