@@ -266,10 +266,12 @@ function ouvrirTerminal(nom = ecran.choisie) {
 // Retire l'xterm d'un terminal fini ou qui n'a pas pu s'ouvrir : le bouton d'ouverture revient.
 function fermerTerminal(nom, t) {
   if (ecran.terminaux.get(nom) !== t) return;
+  const avaitLeFocus = t.element.contains(document.activeElement);
   ecran.terminaux.delete(nom);
   t.xterm.dispose();
   t.element.remove();
   dessinerTerminal();
+  if (avaitLeFocus && !$("ouvrir-terminal").hidden) $("ouvrir-terminal").focus();
 }
 
 function noterPreferences() {

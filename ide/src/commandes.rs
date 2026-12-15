@@ -336,9 +336,9 @@ pub fn tracer_ecran<R: Runtime>(
 /// `PATH` du shell interactif, capté au premier terminal ouvert ; `None` si le shell s'est tu.
 static PATH_DU_SHELL: OnceLock<Option<OsString>> = OnceLock::new();
 
-/// Ouvre le terminal de la pièce à la taille de sa zone, ou rattache sa sortie à ce `canal` s'il
-/// vit déjà. Rust choisit le programme : `claude` sur la session de la pièce, puis le shell ; le
-/// shell seul sans `claude`.
+/// Ouvre le terminal de la pièce à la taille de sa zone, ou rattache sa sortie à ce `canal` et
+/// lui redonne cette taille s'il vit déjà. Rust choisit le programme : `claude` sur la session
+/// de la pièce, puis le shell ; le shell seul sans `claude`.
 #[tauri::command]
 pub async fn terminal_ouvrir(
     ecran: State<'_, Mutex<Ecran>>,
@@ -356,6 +356,7 @@ pub async fn terminal_ouvrir(
     };
     if let Some(vivant) = verrouiller(&terminaux).vivant(&nom) {
         vivant.rattacher(sortie());
+        let _ = vivant.taille(colonnes, lignes);
         return Ok(());
     }
     let racine = verrouiller(&ecran).racine.clone();
@@ -368,6 +369,7 @@ pub async fn terminal_ouvrir(
     let mut terminaux = verrouiller(&terminaux);
     if let Some(vivant) = terminaux.vivant(&nom) {
         vivant.rattacher(sortie());
+        let _ = vivant.taille(colonnes, lignes);
         return Ok(());
     }
     let ouvert = Terminal::ouvrir(&premier, ensuite, (colonnes, lignes), sortie())
