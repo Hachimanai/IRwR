@@ -347,7 +347,7 @@ fn une_annulation_ne_laisse_aucun_petit_fils() {
     );
     let (pid, petit_fils) = lances(&racine, "exemple")[0];
     assert!(vivant(petit_fils));
-    assert_eq!(runs.arreter("exemple", Instant::now()), Ok(()));
+    assert_eq!(runs.arreter("exemple", Instant::now(), &[]), Ok(()));
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Arrete));
     let fins = tourner(&mut runs, |runs| !runs.actif(), rien, "arrêté");
     // Sorti sur SIGTERM, pas tué par l'escalade : le groupe se vide dès la fin du chef.
@@ -362,7 +362,7 @@ fn une_annulation_ne_laisse_aucun_petit_fils() {
     assert_eq!(runs.file().demande("exemple"), None);
     assert_eq!(affiche(&racine, &runs, "exemple"), EtatAffiche::Interrompu);
     assert_eq!(
-        runs.arreter("exemple", Instant::now()),
+        runs.arreter("exemple", Instant::now(), &[]),
         Err(RefusDArret::RienEnCours)
     );
     fs::remove_dir_all(racine).unwrap();
@@ -405,7 +405,7 @@ fn une_piece_qui_avale_le_signal_n_est_arretee_que_par_sigkill() {
     );
     let (pid, _) = lances(&racine, "exemple")[0];
     let arret = Instant::now();
-    runs.arreter("exemple", arret).unwrap();
+    runs.arreter("exemple", arret, &[]).unwrap();
     tourner(
         &mut runs,
         |_| arret.elapsed() >= ESCALADE / 2,
@@ -553,7 +553,7 @@ fn arreter_un_run_externe_signale_son_groupe() {
     let racine = depot("externe");
     let mut externe = run_externe(&racine, "exemple", false);
     let mut runs = Runs::new(&racine, faux(&racine, false));
-    assert_eq!(runs.arreter("exemple", Instant::now()), Ok(()));
+    assert_eq!(runs.arreter("exemple", Instant::now(), &[]), Ok(()));
     assert_eq!(runs.file().demande("exemple"), Some(Demande::Arrete));
     assert_eq!(affiche(&racine, &runs, "exemple"), EtatAffiche::Interrompu);
     assert_eq!(
@@ -585,7 +585,7 @@ fn un_run_externe_qui_avale_le_signal_est_tue_par_l_escalade() {
     let (pid, _) = lances(&racine, "exemple")[0];
     let mut runs = Runs::new(&racine, faux(&racine, false));
     let arret = Instant::now();
-    runs.arreter("exemple", arret).unwrap();
+    runs.arreter("exemple", arret, &[]).unwrap();
     tourner(
         &mut runs,
         |_| arret.elapsed() >= ESCALADE / 2,
@@ -626,7 +626,7 @@ fn la_garde_de_d21_n_envoie_aucun_signal_hors_d_un_run_tenu() {
 
     poser_l_etat(&racine, "en_cours.json", groupe);
     assert_eq!(
-        runs.arreter("exemple", Instant::now()),
+        runs.arreter("exemple", Instant::now(), &[]),
         Err(RefusDArret::VerrouLibre)
     );
 
@@ -634,7 +634,7 @@ fn la_garde_de_d21_n_envoie_aucun_signal_hors_d_un_run_tenu() {
     verrou.lock().unwrap();
     poser_l_etat(&racine, "ok.json", groupe);
     assert_eq!(
-        runs.arreter("exemple", Instant::now()),
+        runs.arreter("exemple", Instant::now(), &[]),
         Err(RefusDArret::RienEnCours)
     );
     // SAFETY : getpgrp ne touche aucune mémoire.
@@ -642,7 +642,7 @@ fn la_garde_de_d21_n_envoie_aucun_signal_hors_d_un_run_tenu() {
     for interdit in [appli, 0, 1] {
         poser_l_etat(&racine, "en_cours.json", interdit);
         assert_eq!(
-            runs.arreter("exemple", Instant::now()),
+            runs.arreter("exemple", Instant::now(), &[]),
             Err(RefusDArret::GroupeInterdit(interdit))
         );
     }
@@ -753,7 +753,7 @@ fn arreter_un_vrai_run_blender_ne_laisse_aucun_processus() {
         .collect();
     assert!(!blender.is_empty(), "Blender tourne dans le groupe du run");
 
-    runs.arreter("sonde", Instant::now()).unwrap();
+    runs.arreter("sonde", Instant::now(), &[]).unwrap();
     let fins = tourner(&mut runs, |runs| !runs.actif(), rien, "arrêté");
     assert_eq!(fins[0].issue, Issue::Code(130));
     assert_eq!(etat_ecrit(&racine, "sonde").etat, NomEtat::Interrompu);

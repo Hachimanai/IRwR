@@ -1,0 +1,13 @@
+{
+  "cas": "shell",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Shell(None)"
+  },
+  "terminal": {
+    "etat": "shell",
+    "message": null,
+    "pastille": true
+  }
+}

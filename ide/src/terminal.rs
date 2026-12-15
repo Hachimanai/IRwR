@@ -1,27 +1,40 @@
 //! Terminal d'une pièce : un pseudo-terminal dont le maître reste dans l'appli, `claude` lancé
-//! dans sa propre session, puis le shell quand il se termine ; la sortie part par lots.
+//! dans sa propre session, repris si sa session existe déjà, puis le shell quand il se termine ;
+//! la sortie part par lots, retenue au-delà de ce que l'écran n'a pas acquitté.
 
 use crate::runs::{chef_sorti, signaler};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Regroupement de la sortie : un envoi par image environ.
 const LOT: Duration = Duration::from_millis(16);
 /// Au-delà, le lot part sans attendre la fin des 16 ms.
 const LOT_MAXIMAL: usize = 1 << 20;
+/// Sortie envoyée et non acquittée par l'écran au-delà de laquelle la lecture s'arrête.
+pub const PAUSE: usize = 1 << 20;
+/// Sous ce reste non acquitté, la lecture reprend.
+pub const REPRISE: usize = 256 << 10;
+/// Début de la sortie d'un programme où se cherche le refus de sa session.
+const DEBUT: usize = 4096;
+/// Attente du texte du refus, une fois `claude` sorti en erreur : sa dernière sortie peut être
+/// encore à lire.
+const DELAI_DU_REFUS: Duration = Duration::from_millis(300);
+/// Refus de `--session-id` : la session existe déjà.
+const SESSION_PRISE: &str = "is already in use";
+/// Refus de `--resume` : aucune session sous cet identifiant.
+const SESSION_ABSENTE: &str = "No conversation found";
 /// Délai maximal de l'interrogation du shell.
 pub const DELAI_DU_SHELL: Duration = Duration::from_secs(5);
 /// Fermeture : chaque signal au groupe du programme, à son délai depuis la demande.
@@ -32,13 +45,15 @@ const ESCALADE: [(Duration, i32); 3] = [
 ];
 /// Au-delà, une frappe que le programme ne lit pas est refusée.
 const DELAI_D_ECRITURE: Duration = Duration::from_secs(1);
-/// Intervalle de la veille du programme du terminal.
+/// Intervalle de la veille du programme du terminal, et de la lecture en pause.
 const PAS: Duration = Duration::from_millis(20);
 /// Bornes du `PATH` dans la sortie du shell interrogé.
 const MARQUE: &str = "--irwr-path--";
 
-/// Reçoit chaque lot de sortie du terminal.
+/// Reçoit chaque lot de sortie du terminal ; un lot vide marque sa fin.
 pub type Sortie = Box<dyn Fn(Vec<u8>) + Send>;
+/// Appelé après chaque changement de vie du terminal, sans aucun verrou tenu.
+pub type Changement = Box<dyn Fn() + Send + Sync>;
 
 /// Un programme à lancer dans le terminal : chemin absolu, arguments, dossier et environnement
 /// complet (rien n'est hérité de l'appli).
@@ -50,101 +65,225 @@ pub struct Lancement {
     pub environnement: Vec<(OsString, OsString)>,
 }
 
-/// Terminaux ouverts, par nom de pièce ; un terminal fini y reste jusqu'à sa réouverture.
-#[derive(Default)]
-pub struct Terminaux(pub HashMap<String, Terminal>);
+/// Les programmes d'un terminal : `claude`, repris s'il refuse sa session, puis le shell ; le
+/// shell seul sans `claude`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Programmes {
+    pub claude: Option<Lancement>,
+    pub shell: Lancement,
+}
+
+/// Ce qui tourne dans le terminal d'une pièce, tel que l'écran le montre.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Vie {
+    /// Demandé, en attente du `PATH` du shell.
+    Ouverture,
+    Claude,
+    Shell(Option<Raison>),
+    /// Le dernier programme est sorti.
+    Fini(Option<Raison>),
+}
+
+impl Vie {
+    /// Vrai si un programme tourne.
+    pub fn vivante(&self) -> bool {
+        matches!(self, Vie::Claude | Vie::Shell(_))
+    }
+}
+
+/// Pourquoi le terminal ne tourne pas comme prévu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Raison {
+    ClaudeIntrouvable {
+        shell: String,
+    },
+    /// `--session-id` puis `--resume` refusés.
+    SessionIntrouvable,
+    LancementEnEchec {
+        programme: String,
+        erreur: String,
+    },
+}
+
+/// Pourquoi cet exemplaire de l'appli n'ouvre aucun terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Indisponible {
+    AutreFenetre,
+    VerrouImpossible(String),
+}
+
+impl std::fmt::Display for Indisponible {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Indisponible::AutreFenetre => f.write_str("terminaux ouverts dans une autre fenêtre"),
+            Indisponible::VerrouImpossible(erreur) => {
+                write!(f, "verrou des terminaux impossible : {erreur}")
+            }
+        }
+    }
+}
+
+/// Prend le verrou des terminaux (`flock` sur `chemin`), tenu tant que le fichier rendu vit et
+/// relâché par le noyau à la sortie du processus.
+pub fn prendre_l_instance(chemin: &Path) -> Result<File, Indisponible> {
+    let ouvrir = || {
+        if let Some(dossier) = chemin.parent() {
+            std::fs::create_dir_all(dossier)?;
+        }
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(chemin)
+    };
+    let fichier = ouvrir().map_err(|e| Indisponible::VerrouImpossible(e.to_string()))?;
+    match fichier.try_lock() {
+        Ok(()) => Ok(fichier),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Indisponible::AutreFenetre),
+        Err(std::fs::TryLockError::Error(e)) => Err(Indisponible::VerrouImpossible(e.to_string())),
+    }
+}
+
+/// Ce que l'écran montre des terminaux : la vie de chacun, ouvertures comprises.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EtatDesTerminaux {
+    pub vies: BTreeMap<String, Vie>,
+    pub indisponible: Option<Indisponible>,
+}
+
+/// Terminaux de l'appli, par nom de pièce ; un terminal fini y reste jusqu'à sa réouverture.
+pub struct Terminaux {
+    ouverts: HashMap<String, Terminal>,
+    ouvertures: BTreeSet<String>,
+    instance: Result<File, Indisponible>,
+}
 
 impl Terminaux {
+    /// `instance` : le verrou des terminaux tenu, ou pourquoi aucun terminal ne s'ouvre.
+    pub fn new(instance: Result<File, Indisponible>) -> Self {
+        Terminaux {
+            ouverts: HashMap::new(),
+            ouvertures: BTreeSet::new(),
+            instance,
+        }
+    }
+
+    pub fn indisponible(&self) -> Option<&Indisponible> {
+        self.instance.as_ref().err()
+    }
+
     /// Le terminal de la pièce, s'il n'est pas fini.
     pub fn vivant(&self, nom: &str) -> Option<&Terminal> {
-        self.0.get(nom).filter(|terminal| !terminal.fini())
-    }
-}
-
-pub struct Terminal {
-    /// Fermé à la fin du dernier programme.
-    maitre: Arc<Mutex<Option<File>>>,
-    sortie: Arc<Mutex<Sortie>>,
-    fini: Arc<AtomicBool>,
-    fermeture: Arc<AtomicBool>,
-}
-
-impl Terminal {
-    /// Ouvre le pseudo-terminal à la taille donnée, lance `premier`, puis `ensuite` quand il se
-    /// termine ; `ensuite` tout de suite si `premier` ne se lance pas. Un lot vide de la sortie
-    /// marque la fin du terminal.
-    pub fn ouvrir(
-        premier: &Lancement,
-        ensuite: Option<Lancement>,
-        (colonnes, lignes): (u16, u16),
-        sortie: Sortie,
-    ) -> io::Result<Self> {
-        let (maitre, esclave) = ouvrir_pty()?;
-        poser_taille(&maitre, colonnes, lignes)?;
-        let sortie = Arc::new(Mutex::new(sortie));
-        let fini = Arc::new(AtomicBool::new(false));
-        let fermeture = Arc::new(AtomicBool::new(false));
-        let (arret, signal_d_arret) = tube()?;
-        let lecteur = maitre.try_clone()?;
-        let pour_lire = Arc::clone(&sortie);
-        let lecture = std::thread::Builder::new()
-            .name("terminal-lecture".to_owned())
-            .spawn(move || lire(lecteur, &arret, &pour_lire))?;
-        let (enfant, ensuite) = match (lancer(premier, &esclave), ensuite) {
-            (Ok(enfant), ensuite) => (enfant, ensuite),
-            (Err(_), Some(repli)) => (lancer(&repli, &esclave)?, None),
-            (Err(erreur), None) => return Err(erreur),
-        };
-        let maitre = Arc::new(Mutex::new(Some(maitre)));
-        let pour_fermer = Arc::clone(&maitre);
-        let pour_veiller = Arc::clone(&fermeture);
-        let pour_finir = Arc::clone(&fini);
-        let pour_le_lot_vide = Arc::clone(&sortie);
-        std::thread::Builder::new()
-            .name("terminal-vie".to_owned())
-            .spawn(move || {
-                veiller(enfant, ensuite, &esclave, &pour_veiller);
-                // Une tâche d'une autre session qui tient l'esclave ne garde ni le pty ni la lecture.
-                drop(esclave);
-                pour_fermer
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
-                drop(signal_d_arret);
-                let _ = lecture.join();
-                pour_finir.store(true, Ordering::Relaxed);
-                (pour_le_lot_vide
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner))(Vec::new());
-            })?;
-        Ok(Terminal {
-            maitre,
-            sortie,
-            fini,
-            fermeture,
-        })
+        self.ouverts.get(nom).filter(|terminal| !terminal.fini())
     }
 
-    /// Ferme le terminal : SIGHUP au groupe du programme, SIGTERM 0,5 s après, SIGKILL à 2 s ; le
-    /// programme suivant ne part pas. Rend la main tout de suite.
+    /// Note l'ouverture demandée, montrée « ouverture » jusqu'à `ouvert`.
+    pub fn ouvrir(&mut self, nom: &str) {
+        self.ouvertures.insert(nom.to_owned());
+    }
+
+    /// Fin de l'ouverture : le terminal lancé, ou `None` s'il n'a pas pu l'être.
+    pub fn ouvert(&mut self, nom: &str, terminal: Option<Terminal>) {
+        self.ouvertures.remove(nom);
+        if let Some(terminal) = terminal {
+            self.ouverts.insert(nom.to_owned(), terminal);
+        }
+    }
+
+    pub fn etat(&self) -> EtatDesTerminaux {
+        let mut vies: BTreeMap<String, Vie> = self
+            .ouverts
+            .iter()
+            .map(|(nom, terminal)| (nom.clone(), terminal.vie()))
+            .filter(|(_, vie)| *vie != Vie::Fini(None))
+            .collect();
+        for nom in &self.ouvertures {
+            if !vies.get(nom).is_some_and(Vie::vivante) {
+                vies.insert(nom.clone(), Vie::Ouverture);
+            }
+        }
+        EtatDesTerminaux {
+            vies,
+            indisponible: self.indisponible().cloned(),
+        }
+    }
+
+    /// Groupe du chef de chaque terminal vivant : Arrêter ne le signale jamais.
+    pub fn groupes(&self) -> Vec<i32> {
+        self.ouverts.values().filter_map(Terminal::groupe).collect()
+    }
+
+    /// Ferme tous les terminaux ; rend la main tout de suite.
     pub fn fermer(&self) {
-        self.fermeture.store(true, Ordering::Relaxed);
+        self.ouverts.values().for_each(Terminal::fermer);
     }
 
-    /// Envoie la sortie à un nouvel écran (page rechargée) ; l'ancien ne reçoit plus rien.
-    pub fn rattacher(&self, sortie: Sortie) {
-        *self.sortie.lock().unwrap_or_else(PoisonError::into_inner) = sortie;
+    /// Vrai quand aucun terminal ne tourne plus.
+    pub fn tous_finis(&self) -> bool {
+        self.ouverts.values().all(Terminal::fini)
+    }
+}
+
+/// Ce que partagent un terminal et ses fils.
+struct Commun {
+    sortie: Mutex<Sortie>,
+    vie: Mutex<Vie>,
+    /// Fermé à la fin du dernier programme.
+    maitre: Mutex<Option<File>>,
+    fermeture: AtomicBool,
+    /// PID du chef qui tourne, 0 sans chef.
+    chef: AtomicI32,
+    /// Octets envoyés à l'écran et pas encore acquittés.
+    non_acquittes: AtomicUsize,
+    /// Début de la sortie du programme qui tourne.
+    debut: Mutex<Vec<u8>>,
+}
+
+fn verrou<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn ferme() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "terminal fermé")
+}
+
+impl Commun {
+    /// Lance un programme sur l'esclave, chef du terminal, son début de sortie remis à vide.
+    fn lancer(&self, lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
+        verrou(&self.debut).clear();
+        let chef = lancer(lancement, esclave)?;
+        self.chef
+            .store(i32::try_from(chef.id()).unwrap_or(0), Ordering::Relaxed);
+        Ok(chef)
     }
 
-    /// Vrai quand le dernier programme du terminal est sorti.
-    pub fn fini(&self) -> bool {
-        self.fini.load(Ordering::Relaxed)
+    /// Vrai si le début de la sortie contient `texte`, attendu jusqu'à `delai`.
+    fn debut_contient(&self, texte: &str, delai: Duration) -> bool {
+        let fin = Instant::now() + delai;
+        loop {
+            if verrou(&self.debut)
+                .windows(texte.len())
+                .any(|morceau| morceau == texte.as_bytes())
+            {
+                return true;
+            }
+            if Instant::now() >= fin {
+                return false;
+            }
+            std::thread::sleep(PAS);
+        }
     }
 
-    /// Frappes de l'écran, vers le programme du terminal ; refusées si le programme ne les lit
-    /// pas en 1 s.
-    pub fn ecrire(&self, octets: &[u8]) -> io::Result<()> {
-        let mut maitre = self.maitre()?;
+    /// Écrit les frappes au maître ; refusées si le programme ne les lit pas en 1 s.
+    fn ecrire(&self, octets: &[u8]) -> io::Result<()> {
+        if self.fermeture.load(Ordering::Relaxed) {
+            return Err(ferme());
+        }
+        let mut maitre = verrou(&self.maitre)
+            .as_ref()
+            .ok_or_else(ferme)?
+            .try_clone()?;
         let echeance = Instant::now() + DELAI_D_ECRITURE;
         let mut reste = octets;
         while !reste.is_empty() {
@@ -160,21 +299,210 @@ impl Terminal {
         }
         Ok(())
     }
+}
+
+/// File des frappes d'un terminal, écrites dans l'ordre par son fil écrivain.
+#[derive(Clone)]
+pub struct Ecrivain(mpsc::Sender<(Vec<u8>, mpsc::Sender<io::Result<()>>)>);
+
+impl Ecrivain {
+    /// Écrit et attend l'écriture : à appeler hors de tout verrou.
+    pub fn ecrire(&self, octets: Vec<u8>) -> io::Result<()> {
+        let (reponse, attente) = mpsc::channel();
+        self.0.send((octets, reponse)).map_err(|_| ferme())?;
+        attente.recv().unwrap_or_else(|_| Err(ferme()))
+    }
+}
+
+/// Étape de la relance de `claude`.
+enum Etape {
+    /// `claude --session-id`, avec sa reprise si la session existe.
+    Claude(Option<Lancement>),
+    /// `claude --resume`.
+    Reprise,
+    Shell,
+}
+
+pub struct Terminal {
+    commun: Arc<Commun>,
+    ecrivain: Ecrivain,
+}
+
+impl Terminal {
+    /// Ouvre le pseudo-terminal à la taille donnée et y lance `claude`, sinon le shell. Les fils
+    /// du terminal appellent `changement` à chaque passage d'un programme au suivant et à la fin.
+    pub fn ouvrir(
+        programmes: Programmes,
+        (colonnes, lignes): (u16, u16),
+        sortie: Sortie,
+        changement: Changement,
+    ) -> io::Result<Self> {
+        let (maitre, esclave) = ouvrir_pty()?;
+        poser_taille(&maitre, colonnes, lignes)?;
+        let lecteur = maitre.try_clone()?;
+        let commun = Arc::new(Commun {
+            sortie: Mutex::new(sortie),
+            vie: Mutex::new(Vie::Ouverture),
+            maitre: Mutex::new(Some(maitre)),
+            fermeture: AtomicBool::new(false),
+            chef: AtomicI32::new(0),
+            non_acquittes: AtomicUsize::new(0),
+            debut: Mutex::new(Vec::new()),
+        });
+        let (arret, signal_d_arret) = tube()?;
+        let pour_lire = Arc::clone(&commun);
+        let lecture = std::thread::Builder::new()
+            .name("terminal-lecture".to_owned())
+            .spawn(move || lire(lecteur, &arret, &pour_lire))?;
+        let (envoi, frappes) = mpsc::channel::<(Vec<u8>, mpsc::Sender<io::Result<()>>)>();
+        let pour_ecrire = Arc::clone(&commun);
+        std::thread::Builder::new()
+            .name("terminal-ecriture".to_owned())
+            .spawn(move || {
+                for (octets, reponse) in frappes {
+                    let _ = reponse.send(pour_ecrire.ecrire(&octets));
+                }
+            })?;
+        let shell = programmes.shell;
+        let introuvable = || {
+            Vie::Shell(Some(Raison::ClaudeIntrouvable {
+                shell: nom_de(&shell.programme),
+            }))
+        };
+        let (chef, etape, vie) = match programmes.claude {
+            Some(claude) => match commun.lancer(&claude, &esclave) {
+                Ok(chef) => (chef, Etape::Claude(reprise(&claude)), Vie::Claude),
+                Err(_) => (
+                    commun.lancer(&shell, &esclave)?,
+                    Etape::Shell,
+                    introuvable(),
+                ),
+            },
+            None => (
+                commun.lancer(&shell, &esclave)?,
+                Etape::Shell,
+                introuvable(),
+            ),
+        };
+        *verrou(&commun.vie) = vie;
+        let pid = chef.id();
+        let pour_veiller = Arc::clone(&commun);
+        let vie = std::thread::Builder::new()
+            .name("terminal-vie".to_owned())
+            .spawn(move || {
+                let raison = veiller(chef, etape, &shell, &esclave, &pour_veiller, &changement);
+                // Une tâche d'une autre session qui tient l'esclave ne garde ni le pty ni la lecture.
+                drop(esclave);
+                verrou(&pour_veiller.maitre).take();
+                drop(signal_d_arret);
+                let _ = lecture.join();
+                {
+                    // Sous le verrou de la sortie : un rattachement voit la fin ou reçoit le lot vide.
+                    let sortie = verrou(&pour_veiller.sortie);
+                    *verrou(&pour_veiller.vie) = Vie::Fini(raison);
+                    sortie(Vec::new());
+                }
+                changement();
+            });
+        if let Err(erreur) = vie {
+            // Le chef n'a pas de fil pour le récolter : tué et récolté ici.
+            if let Ok(groupe) = i32::try_from(pid) {
+                signaler(groupe, libc::SIGKILL);
+                // SAFETY : waitpid récolte l'enfant `groupe`, lancé plus haut et jamais récolté.
+                unsafe { libc::waitpid(groupe, std::ptr::null_mut(), 0) };
+            }
+            return Err(erreur);
+        }
+        Ok(Terminal {
+            commun,
+            ecrivain: Ecrivain(envoi),
+        })
+    }
+
+    /// Ferme le terminal : SIGHUP au groupe du programme, SIGTERM 0,5 s après, SIGKILL à 2 s ; le
+    /// programme suivant ne part pas. Rend la main tout de suite.
+    pub fn fermer(&self) {
+        self.commun.fermeture.store(true, Ordering::Relaxed);
+    }
+
+    /// Envoie la sortie à un nouvel écran (page rechargée), l'ancien ne reçoit plus rien ; pose
+    /// sa taille en la changeant d'une ligne d'abord, pour que le programme se redessine. Un
+    /// terminal déjà fini lui envoie le lot vide de fin.
+    pub fn rattacher(&self, sortie: Sortie, (colonnes, lignes): (u16, u16)) -> io::Result<()> {
+        {
+            let mut actuelle = verrou(&self.commun.sortie);
+            *actuelle = sortie;
+            self.commun.non_acquittes.store(0, Ordering::Relaxed);
+            if self.fini() {
+                actuelle(Vec::new());
+                return Ok(());
+            }
+        }
+        if lignes > 1 {
+            self.taille(colonnes, lignes - 1)?;
+        }
+        self.taille(colonnes, lignes)
+    }
+
+    /// L'écran a affiché `octets` de la sortie : la lecture reprend sous `REPRISE`.
+    pub fn acquitter(&self, octets: usize) {
+        let _ =
+            self.commun
+                .non_acquittes
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |reste| {
+                    Some(reste.saturating_sub(octets))
+                });
+    }
+
+    pub fn vie(&self) -> Vie {
+        verrou(&self.commun.vie).clone()
+    }
+
+    /// Vrai quand le dernier programme du terminal est sorti.
+    pub fn fini(&self) -> bool {
+        matches!(*verrou(&self.commun.vie), Vie::Fini(_))
+    }
+
+    /// Groupe du chef qui tourne : son PID.
+    pub fn groupe(&self) -> Option<i32> {
+        Some(self.commun.chef.load(Ordering::Relaxed)).filter(|groupe| *groupe > 1)
+    }
+
+    /// La file des frappes, à écrire hors du verrou des terminaux.
+    pub fn ecrivain(&self) -> Ecrivain {
+        self.ecrivain.clone()
+    }
+
+    /// Frappes de l'écran, vers le programme du terminal ; refusées si le programme ne les lit
+    /// pas en 1 s.
+    pub fn ecrire(&self, octets: &[u8]) -> io::Result<()> {
+        self.ecrivain.ecrire(octets.to_vec())
+    }
 
     /// Nouvelle taille, en cellules ; le programme reçoit SIGWINCH.
     pub fn taille(&self, colonnes: u16, lignes: u16) -> io::Result<()> {
-        poser_taille(&self.maitre()?, colonnes, lignes)
+        poser_taille(
+            verrou(&self.commun.maitre).as_ref().ok_or_else(ferme)?,
+            colonnes,
+            lignes,
+        )
     }
+}
 
-    /// Une copie du maître, prise sous le verrou : une écriture bloquée ne retient pas la fin.
-    fn maitre(&self) -> io::Result<File> {
-        self.maitre
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "terminal fini"))?
-            .try_clone()
-    }
+/// `claude` repris sur sa session : `--session-id` devient `--resume`, le reste ne change pas.
+fn reprise(claude: &Lancement) -> Option<Lancement> {
+    let position = claude.arguments.iter().position(|a| a == "--session-id")?;
+    let mut reprise = claude.clone();
+    reprise.arguments[position] = "--resume".into();
+    Some(reprise)
+}
+
+/// Nom de fichier d'un programme, pour les messages.
+fn nom_de(programme: &Path) -> String {
+    programme.file_name().map_or_else(
+        || programme.display().to_string(),
+        |nom| nom.to_string_lossy().into_owned(),
+    )
 }
 
 /// Envoie `signal` au groupe d'un chef qui n'est pas sorti ; rend vrai si le signal part. Un
@@ -342,27 +670,59 @@ fn lancer(lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
 }
 
 /// Seul fil qui signale et récolte le chef : à sa sortie, tue son groupe, le récolte, puis lance
-/// `ensuite` sauf fermeture, qui suit `ESCALADE`.
-fn veiller(mut chef: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, fermeture: &AtomicBool) {
-    let mut suivant = ensuite;
+/// la suite (reprise de `claude` sur un refus de sa session, sinon le shell), sauf fermeture, qui
+/// suit `ESCALADE`. Rend la raison de la fin, s'il y en a une.
+fn veiller(
+    mut chef: Child,
+    mut etape: Etape,
+    shell: &Lancement,
+    esclave: &OwnedFd,
+    commun: &Commun,
+    changement: &Changement,
+) -> Option<Raison> {
     let mut demande: Option<Instant> = None;
     let mut envoyes = 0;
     loop {
         if chef_sorti(&chef) {
             // Le groupe se vide avant que son numéro se libère.
             signaler(groupe(&chef), libc::SIGKILL);
-            let _ = chef.wait();
-            let lance = suivant
-                .take()
-                .filter(|_| !fermeture.load(Ordering::Relaxed))
-                .map(|lancement| lancer(&lancement, esclave));
-            match lance {
-                Some(Ok(nouveau)) => chef = nouveau,
-                _ => return,
+            let code = chef.wait().ok().and_then(|statut| statut.code());
+            commun.chef.store(0, Ordering::Relaxed);
+            if commun.fermeture.load(Ordering::Relaxed) {
+                return None;
+            }
+            let refus = |texte| code == Some(1) && commun.debut_contient(texte, DELAI_DU_REFUS);
+            let (suivant, apres, vie) = match etape {
+                Etape::Shell => return None,
+                Etape::Claude(Some(reprise)) if refus(SESSION_PRISE) => {
+                    (reprise, Etape::Reprise, Vie::Claude)
+                }
+                Etape::Reprise if refus(SESSION_ABSENTE) => (
+                    shell.clone(),
+                    Etape::Shell,
+                    Vie::Shell(Some(Raison::SessionIntrouvable)),
+                ),
+                Etape::Claude(_) | Etape::Reprise => {
+                    (shell.clone(), Etape::Shell, Vie::Shell(None))
+                }
+            };
+            match commun.lancer(&suivant, esclave) {
+                Ok(nouveau) => {
+                    chef = nouveau;
+                    etape = apres;
+                    *verrou(&commun.vie) = vie;
+                    changement();
+                }
+                Err(erreur) => {
+                    return Some(Raison::LancementEnEchec {
+                        programme: nom_de(&suivant.programme),
+                        erreur: erreur.to_string(),
+                    });
+                }
             }
             continue;
         }
-        if fermeture.load(Ordering::Relaxed) {
+        if commun.fermeture.load(Ordering::Relaxed) {
             let depuis = demande.get_or_insert_with(Instant::now).elapsed();
             while let Some(&(delai, signal)) = ESCALADE.get(envoyes)
                 && depuis >= delai
@@ -376,28 +736,43 @@ fn veiller(mut chef: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, ferme
 }
 
 /// Lit le maître et envoie la sortie par lots de 16 ms, jusqu'à la fin de l'esclave ou la
-/// fermeture d'`arret`, puis 1 Mio au plus de reste.
-fn lire(mut maitre: File, arret: &OwnedFd, sortie: &Mutex<Sortie>) {
+/// fermeture d'`arret`, puis 1 Mio au plus de reste. Ne lit plus au-delà de `PAUSE` octets non
+/// acquittés, jusqu'à ce qu'il en reste moins de `REPRISE`.
+fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
     let mut lot = Vec::new();
     let mut apres_l_arret = 0;
     let mut bloc = vec![0u8; 65536];
     let mut echeance: Option<Instant> = None;
+    let mut en_pause = false;
     let envoyer = |lot: &mut Vec<u8>| {
         if !lot.is_empty() {
-            (sortie.lock().unwrap_or_else(PoisonError::into_inner))(std::mem::take(lot));
+            commun.non_acquittes.fetch_add(lot.len(), Ordering::Relaxed);
+            (verrou(&commun.sortie))(std::mem::take(lot));
         }
     };
+    let en_ms =
+        |duree: Duration| i32::try_from(duree.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
     loop {
-        let attente = echeance.map_or(-1, |fin| {
-            let reste = fin.saturating_duration_since(Instant::now()).as_micros();
-            i32::try_from(reste.div_ceil(1000)).unwrap_or(i32::MAX)
+        let retenus = commun.non_acquittes.load(Ordering::Relaxed);
+        en_pause = retenus >= if en_pause { REPRISE } else { PAUSE };
+        let mut attente = echeance.map_or(-1, |fin| {
+            en_ms(fin.saturating_duration_since(Instant::now()))
         });
-        let mut attendus = [maitre.as_raw_fd(), arret.as_raw_fd()].map(|fd| libc::pollfd {
+        if en_pause {
+            attente = if attente < 0 {
+                en_ms(PAS)
+            } else {
+                attente.min(en_ms(PAS))
+            };
+        }
+        // Un descripteur négatif n'est pas surveillé : en pause, seul l'arrêt compte.
+        let lu = if en_pause { -1 } else { maitre.as_raw_fd() };
+        let mut attendus = [lu, arret.as_raw_fd()].map(|fd| libc::pollfd {
             fd,
             events: libc::POLLIN,
             revents: 0,
         });
-        // SAFETY : `attendus` porte deux pollfd valides sur des descripteurs ouverts.
+        // SAFETY : `attendus` porte deux pollfd valides, sur des descripteurs ouverts ou ignorés.
         let pret = unsafe { libc::poll(attendus.as_mut_ptr(), 2, attente) };
         if pret < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             break;
@@ -408,6 +783,10 @@ fn lire(mut maitre: File, arret: &OwnedFd, sortie: &Mutex<Sortie>) {
             match maitre.read(&mut bloc) {
                 Ok(0) => break,
                 Ok(lus) => {
+                    let mut debut = verrou(&commun.debut);
+                    let place = DEBUT.saturating_sub(debut.len()).min(lus);
+                    debut.extend_from_slice(&bloc[..place]);
+                    drop(debut);
                     lot.extend_from_slice(&bloc[..lus]);
                     echeance.get_or_insert_with(|| Instant::now() + LOT);
                     if arrete {
@@ -493,13 +872,39 @@ pub fn environnement(
     variables
 }
 
-/// Le shell de l'utilisateur : `$SHELL` s'il est absolu.
-// shortcut: pas de repli sur le shell de passwd, /bin/sh sans $SHELL ; à ajouter avec la vie des terminaux.
+/// Le shell de l'utilisateur : `$SHELL` s'il est absolu, sinon celui de `passwd`, sinon `/bin/sh`.
 pub fn shell() -> PathBuf {
     std::env::var_os("SHELL")
         .map(PathBuf::from)
         .filter(|chemin| chemin.is_absolute())
+        .or_else(shell_de_passwd)
         .unwrap_or_else(|| PathBuf::from("/bin/sh"))
+}
+
+/// Le shell de l'utilisateur dans `passwd`, s'il est absolu.
+pub fn shell_de_passwd() -> Option<PathBuf> {
+    // SAFETY : passwd est une structure C sans invariant ; tout à zéro est une valeur valide.
+    let mut entree: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut tampon = vec![0 as libc::c_char; 16384];
+    let mut trouvee: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY : getpwuid_r remplit `entree` avec des chaînes posées dans `tampon`, de la taille dite.
+    let retour = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &raw mut entree,
+            tampon.as_mut_ptr(),
+            tampon.len(),
+            &raw mut trouvee,
+        )
+    };
+    if retour != 0 || trouvee.is_null() || entree.pw_shell.is_null() {
+        return None;
+    }
+    // SAFETY : pw_shell pointe une chaîne C terminée par un zéro, dans `tampon` encore vivant.
+    let chemin = PathBuf::from(OsStr::from_bytes(
+        unsafe { CStr::from_ptr(entree.pw_shell) }.to_bytes(),
+    ));
+    chemin.is_absolute().then_some(chemin)
 }
 
 /// Le `PATH` imprimé entre les deux marques, s'il y est entier.
@@ -560,15 +965,4 @@ pub fn capter_path(shell: &Path, delai: Duration) -> Option<OsString> {
     signaler(groupe(&enfant), libc::SIGKILL);
     let _ = enfant.wait();
     path.map(|path| path_reel(&path))
-}
-
-/// Premier fichier exécutable `nom` des dossiers absolus du `PATH`.
-pub fn trouver(path: &OsStr, nom: &str) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .filter(|dossier| dossier.is_absolute())
-        .map(|dossier| dossier.join(nom))
-        .find(|chemin| {
-            std::fs::metadata(chemin)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
 }

@@ -1,0 +1,13 @@
+{
+  "cas": "autre_fenetre",
+  "entree": {
+    "disparue": false,
+    "indisponible": "AutreFenetre",
+    "vie": null
+  },
+  "terminal": {
+    "etat": "autre fenêtre",
+    "message": "terminaux ouverts dans une autre fenêtre",
+    "pastille": false
+  }
+}

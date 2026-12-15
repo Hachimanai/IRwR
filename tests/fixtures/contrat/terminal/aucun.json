@@ -1,0 +1,13 @@
+{
+  "cas": "aucun",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": null
+  },
+  "terminal": {
+    "etat": "aucun",
+    "message": null,
+    "pastille": false
+  }
+}

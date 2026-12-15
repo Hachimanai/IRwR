@@ -1,0 +1,13 @@
+{
+  "cas": "claude",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Claude"
+  },
+  "terminal": {
+    "etat": "claude",
+    "message": null,
+    "pastille": true
+  }
+}

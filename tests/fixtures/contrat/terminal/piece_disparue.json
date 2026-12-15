@@ -1,0 +1,13 @@
+{
+  "cas": "piece_disparue",
+  "entree": {
+    "disparue": true,
+    "indisponible": null,
+    "vie": "Claude"
+  },
+  "terminal": {
+    "etat": "claude",
+    "message": "pièce disparue",
+    "pastille": true
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "cas": "verrou_impossible",
+  "entree": {
+    "disparue": false,
+    "indisponible": "VerrouImpossible(\"Permission denied (os error 13)\")",
+    "vie": null
+  },
+  "terminal": {
+    "etat": "autre fenêtre",
+    "message": "verrou des terminaux impossible : Permission denied (os error 13)",
+    "pastille": false
+  }
+}

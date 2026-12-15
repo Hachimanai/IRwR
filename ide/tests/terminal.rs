@@ -2,9 +2,11 @@
 //! capture du `PATH`.
 
 use ide::terminal::{
-    Lancement, Terminal, arguments_de_claude, capter_path, environnement, extraire_path,
-    signaler_le_groupe, trouver, uuid_de_session,
+    Indisponible, Lancement, PAUSE, Programmes, Raison, Terminal, Vie, arguments_de_claude,
+    capter_path, environnement, extraire_path, prendre_l_instance, shell_de_passwd,
+    signaler_le_groupe, uuid_de_session,
 };
+use ide::trouver;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -38,9 +40,30 @@ fn sortie() -> (ide::terminal::Sortie, Receiver<Vec<u8>>) {
     (sortie, reception)
 }
 
+/// Les programmes du terminal : `premier` en place de `claude`, puis `ensuite` en shell ; `premier`
+/// seul, en shell, sans `ensuite`.
+fn programmes(premier: &Lancement, ensuite: Option<Lancement>) -> Programmes {
+    match ensuite {
+        Some(shell) => Programmes {
+            claude: Some(premier.clone()),
+            shell,
+        },
+        None => Programmes {
+            claude: None,
+            shell: premier.clone(),
+        },
+    }
+}
+
 fn ouvrir(premier: &Lancement, ensuite: Option<Lancement>) -> (Terminal, Receiver<Vec<u8>>) {
     let (envoi, reception) = sortie();
-    let terminal = Terminal::ouvrir(premier, ensuite, (80, 24), envoi).unwrap();
+    let terminal = Terminal::ouvrir(
+        programmes(premier, ensuite),
+        (80, 24),
+        envoi,
+        Box::new(|| {}),
+    )
+    .unwrap();
     (terminal, reception)
 }
 
@@ -86,10 +109,10 @@ fn le_programme_mene_sa_session_sur_le_pseudo_terminal() {
     let script = "stty size; ps -o sid=,pgid= -p $$; echo pid $$; tty; read _; stty size; echo fin";
     let (envoi, sortie) = sortie();
     let terminal = Terminal::ouvrir(
-        &lancement("/bin/sh", &["-c", script]),
-        None,
+        programmes(&lancement("/bin/sh", &["-c", script]), None),
         (100, 30),
         envoi,
+        Box::new(|| {}),
     )
     .unwrap();
     let lu = attendre(&sortie, "/dev/pts/");
@@ -192,7 +215,7 @@ fn le_groupe_du_programme_sorti_est_tue() {
 fn un_rattachement_envoie_la_sortie_au_nouvel_ecran_seul() {
     let (terminal, ancienne) = ouvrir(&lancement("/bin/cat", &[]), None);
     let (envoi, nouvelle) = sortie();
-    terminal.rattacher(envoi);
+    terminal.rattacher(envoi, (80, 24)).unwrap();
     terminal.ecrire(b"apres\n").unwrap();
     attendre(&nouvelle, "apres");
     let reste: Vec<u8> = ancienne.try_iter().flatten().collect();
@@ -357,8 +380,12 @@ fn claude_se_cherche_executable_dans_les_dossiers_absolus() {
     fs::set_permissions(dossier.join("b/claude"), fs::Permissions::from_mode(0o755)).unwrap();
     let path =
         std::env::join_paths(["relatif".into(), dossier.join("a"), dossier.join("b")]).unwrap();
-    assert_eq!(trouver(&path, "claude"), Some(dossier.join("b/claude")));
-    assert_eq!(trouver(OsStr::new("/nulle-part"), "claude"), None);
+    assert_eq!(
+        trouver(Some(&path), "claude"),
+        Some(dossier.join("b/claude"))
+    );
+    assert_eq!(trouver(Some(OsStr::new("/nulle-part")), "claude"), None);
+    assert_eq!(trouver(None, "claude"), None);
     fs::remove_dir_all(dossier).unwrap();
 }
 
@@ -623,4 +650,234 @@ fn une_tache_d_une_autre_session_ne_garde_ni_le_pty_ni_la_lecture() {
     let pid = fs::read_to_string(&temoin).unwrap().trim().to_owned();
     let _ = Command::new("kill").arg(&pid).output();
     fs::remove_dir_all(dossier).unwrap();
+}
+
+/// Un faux `claude` sur la session d'`exemple` : note son option de session dans `lances`, puis
+/// exécute `corps` (sh, `$2` : l'UUID).
+fn faux_claude(dossier: &Path, corps: &str) -> Lancement {
+    let programme = dossier.join("claude");
+    let script = format!(
+        "#!/bin/sh\necho \"$1\" >> {}\n{corps}\n",
+        dossier.join("lances").display()
+    );
+    fs::write(&programme, script).unwrap();
+    fs::set_permissions(&programme, fs::Permissions::from_mode(0o755)).unwrap();
+    Lancement {
+        programme,
+        arguments: arguments_de_claude("exemple"),
+        ..lancement("/bin/sh", &[])
+    }
+}
+
+#[test]
+fn la_table_de_relance_de_claude() {
+    let prise = r#"echo "Error: Session ID $2 is already in use."; exit 1"#;
+    let absente = r#"echo "No conversation found with session ID: $2"; exit 1"#;
+    let cas = [
+        (
+            "deux refus",
+            format!("case \"$1\" in --session-id) {prise};; *) {absente};; esac"),
+            "--session-id\n--resume\n",
+            Vie::Shell(Some(Raison::SessionIntrouvable)),
+        ),
+        (
+            "reprise acceptée",
+            format!("case \"$1\" in --session-id) {prise};; *) echo repris; exec sleep 30;; esac"),
+            "--session-id\n--resume\n",
+            Vie::Claude,
+        ),
+        (
+            "session neuve, puis sortie",
+            "exit 0".to_owned(),
+            "--session-id\n",
+            Vie::Shell(None),
+        ),
+        (
+            "autre erreur",
+            r#"echo "Error: autre"; exit 1"#.to_owned(),
+            "--session-id\n",
+            Vie::Shell(None),
+        ),
+        (
+            "texte du refus sans le code",
+            r#"echo "Session ID $2 is already in use."; exit 0"#.to_owned(),
+            "--session-id\n",
+            Vie::Shell(None),
+        ),
+    ];
+    for (nom, corps, lances, vie) in cas {
+        let dossier = dossier_jetable(&format!("relance-{}", nom.replace(' ', "-")));
+        let claude = faux_claude(&dossier, &corps);
+        let shell = lancement("/bin/sh", &["-c", "exec sleep 30"]);
+        let (terminal, _sortie) = ouvrir(&claude, Some(shell));
+        attendre_que(|| terminal.vie() == vie, nom);
+        // Aucune relance de plus ne suit.
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(terminal.vie(), vie, "{nom}");
+        assert_eq!(
+            fs::read_to_string(dossier.join("lances")).unwrap(),
+            lances,
+            "{nom}"
+        );
+        terminal.fermer();
+        attendre_que(|| terminal.fini(), nom);
+        fs::remove_dir_all(dossier).unwrap();
+    }
+}
+
+#[test]
+fn chaque_changement_de_programme_est_signale() {
+    let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let compte = std::sync::Arc::clone(&changes);
+    let (envoi, sortie) = sortie();
+    let terminal = Terminal::ouvrir(
+        programmes(
+            &lancement("/bin/sh", &["-c", "echo premier"]),
+            Some(lancement("/bin/sh", &["-c", "sleep 0.2; echo ensuite"])),
+        ),
+        (80, 24),
+        envoi,
+        Box::new(move || {
+            compte.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }),
+    )
+    .unwrap();
+    assert_eq!(terminal.vie(), Vie::Claude);
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    attendre_que(
+        || changes.load(std::sync::atomic::Ordering::Relaxed) == 2,
+        "passage au shell, puis fin",
+    );
+    assert_eq!(terminal.vie(), Vie::Fini(None));
+    assert_eq!(terminal.groupe(), None);
+}
+
+#[test]
+fn sans_claude_le_shell_dit_claude_introuvable_et_porte_son_groupe() {
+    let (terminal, sortie) = ouvrir(
+        &lancement("/bin/sh", &["-c", "echo pid $$; exec sleep 30"]),
+        None,
+    );
+    let pid = nombre(&attendre(&sortie, "pid "), "pid ");
+    assert_eq!(
+        terminal.vie(),
+        Vie::Shell(Some(Raison::ClaudeIntrouvable {
+            shell: "sh".to_owned()
+        }))
+    );
+    assert_eq!(terminal.groupe(), Some(pid));
+    terminal.fermer();
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    assert_eq!(terminal.groupe(), None);
+}
+
+#[test]
+fn le_shell_de_repli_qui_ne_part_pas_finit_le_terminal_avec_sa_raison() {
+    let claude = lancement("/bin/sh", &["-c", "echo claude"]);
+    let (terminal, sortie) = ouvrir(&claude, Some(lancement("/nulle-part/fish", &[])));
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    match terminal.vie() {
+        Vie::Fini(Some(Raison::LancementEnEchec { programme, erreur })) => {
+            assert_eq!(programme, "fish");
+            assert!(!erreur.is_empty());
+        }
+        autre => panic!("fin sans raison : {autre:?}"),
+    }
+}
+
+#[test]
+fn la_lecture_s_arrete_au_seuil_sans_acquittement() {
+    let (terminal, sortie) = ouvrir(&lancement("/usr/bin/yes", &[]), None);
+    let mut recu = 0;
+    while let Ok(lot) = sortie.recv_timeout(Duration::from_millis(500)) {
+        recu += lot.len();
+        assert!(
+            recu < 3 * PAUSE,
+            "la lecture ne s'arrête pas : {recu} octets"
+        );
+    }
+    assert!(recu >= PAUSE, "arrêt avant le seuil : {recu} octets");
+    assert!(
+        recu < 2 * PAUSE + 65536,
+        "arrêt bien après le seuil : {recu} octets"
+    );
+    terminal.acquitter(recu);
+    let encore = sortie
+        .recv_timeout(Duration::from_secs(2))
+        .expect("la lecture ne reprend pas après l'acquittement");
+    assert!(!encore.is_empty());
+    terminal.fermer();
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+}
+
+#[test]
+fn un_rattachement_remet_le_compte_non_acquitte_a_zero() {
+    let (terminal, ancienne) = ouvrir(&lancement("/usr/bin/yes", &[]), None);
+    while ancienne.recv_timeout(Duration::from_millis(500)).is_ok() {}
+    let (envoi, nouvelle) = sortie();
+    terminal.rattacher(envoi, (80, 24)).unwrap();
+    assert!(
+        nouvelle
+            .recv_timeout(Duration::from_secs(2))
+            .is_ok_and(|lot| !lot.is_empty()),
+        "le nouvel écran ne reçoit rien"
+    );
+    terminal.fermer();
+    jusqu_a_la_fin(&nouvelle, Duration::from_secs(5)).expect("aucune fin");
+}
+
+#[test]
+fn un_rattachement_apres_la_fin_recoit_le_lot_vide() {
+    let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", "echo seul"]), None);
+    jusqu_a_la_fin(&ancienne, Duration::from_secs(5)).expect("aucune fin");
+    let (envoi, nouvelle) = sortie();
+    terminal.rattacher(envoi, (80, 24)).unwrap();
+    assert_eq!(
+        nouvelle.recv_timeout(Duration::from_secs(1)).unwrap(),
+        Vec::<u8>::new()
+    );
+}
+
+#[test]
+fn le_rattachement_fait_redessiner_le_programme() {
+    let script = "trap 'echo winch' WINCH; echo pret; while :; do sleep 0.05; done";
+    let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
+    attendre(&ancienne, "pret");
+    let (envoi, nouvelle) = sortie();
+    // Même taille qu'à l'ouverture : le programme est quand même prévenu.
+    terminal.rattacher(envoi, (80, 24)).unwrap();
+    attendre(&nouvelle, "winch");
+    terminal.fermer();
+}
+
+#[test]
+fn un_second_verrou_des_terminaux_est_refuse() {
+    let dossier = dossier_jetable("instance");
+    let chemin = dossier.join("config/terminaux.lock");
+    let premier = prendre_l_instance(&chemin).unwrap();
+    assert_eq!(
+        prendre_l_instance(&chemin).unwrap_err(),
+        Indisponible::AutreFenetre
+    );
+    drop(premier);
+    assert!(prendre_l_instance(&chemin).is_ok(), "verrou relâché");
+    fs::write(dossier.join("fichier"), "").unwrap();
+    assert!(matches!(
+        prendre_l_instance(&dossier.join("fichier/terminaux.lock")),
+        Err(Indisponible::VerrouImpossible(_))
+    ));
+    fs::remove_dir_all(dossier).unwrap();
+}
+
+#[test]
+fn le_shell_de_passwd_est_celui_de_getent() {
+    let uid = Command::new("id").arg("-u").output().unwrap();
+    let uid = String::from_utf8(uid.stdout).unwrap();
+    let entree = Command::new("getent")
+        .args(["passwd", uid.trim()])
+        .output()
+        .unwrap();
+    let entree = String::from_utf8(entree.stdout).unwrap();
+    let attendu = entree.trim().rsplit(':').next().unwrap();
+    assert_eq!(shell_de_passwd(), Some(PathBuf::from(attendu)));
 }

@@ -8,7 +8,6 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -50,26 +49,10 @@ impl fmt::Display for RefusBambu {
     }
 }
 
-fn executable(chemin: &Path) -> bool {
-    fs::metadata(chemin).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
 /// Cherche Bambu Studio dans les dossiers absolus de `path` : `bambu-studio`, `BambuStudio`,
 /// puis `flatpak run com.bambulab.BambuStudio` si `flatpak info` le connaît.
 pub fn trouver(path: Option<&OsStr>) -> Option<Lanceur> {
-    let dossiers: Vec<PathBuf> = path
-        .map(|p| {
-            std::env::split_paths(p)
-                .filter(|d| d.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default();
-    let chercher = |nom: &str| {
-        dossiers
-            .iter()
-            .map(|dossier| dossier.join(nom))
-            .find(|chemin| executable(chemin))
-    };
+    let chercher = |nom: &str| crate::trouver(path, nom);
     if let Some(programme) = PROGRAMMES.iter().find_map(|nom| chercher(nom)) {
         return Some(Lanceur {
             programme,
@@ -165,7 +148,7 @@ mod tests {
     use crate::affichage::affichage;
     use crate::etat::{Verrou, analyser};
     use crate::tests::fixtures;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::{Duration, Instant};
 
     fn dossier(nom: &str) -> PathBuf {

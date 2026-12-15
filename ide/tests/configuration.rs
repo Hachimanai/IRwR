@@ -18,6 +18,8 @@ const PERMISSIONS_ADMISES: &[&str] = &[
     "allow-terminal-ouvrir",
     "allow-terminal-ecrire",
     "allow-terminal-taille",
+    "allow-terminal-fermer",
+    "allow-terminal-lu",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
 ];

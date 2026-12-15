@@ -3,6 +3,7 @@
 
 use crate::etat::{Ecart, Etat, EtatLu, NomEtat, Verrou, Vues};
 use crate::runs::Demande;
+use crate::terminal::{Indisponible, Raison, Vie};
 use serde::Serialize;
 
 /// État montré sur la ligne d'état et dans la liste : ceux de `docs/ide.md`, et l'erreur d'usage.
@@ -316,6 +317,76 @@ fn noms_de_fichier(chemins: &[String]) -> String {
         .join(", ")
 }
 
+/// État de la zone du terminal d'une pièce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum EtatDuTerminal {
+    /// Bouton « Ouvrir le terminal de <nom> ».
+    #[serde(rename = "aucun")]
+    Aucun,
+    /// Le même bouton, grisé, « ouverture… ».
+    #[serde(rename = "ouverture")]
+    Ouverture,
+    #[serde(rename = "claude")]
+    Claude,
+    #[serde(rename = "shell")]
+    Shell,
+    /// Bouton grisé et focalisable, sa raison dans `message`.
+    #[serde(rename = "autre fenêtre")]
+    AutreFenetre,
+}
+
+/// Ce que l'écran montre du terminal d'une pièce : la zone, le message de l'en-tête (ou la raison
+/// du bouton grisé) et la pastille ● de la liste.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ZoneDuTerminal {
+    pub etat: EtatDuTerminal,
+    pub message: Option<String>,
+    pub pastille: bool,
+}
+
+/// La zone du terminal de `nom`. Pure : `vie` vient des terminaux, `indisponible` du verrou des
+/// terminaux ; `disparue` : la pièce a quitté l'inventaire.
+pub fn terminal(
+    nom: &str,
+    vie: Option<&Vie>,
+    indisponible: Option<&Indisponible>,
+    disparue: bool,
+) -> ZoneDuTerminal {
+    let message = |raison: &Option<Raison>| raison.as_ref().map(|r| message(nom, r));
+    let (etat, texte) = match (indisponible, vie) {
+        (Some(raison), _) => (EtatDuTerminal::AutreFenetre, Some(raison.to_string())),
+        (None, None) => (EtatDuTerminal::Aucun, None),
+        (None, Some(Vie::Ouverture)) => (EtatDuTerminal::Ouverture, None),
+        (None, Some(Vie::Claude)) => (EtatDuTerminal::Claude, None),
+        (None, Some(Vie::Shell(raison))) => (EtatDuTerminal::Shell, message(raison)),
+        (None, Some(Vie::Fini(raison))) => (EtatDuTerminal::Aucun, message(raison)),
+    };
+    let pastille = matches!(etat, EtatDuTerminal::Claude | EtatDuTerminal::Shell);
+    ZoneDuTerminal {
+        etat,
+        message: if disparue && pastille {
+            Some("pièce disparue".to_owned())
+        } else {
+            texte
+        },
+        pastille,
+    }
+}
+
+fn message(nom: &str, raison: &Raison) -> String {
+    match raison {
+        Raison::ClaudeIntrouvable { shell } => {
+            format!("claude introuvable via {shell} : voir docs/postes.md")
+        }
+        Raison::SessionIntrouvable => {
+            format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
+        }
+        Raison::LancementEnEchec { programme, erreur } => {
+            format!("{programme} non lancé : {erreur}")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -596,6 +667,158 @@ mod tests {
             assert!(
                 table.iter().any(|c| c.nom == cas),
                 "{nom} ne correspond à aucun cas de la table"
+            );
+        }
+    }
+
+    /// Un cas de la zone du terminal : nom, vie, indisponibilité, pièce disparue, attendus.
+    type CasDuTerminal = (
+        &'static str,
+        Option<Vie>,
+        Option<Indisponible>,
+        bool,
+        EtatDuTerminal,
+        Option<&'static str>,
+    );
+
+    /// Les neuf états de la zone du terminal (D2), le verrou impossible et l'échec du shell.
+    fn table_du_terminal() -> Vec<CasDuTerminal> {
+        use EtatDuTerminal as T;
+        let introuvable = Raison::ClaudeIntrouvable {
+            shell: "fish".to_owned(),
+        };
+        let echec = Raison::LancementEnEchec {
+            programme: "fish".to_owned(),
+            erreur: "No such file or directory (os error 2)".to_owned(),
+        };
+        vec![
+            ("aucun", None, None, false, T::Aucun, None),
+            (
+                "ouverture",
+                Some(Vie::Ouverture),
+                None,
+                false,
+                T::Ouverture,
+                None,
+            ),
+            ("claude", Some(Vie::Claude), None, false, T::Claude, None),
+            ("shell", Some(Vie::Shell(None)), None, false, T::Shell, None),
+            (
+                "claude_introuvable",
+                Some(Vie::Shell(Some(introuvable))),
+                None,
+                false,
+                T::Shell,
+                Some("claude introuvable via fish : voir docs/postes.md"),
+            ),
+            (
+                "session_introuvable",
+                Some(Vie::Shell(Some(Raison::SessionIntrouvable))),
+                None,
+                false,
+                T::Shell,
+                Some(
+                    "session Claude de exemple introuvable : claude --resume exemple pour choisir",
+                ),
+            ),
+            (
+                "shell_sorti",
+                Some(Vie::Fini(None)),
+                None,
+                false,
+                T::Aucun,
+                None,
+            ),
+            (
+                "autre_fenetre",
+                None,
+                Some(Indisponible::AutreFenetre),
+                false,
+                T::AutreFenetre,
+                Some("terminaux ouverts dans une autre fenêtre"),
+            ),
+            (
+                "piece_disparue",
+                Some(Vie::Claude),
+                None,
+                true,
+                T::Claude,
+                Some("pièce disparue"),
+            ),
+            (
+                "verrou_impossible",
+                None,
+                Some(Indisponible::VerrouImpossible(
+                    "Permission denied (os error 13)".to_owned(),
+                )),
+                false,
+                T::AutreFenetre,
+                Some("verrou des terminaux impossible : Permission denied (os error 13)"),
+            ),
+            (
+                "shell_en_echec",
+                Some(Vie::Fini(Some(echec))),
+                None,
+                false,
+                T::Aucun,
+                Some("fish non lancé : No such file or directory (os error 2)"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn la_table_du_terminal() {
+        for (cas, vie, indisponible, disparue, etat, message) in table_du_terminal() {
+            let zone = terminal("exemple", vie.as_ref(), indisponible.as_ref(), disparue);
+            assert_eq!(zone.etat, etat, "{cas}");
+            assert_eq!(zone.message.as_deref(), message, "{cas}");
+            assert_eq!(
+                zone.pastille,
+                matches!(etat, EtatDuTerminal::Claude | EtatDuTerminal::Shell),
+                "{cas}"
+            );
+        }
+    }
+
+    /// Sorties de référence de la zone du terminal, lues par le bouchon de l'écran : écrites si
+    /// elles manquent, comparées sinon.
+    #[test]
+    fn les_sorties_de_reference_du_terminal() {
+        let dossier = fixtures().join("terminal");
+        fs::create_dir_all(&dossier).unwrap();
+        let table = table_du_terminal();
+        for (cas, vie, indisponible, disparue, ..) in &table {
+            let zone = terminal("exemple", vie.as_ref(), indisponible.as_ref(), *disparue);
+            let reference = serde_json::json!({
+                "cas": cas,
+                "entree": {
+                    "vie": vie.as_ref().map(|v| format!("{v:?}")),
+                    "indisponible": indisponible.as_ref().map(|i| format!("{i:?}")),
+                    "disparue": disparue,
+                },
+                "terminal": zone,
+            });
+            let texte = serde_json::to_string_pretty(&reference).unwrap() + "\n";
+            let fichier = dossier.join(format!("{cas}.json"));
+            match fs::read_to_string(&fichier) {
+                Ok(ecrit) => assert_eq!(
+                    ecrit,
+                    texte,
+                    "{} diffère : le supprimer pour le réécrire",
+                    fichier.display()
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    fs::write(&fichier, texte).unwrap()
+                }
+                Err(e) => panic!("{} : {e}", fichier.display()),
+            }
+        }
+        for entree in fs::read_dir(&dossier).unwrap() {
+            let nom = entree.unwrap().file_name().to_string_lossy().into_owned();
+            let cas = nom.strip_suffix(".json").unwrap_or(&nom);
+            assert!(
+                table.iter().any(|c| c.0 == cas),
+                "{nom} ne correspond à aucun cas"
             );
         }
     }

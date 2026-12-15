@@ -140,6 +140,8 @@ def reponses_par_defaut() -> dict[str, Any]:
         "terminal_ouvrir": None,
         "terminal_ecrire": None,
         "terminal_taille": None,
+        "terminal_fermer": None,
+        "terminal_lu": None,
     }
 
 

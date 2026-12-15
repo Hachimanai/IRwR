@@ -261,11 +261,12 @@ impl fmt::Display for RefusDArret {
 }
 
 /// Garde d'Arrêter un run de terminal : son groupe, si l'état « en cours » le porte, le verrou est
-/// tenu, et n'est ni 0, ni 1, ni l'appli.
+/// tenu, et n'est ni 0, ni 1, ni l'appli, ni l'un des `interdits` (le chef d'un terminal vivant).
 pub fn groupe_a_signaler(
     lu: &EtatLu,
     verrou: Verrou,
     groupe_de_l_appli: i32,
+    interdits: &[i32],
 ) -> Result<i32, RefusDArret> {
     let EtatLu::Lu { etat, .. } = lu else {
         return Err(RefusDArret::RienEnCours);
@@ -278,7 +279,7 @@ pub fn groupe_a_signaler(
     }
     i32::try_from(etat.groupe)
         .ok()
-        .filter(|groupe| *groupe > 1 && *groupe != groupe_de_l_appli)
+        .filter(|groupe| *groupe > 1 && *groupe != groupe_de_l_appli && !interdits.contains(groupe))
         .ok_or(RefusDArret::GroupeInterdit(etat.groupe))
 }
 
@@ -488,8 +489,13 @@ impl Runs {
     }
 
     /// Arrêter : retire le run voulu, termine celui de l'appli, sinon signale le run externe
-    /// qu'admet `groupe_a_signaler`.
-    pub fn arreter(&mut self, nom: &str, maintenant: Instant) -> Result<(), RefusDArret> {
+    /// qu'admet `groupe_a_signaler`, jamais l'un des groupes `interdits`.
+    pub fn arreter(
+        &mut self,
+        nom: &str,
+        maintenant: Instant,
+        interdits: &[i32],
+    ) -> Result<(), RefusDArret> {
         let suivi = self.pieces.entry(nom.to_owned()).or_default();
         let retire = suivi.voulu.take().is_some();
         if let Some(run) = &mut suivi.run {
@@ -500,7 +506,13 @@ impl Runs {
         if suivi.externe.is_some() {
             return Ok(());
         }
-        match groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli) {
+        match groupe_externe(
+            &self.racine,
+            &self.sortie,
+            nom,
+            self.groupe_de_l_appli,
+            interdits,
+        ) {
             Ok(groupe) => {
                 signaler(groupe, libc::SIGTERM);
                 suivi.externe = Some((groupe, maintenant + ESCALADE));
@@ -555,8 +567,9 @@ impl Runs {
             if let Some((groupe, sigkill)) = suivi.externe
                 && maintenant >= sigkill
             {
-                // Garde relue : le verrou relâché ou un autre run, et le SIGKILL ne part pas.
-                if groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli)
+                // Garde relue : le verrou relâché ou un autre run, et le SIGKILL ne part pas ; le
+                // groupe a été comparé aux terminaux vivants par Arrêter.
+                if groupe_externe(&self.racine, &self.sortie, nom, self.groupe_de_l_appli, &[])
                     == Ok(groupe)
                 {
                     signaler(groupe, libc::SIGKILL);
@@ -821,11 +834,13 @@ fn groupe_externe(
     sortie: &Path,
     nom: &str,
     groupe_de_l_appli: i32,
+    interdits: &[i32],
 ) -> Result<i32, RefusDArret> {
     let avant = etat::lire(racine, sortie, nom);
     let verrou = sonder(sortie, nom);
-    let groupe = groupe_a_signaler(&avant, verrou, groupe_de_l_appli)?;
-    match groupe_a_signaler(&etat::lire(racine, sortie, nom), verrou, groupe_de_l_appli) {
+    let groupe = groupe_a_signaler(&avant, verrou, groupe_de_l_appli, interdits)?;
+    let relu = etat::lire(racine, sortie, nom);
+    match groupe_a_signaler(&relu, verrou, groupe_de_l_appli, interdits) {
         Ok(relu) if relu == groupe => Ok(groupe),
         Ok(_) | Err(_) => Err(RefusDArret::RienEnCours),
     }
@@ -900,9 +915,10 @@ mod tests {
         let appli = 4242;
         let en_cours = || etat("en_cours.json");
         assert_eq!(
-            groupe_a_signaler(&lu(en_cours(), 5000), Verrou::Tenu, appli),
+            groupe_a_signaler(&lu(en_cours(), 5000), Verrou::Tenu, appli, &[]),
             Ok(5000)
         );
+        let terminaux = [5000, 6000];
         for (cas, lu_, verrou, refus) in [
             ("verrou libre", lu(en_cours(), 5000), Verrou::Libre, RefusDArret::VerrouLibre),
             ("état final", lu(etat("ok.json"), 5000), Verrou::Tenu, RefusDArret::RienEnCours),
@@ -913,8 +929,10 @@ mod tests {
             ("groupe 1", lu(en_cours(), 1), Verrou::Tenu, RefusDArret::GroupeInterdit(1)),
             ("négatif", lu(en_cours(), -7), Verrou::Tenu, RefusDArret::GroupeInterdit(-7)),
             ("hors pid_t", lu(en_cours(), i64::MAX), Verrou::Tenu, RefusDArret::GroupeInterdit(i64::MAX)),
+            ("chef d'un terminal vivant", lu(en_cours(), 6000), Verrou::Tenu, RefusDArret::GroupeInterdit(6000)),
         ] {
-            assert_eq!(groupe_a_signaler(&lu_, verrou, appli), Err(refus), "{cas}");
+            let interdits = if cas.starts_with("chef") { &terminaux[..] } else { &[] };
+            assert_eq!(groupe_a_signaler(&lu_, verrou, appli, interdits), Err(refus), "{cas}");
         }
     }
 
@@ -1204,7 +1222,7 @@ mod tests {
         let maintenant = Instant::now();
         runs.demander("exemple", Declencheur::Enregistrement, maintenant);
         assert_eq!(runs.file().demande("exemple"), Some(Demande::Lance));
-        assert_eq!(runs.arreter("exemple", maintenant), Ok(()));
+        assert_eq!(runs.arreter("exemple", maintenant, &[]), Ok(()));
         assert_eq!(runs.file(), FileDesRuns::default());
         assert!(!runs.actif());
         assert_eq!(runs.prochain_tour(maintenant), None, "rien ne part");

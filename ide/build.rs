@@ -13,6 +13,8 @@ const COMMANDES: &[&str] = &[
     "terminal_ouvrir",
     "terminal_ecrire",
     "terminal_taille",
+    "terminal_fermer",
+    "terminal_lu",
 ];
 
 fn main() {

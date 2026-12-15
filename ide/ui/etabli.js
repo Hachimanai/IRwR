@@ -236,7 +236,8 @@ function ouvrirTerminal(nom = ecran.choisie) {
       nom,
       canal: canal((octets) => {
         if (!octets.length) fermerTerminal(nom, t);
-        else if (ouvert()) xterm.write(octets);
+        else if (ouvert()) xterm.write(octets, () => acquitter(nom, octets.length));
+        else acquitter(nom, octets.length);
       }),
       colonnes: xterm.cols,
       lignes: xterm.rows,
@@ -261,6 +262,11 @@ function ouvrirTerminal(nom = ecran.choisie) {
       refuser("terminal")(erreur);
     },
   );
+}
+
+// Acquitte la sortie affichée : le cœur cesse de lire au-delà de 1 Mio non acquitté.
+function acquitter(nom, octets) {
+  invoquer("terminal_lu", { nom, octets }).catch(() => {});
 }
 
 // Retire l'xterm d'un terminal fini ou qui n'a pas pu s'ouvrir : le bouton d'ouverture revient.

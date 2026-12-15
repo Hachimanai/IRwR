@@ -1,0 +1,13 @@
+{
+  "cas": "shell_sorti",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Fini(None)"
+  },
+  "terminal": {
+    "etat": "aucun",
+    "message": null,
+    "pastille": false
+  }
+}

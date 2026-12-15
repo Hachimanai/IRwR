@@ -2,7 +2,7 @@
 //! changement, la portée du protocole asset (`<racine>/out/`), les fils de surveillance et des
 //! runs.
 
-use ide::affichage::{Affichage, EtatAffiche, affichage};
+use ide::affichage::{self, Affichage, EtatAffiche, ZoneDuTerminal, affichage};
 use ide::bambu::{self, Lanceur, RefusBambu};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
@@ -10,14 +10,16 @@ use ide::inventaire::{Filiere, inventaire, nom_valide};
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
-use ide::terminal::{self, Lancement, Terminal, Terminaux};
+use ide::terminal::{
+    self, EtatDesTerminaux, Indisponible, Lancement, Programmes, Terminal, Terminaux,
+};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -25,13 +27,19 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 /// Relecture tant qu'un run est en vue : un verrou relâché sans événement se voit quand même.
 const RELECTURE: Duration = Duration::from_secs(2);
 
+/// À la fermeture de l'appli, attente maximale de la fin des terminaux.
+const FIN_DES_TERMINAUX: Duration = Duration::from_secs(3);
+
 /// Événement qui porte l'`Atelier` entier à l'écran.
 pub const EVENEMENT: &str = "affichage";
 
+/// Une ligne de la liste : une pièce de l'inventaire, ou une pièce disparue dont le terminal vit
+/// (`filiere`, `cotes` et `export` à `null`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PieceAffichee {
     pub nom: String,
-    pub filiere: Filiere,
+    pub filiere: Option<Filiere>,
+    pub disparue: bool,
     pub affichage: Affichage,
     /// Le dernier run voulu n'a pas pu partir (« uv introuvable ») ; effacé à la demande suivante.
     pub lancement: Option<String>,
@@ -39,6 +47,7 @@ pub struct PieceAffichee {
     pub cotes: Option<Lecture>,
     /// L'export qu'ouvre Bambu Studio, relatif à `out/` ; `None` sans rendu réussi.
     pub export: Option<String>,
+    pub terminal: ZoneDuTerminal,
 }
 
 /// Tout ce que l'écran montre ; `sortie` : chemin absolu de `out/`, base du protocole asset ;
@@ -62,23 +71,45 @@ impl Atelier {
     }
 }
 
-/// Lit l'inventaire, l'état et le verrou de chaque pièce, et en déduit l'affichage et l'export.
-pub fn photographier(racine: &Path, file: &FileDesRuns, bambu: bool) -> Atelier {
+/// Lit l'inventaire, l'état et le verrou de chaque pièce, et en déduit l'affichage, l'export et
+/// la zone du terminal ; ajoute, après l'inventaire, les pièces disparues dont le terminal vit.
+pub fn photographier(
+    racine: &Path,
+    file: &FileDesRuns,
+    bambu: bool,
+    terminaux: &EtatDesTerminaux,
+) -> Atelier {
     let sortie = racine.join("out");
     let trouve = inventaire(racine);
+    let disparues: Vec<(String, Option<Filiere>)> = terminaux
+        .vies
+        .iter()
+        .filter(|(nom, vie)| vie.vivante() && !trouve.pieces.iter().any(|p| &p.nom == *nom))
+        .map(|(nom, _)| (nom.clone(), None))
+        .collect();
     let pieces = trouve
         .pieces
         .into_iter()
-        .map(|piece| {
-            let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &piece.nom);
-            let vu = affichage(&lu, verrou, file.demande(&piece.nom));
+        .map(|piece| (piece.nom, Some(piece.filiere)))
+        .chain(disparues)
+        .map(|(nom, filiere)| {
+            let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &nom);
+            let vu = affichage(&lu, verrou, file.demande(&nom));
+            let disparue = filiere.is_none();
             PieceAffichee {
-                export: bambu::export(&lu, &vu, piece.filiere),
+                export: filiere.and_then(|f| bambu::export(&lu, &vu, f)),
                 affichage: vu,
-                lancement: file.erreur(&piece.nom).map(str::to_owned),
-                cotes: cotes::lire(racine, &piece.nom),
-                nom: piece.nom,
-                filiere: piece.filiere,
+                lancement: file.erreur(&nom).map(str::to_owned),
+                cotes: filiere.and_then(|_| cotes::lire(racine, &nom)),
+                terminal: affichage::terminal(
+                    &nom,
+                    terminaux.vies.get(&nom),
+                    terminaux.indisponible.as_ref(),
+                    disparue,
+                ),
+                disparue,
+                nom,
+                filiere,
             }
         })
         .collect();
@@ -105,6 +136,27 @@ pub struct Reglage {
     pub preferences: Option<PathBuf>,
     /// Cherche Bambu Studio ; appelée hors du fil principal, la fenêtre ne l'attend pas.
     pub chercher_bambu: Box<dyn FnOnce() -> Option<Lanceur> + Send>,
+    /// Shell de l'utilisateur : interrogé pour son `PATH`, lancé dans les terminaux.
+    pub shell: PathBuf,
+    /// Fichier du verrou des terminaux, dans le dossier de configuration ; `None` sans ce dossier.
+    pub verrou: Option<PathBuf>,
+}
+
+/// Le shell de l'utilisateur et son `PATH`, capté par un fil au démarrage, recapté à l'ouverture
+/// suivante s'il a échoué ; le verrou tenu pendant la capture la fait attendre.
+pub struct ShellDeLUtilisateur {
+    programme: PathBuf,
+    path: Mutex<Option<OsString>>,
+}
+
+impl ShellDeLUtilisateur {
+    fn path(&self) -> Option<OsString> {
+        let mut path = verrouiller(&self.path);
+        if path.is_none() {
+            *path = terminal::capter_path(&self.programme, terminal::DELAI_DU_SHELL);
+        }
+        path.clone()
+    }
 }
 
 /// `preferences.json` dans le dossier de configuration de l'appli, `None` sans ce dossier ; le
@@ -143,8 +195,9 @@ pub enum ErreurDeCommande {
     Cote(RefusDeCote),
     Preferences(String),
     Bambu(RefusBambu),
-    SansTerminal(String),
+    TerminalFerme,
     Terminal(String),
+    Indisponible(Indisponible),
 }
 
 impl fmt::Display for ErreurDeCommande {
@@ -158,8 +211,9 @@ impl fmt::Display for ErreurDeCommande {
                 write!(f, "préférences non enregistrées : {raison}")
             }
             ErreurDeCommande::Bambu(refus) => write!(f, "{refus}"),
-            ErreurDeCommande::SansTerminal(nom) => write!(f, "aucun terminal ouvert pour {nom}"),
+            ErreurDeCommande::TerminalFerme => f.write_str("terminal fermé"),
             ErreurDeCommande::Terminal(raison) => write!(f, "terminal : {raison}"),
+            ErreurDeCommande::Indisponible(raison) => write!(f, "{raison}"),
         }
     }
 }
@@ -208,15 +262,19 @@ pub fn generer(
 }
 
 /// Arrêter : le run de l'appli, ou celui d'un terminal qu'admet la garde `groupe_a_signaler`.
+/// Le groupe du chef d'un terminal vivant n'est jamais signalé.
 #[tauri::command]
 pub fn arreter(
     runs: State<'_, Mutex<Runs>>,
     pilote: State<'_, Pilote>,
+    terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
 ) -> Result<(), ErreurDeCommande> {
     let mut runs = verrouiller(&runs);
     verifier(runs.racine(), &nom)?;
-    runs.arreter(&nom, Instant::now())
+    // Ordre des verrous : `Runs`, puis `Terminaux`.
+    let interdits = verrouiller(&terminaux).groupes();
+    runs.arreter(&nom, Instant::now(), &interdits)
         .map_err(ErreurDeCommande::Arret)?;
     drop(runs);
     pilote.reveiller();
@@ -333,14 +391,29 @@ pub fn tracer_ecran<R: Runtime>(
     }
 }
 
-/// `PATH` du shell interactif, capté au premier terminal ouvert ; `None` si le shell s'est tu.
-static PATH_DU_SHELL: OnceLock<Option<OsString>> = OnceLock::new();
+/// Le terminal vivant de `nom`, validé par la règle de nom ; une pièce disparue garde le sien.
+fn vivant<'a>(terminaux: &'a Terminaux, nom: &str) -> Result<&'a Terminal, ErreurDeCommande> {
+    if !nom_valide(nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom.to_owned()));
+    }
+    terminaux.vivant(nom).ok_or(ErreurDeCommande::TerminalFerme)
+}
+
+fn refus_du_terminal(erreur: std::io::Error) -> ErreurDeCommande {
+    match erreur.kind() {
+        std::io::ErrorKind::BrokenPipe => ErreurDeCommande::TerminalFerme,
+        _ => ErreurDeCommande::Terminal(erreur.to_string()),
+    }
+}
 
 /// Ouvre le terminal de la pièce à la taille de sa zone, ou rattache sa sortie à ce `canal` et
 /// lui redonne cette taille s'il vit déjà. Rust choisit le programme : `claude` sur la session
-/// de la pièce, puis le shell ; le shell seul sans `claude`.
+/// de la pièce, puis le shell ; le shell seul sans `claude`. Lancer exige l'inventaire, rattacher
+/// un terminal vivant seulement.
 #[tauri::command]
-pub async fn terminal_ouvrir(
+#[allow(clippy::too_many_arguments)] // arguments de la commande, nommés par l'écran
+pub async fn terminal_ouvrir<R: Runtime>(
+    app: AppHandle<R>,
     ecran: State<'_, Mutex<Ecran>>,
     terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
@@ -354,73 +427,96 @@ pub async fn terminal_ouvrir(
             let _ = canal.send(InvokeResponseBody::Raw(octets));
         })
     };
-    if let Some(vivant) = verrouiller(&terminaux).vivant(&nom) {
-        vivant.rattacher(sortie());
-        let _ = vivant.taille(colonnes, lignes);
-        return Ok(());
+    let taille = (colonnes, lignes);
+    if !nom_valide(&nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom));
+    }
+    if colonnes == 0 || lignes == 0 {
+        return Err(ErreurDeCommande::Terminal("taille nulle".to_owned()));
+    }
+    {
+        let terminaux = verrouiller(&terminaux);
+        if let Some(raison) = terminaux.indisponible() {
+            return Err(ErreurDeCommande::Indisponible(raison.clone()));
+        }
+        if let Some(vivant) = terminaux.vivant(&nom) {
+            return vivant
+                .rattacher(sortie(), taille)
+                .map_err(refus_du_terminal);
+        }
     }
     let racine = verrouiller(&ecran).racine.clone();
     verifier(&racine, &nom)?;
-    let pour_lancer = nom.clone();
-    let (premier, ensuite) =
-        tauri::async_runtime::spawn_blocking(move || lancements(&racine, &pour_lancer))
-            .await
-            .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
-    let mut terminaux = verrouiller(&terminaux);
-    if let Some(vivant) = terminaux.vivant(&nom) {
-        vivant.rattacher(sortie());
-        let _ = vivant.taille(colonnes, lignes);
-        return Ok(());
-    }
-    let ouvert = Terminal::ouvrir(&premier, ensuite, (colonnes, lignes), sortie())
-        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?;
-    terminaux.0.insert(nom, ouvert);
-    Ok(())
+    verrouiller(&terminaux).ouvrir(&nom);
+    rafraichir(&app);
+    let pour_lancer = (app.clone(), nom.clone());
+    let lances = tauri::async_runtime::spawn_blocking(move || {
+        let (app, nom) = pour_lancer;
+        programmes(&racine, &nom, &app.state::<ShellDeLUtilisateur>())
+    })
+    .await
+    .map_err(std::io::Error::other);
+    let resultat = {
+        let mut terminaux = verrouiller(&terminaux);
+        let ouvert = match terminaux.vivant(&nom) {
+            Some(vivant) => vivant.rattacher(sortie(), taille).map(|()| None),
+            None => lances
+                .and_then(|lances| Terminal::ouvrir(lances, taille, sortie(), changement(&app)))
+                .map(Some),
+        };
+        match ouvert {
+            Ok(ouvert) => {
+                terminaux.ouvert(&nom, ouvert);
+                Ok(())
+            }
+            Err(erreur) => {
+                terminaux.ouvert(&nom, None);
+                Err(refus_du_terminal(erreur))
+            }
+        }
+    };
+    // Ordre des verrous : `Terminaux` relâché avant `rafraichir`.
+    rafraichir(&app);
+    resultat
 }
 
-/// Programmes du terminal de la pièce : `claude` puis le shell, ou le shell seul. Capte le `PATH`
-/// du shell au premier appel, jusqu'à 5 s.
-fn lancements(racine: &Path, nom: &str) -> (Lancement, Option<Lancement>) {
-    let shell = terminal::shell();
-    let path = PATH_DU_SHELL
-        .get_or_init(|| terminal::capter_path(&shell, terminal::DELAI_DU_SHELL))
-        .clone();
+/// Relit l'atelier à chaque changement de vie d'un terminal.
+fn changement<R: Runtime>(app: &AppHandle<R>) -> terminal::Changement {
+    let app = app.clone();
+    Box::new(move || rafraichir(&app))
+}
+
+/// Programmes du terminal de la pièce : `claude` puis le shell, ou le shell seul ; attend le
+/// `PATH` du shell, jusqu'à 5 s.
+fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programmes {
+    let path = shell.path();
     let environnement = terminal::environnement(std::env::vars_os(), path.as_deref(), nom);
-    let dans_le_shell = Lancement {
-        programme: shell,
-        arguments: vec!["-i".into()],
+    let lancement = |programme, arguments| Lancement {
+        programme,
+        arguments,
         dossier: racine.to_path_buf(),
         environnement: environnement.clone(),
     };
-    match path.as_deref().and_then(|p| terminal::trouver(p, "claude")) {
-        Some(claude) => (
-            Lancement {
-                programme: claude,
-                arguments: terminal::arguments_de_claude(nom),
-                dossier: racine.to_path_buf(),
-                environnement,
-            },
-            Some(dans_le_shell),
-        ),
-        None => (dans_le_shell, None),
+    Programmes {
+        claude: ide::trouver(path.as_deref(), "claude")
+            .map(|claude| lancement(claude, terminal::arguments_de_claude(nom))),
+        shell: lancement(shell.programme.clone(), vec!["-i".into()]),
     }
 }
 
-/// Frappes de l'écran vers le terminal de la pièce.
-// shortcut: écriture sous le verrou, bloquante si le programme ne lit plus ; un fil écrivain par terminal avec la vie des terminaux.
+/// Frappes de l'écran vers le terminal de la pièce, écrites par son fil écrivain hors du verrou
+/// des terminaux.
 #[tauri::command]
 pub async fn terminal_ecrire(
     terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
     texte: String,
 ) -> Result<(), ErreurDeCommande> {
-    let terminaux = verrouiller(&terminaux);
-    let terminal = terminaux
-        .vivant(&nom)
-        .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
-    terminal
-        .ecrire(texte.as_bytes())
-        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))
+    let ecrivain = vivant(&verrouiller(&terminaux), &nom)?.ecrivain();
+    tauri::async_runtime::spawn_blocking(move || ecrivain.ecrire(texte.into_bytes()))
+        .await
+        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))?
+        .map_err(refus_du_terminal)
 }
 
 /// Taille de la zone du terminal, en cellules, propagée au programme.
@@ -431,13 +527,30 @@ pub async fn terminal_taille(
     colonnes: u16,
     lignes: u16,
 ) -> Result<(), ErreurDeCommande> {
-    let terminaux = verrouiller(&terminaux);
-    let terminal = terminaux
-        .vivant(&nom)
-        .ok_or_else(|| ErreurDeCommande::SansTerminal(nom.clone()))?;
-    terminal
+    vivant(&verrouiller(&terminaux), &nom)?
         .taille(colonnes, lignes)
-        .map_err(|erreur| ErreurDeCommande::Terminal(erreur.to_string()))
+        .map_err(refus_du_terminal)
+}
+
+/// Ferme le terminal de la pièce : SIGHUP, SIGTERM puis SIGKILL à son groupe, sans attendre.
+#[tauri::command]
+pub async fn terminal_fermer(
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+) -> Result<(), ErreurDeCommande> {
+    vivant(&verrouiller(&terminaux), &nom)?.fermer();
+    Ok(())
+}
+
+/// L'écran a affiché `octets` de la sortie du terminal : sa lecture reprend sous le seuil.
+#[tauri::command]
+pub async fn terminal_lu(
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+    octets: usize,
+) -> Result<(), ErreurDeCommande> {
+    vivant(&verrouiller(&terminaux), &nom)?.acquitter(octets);
+    Ok(())
 }
 
 /// Ouvre `out/` au protocole asset, lance la surveillance, prend l'instantané des sources
@@ -452,7 +565,15 @@ pub fn preparer<R: Runtime>(
         .allow_directory(racine.join("out"), true)?;
     let surveillance = Surveillance::demarrer(racine);
     let runs = Runs::new(racine, reglage.commande);
-    let atelier = photographier(racine, &runs.file(), false);
+    let terminaux = Terminaux::new(reglage.verrou.as_deref().map_or_else(
+        || {
+            Err(Indisponible::VerrouImpossible(
+                "dossier de configuration introuvable".to_owned(),
+            ))
+        },
+        terminal::prendre_l_instance,
+    ));
+    let atelier = photographier(racine, &runs.file(), false, &terminaux.etat());
     app.manage(Mutex::new(runs));
     app.manage(Mutex::new(Ecran {
         racine: racine.to_path_buf(),
@@ -465,7 +586,17 @@ pub fn preparer<R: Runtime>(
         journal: reglage.journal,
     });
     app.manage(FichierDePreferences(Mutex::new(reglage.preferences)));
-    app.manage(Mutex::new(Terminaux::default()));
+    app.manage(Mutex::new(terminaux));
+    app.manage(ShellDeLUtilisateur {
+        programme: reglage.shell,
+        path: Mutex::new(None),
+    });
+    let pour_capter = app.clone();
+    std::thread::Builder::new()
+        .name("path-du-shell".to_owned())
+        .spawn(move || {
+            pour_capter.state::<ShellDeLUtilisateur>().path();
+        })?;
     let veille = surveillance
         .inspect_err(|erreur| {
             eprintln!("ide : surveillance impossible, relecture toutes les 2 s : {erreur}")
@@ -491,14 +622,24 @@ pub fn preparer<R: Runtime>(
     Ok(())
 }
 
-/// À la fermeture de l'appli : ses runs s'arrêtent, chacun noté au journal.
+/// À la fermeture de l'appli : ses terminaux et ses runs s'arrêtent, chaque run noté au journal ;
+/// rend la main une fois les terminaux finis, 3 s au plus.
 pub fn fermer<R: Runtime>(app: &AppHandle<R>) {
-    let (Some(runs), Some(pilote)) = (app.try_state::<Mutex<Runs>>(), app.try_state::<Pilote>())
-    else {
-        return;
-    };
-    let fins = verrouiller(&runs).fermer();
-    pilote.noter(&fins);
+    let terminaux = app.try_state::<Mutex<Terminaux>>();
+    if let Some(terminaux) = &terminaux {
+        verrouiller(terminaux).fermer();
+    }
+    if let (Some(runs), Some(pilote)) = (app.try_state::<Mutex<Runs>>(), app.try_state::<Pilote>())
+    {
+        let fins = verrouiller(&runs).fermer();
+        pilote.noter(&fins);
+    }
+    if let Some(terminaux) = &terminaux {
+        let fin = Instant::now() + FIN_DES_TERMINAUX;
+        while !verrouiller(terminaux).tous_finis() && Instant::now() < fin {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 /// Fait avancer les runs à chaque réveil et à chaque échéance ; note les runs terminés et relit
@@ -604,9 +745,10 @@ fn veiller<R: Runtime>(
 pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
     let etat = app.state::<Mutex<Ecran>>();
     let mut ecran = verrouiller(&etat);
-    // Ordre des verrous : `Ecran`, puis `Runs`.
+    // Ordre des verrous : `Ecran`, puis `Runs`, puis `Terminaux`.
     let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
-    let nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some());
+    let terminaux = verrouiller(&app.state::<Mutex<Terminaux>>()).etat();
+    let nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some(), &terminaux);
     if nouveau == ecran.atelier {
         return;
     }
@@ -641,9 +783,39 @@ mod tests {
         racine
     }
 
+    /// Écrit un script exécutable.
+    fn script(chemin: &Path, corps: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+        fs::write(chemin, format!("#!/bin/sh\n{corps}\n")).unwrap();
+        fs::set_permissions(chemin, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Faux shell du dépôt jetable : interrogé (`-i -c`), il imprime entre les marques un `PATH`
+    /// où se trouve le faux `claude` ; lancé (`-i`), il annonce son PID puis renvoie ses frappes.
+    /// Faux `claude` : note son PID dans `lances`, annonce ses arguments, puis exécute `corps`.
+    fn faux_programmes(racine: &Path, claude: &str) {
+        let marque = "--irwr-path--";
+        script(
+            &racine.join("faux-shell"),
+            &format!(
+                "if [ \"$2\" = -c ]; then printf '%s\\n' {marque} '{}:/usr/bin:/bin' {marque}; exit 0; fi\necho \"shell $$\"; exec cat",
+                racine.join("bin").display()
+            ),
+        );
+        script(
+            &racine.join("bin/claude"),
+            &format!(
+                "echo $$ >> '{}'\necho \"claude $$ $*\"\n{claude}",
+                racine.join("lances").display()
+            ),
+        );
+    }
+
     /// Réglage des tests : un `generer` introuvable, aucun journal, les préférences dans le dépôt
-    /// jetable ; rien ne se lance vraiment.
+    /// jetable, les faux shell et `claude` ; rien d'autre ne se lance vraiment.
     fn reglage(racine: &Path) -> Reglage {
+        faux_programmes(racine, "exec cat");
         Reglage {
             commande: Commande {
                 programme: racine.join("nulle-part/uv"),
@@ -652,6 +824,8 @@ mod tests {
             journal: None,
             preferences: Some(racine.join("config/preferences.json")),
             chercher_bambu: Box::new(|| None),
+            shell: racine.join("faux-shell"),
+            verrou: Some(racine.join("verrou/terminaux.lock")),
         }
     }
 
@@ -671,7 +845,12 @@ mod tests {
             racine.join("out/exemple.json"),
         )
         .unwrap();
-        let atelier = photographier(&racine, &FileDesRuns::default(), false);
+        let atelier = photographier(
+            &racine,
+            &FileDesRuns::default(),
+            false,
+            &EtatDesTerminaux::default(),
+        );
         assert_eq!(
             etats(&atelier),
             [
@@ -687,7 +866,7 @@ mod tests {
             demandes: [("neuve".to_owned(), ide::runs::Demande::Lance)].into(),
             erreurs: [("neuve".to_owned(), "uv introuvable".to_owned())].into(),
         };
-        let atelier = photographier(&racine, &file, false);
+        let atelier = photographier(&racine, &file, false, &EtatDesTerminaux::default());
         assert_eq!(atelier.pieces[1].affichage.etat, EtatAffiche::EnCours);
         assert_eq!(
             atelier.pieces[1].lancement.as_deref(),
@@ -802,11 +981,12 @@ mod tests {
             let obtenu = generer(app.state(), app.state(), nom.to_owned()).unwrap_err();
             assert_eq!(obtenu.to_string(), refus);
             assert_eq!(serde_json::to_value(&obtenu).unwrap(), refus);
-            let obtenu = arreter(app.state(), app.state(), nom.to_owned()).unwrap_err();
+            let obtenu =
+                arreter(app.state(), app.state(), app.state(), nom.to_owned()).unwrap_err();
             assert_eq!(obtenu.to_string(), refus);
         }
         assert_eq!(
-            arreter(app.state(), app.state(), "exemple".to_owned()),
+            arreter(app.state(), app.state(), app.state(), "exemple".to_owned()),
             Err(ErreurDeCommande::Arret(RefusDArret::RienEnCours))
         );
         assert_eq!(
@@ -1264,8 +1444,13 @@ mod tests {
         fs::write(racine.join("pieces/exemple/piece.py"), SOURCE_DE_REFERENCE).unwrap();
         // Un rendu réussi, devenu périmé : son export reste ouvrable dans Bambu Studio.
         fs::copy(fixtures().join("ok.json"), racine.join("out/exemple.json")).unwrap();
-        let mut atelier =
-            serde_json::to_value(photographier(&racine, &FileDesRuns::default(), false)).unwrap();
+        let mut atelier = serde_json::to_value(photographier(
+            &racine,
+            &FileDesRuns::default(),
+            false,
+            &EtatDesTerminaux::default(),
+        ))
+        .unwrap();
         atelier["sortie"] = "/depot/out".into();
         let texte = serde_json::to_string_pretty(&atelier).unwrap() + "\n";
         comparer_a_la_reference(&fixtures().join("../atelier.json"), &texte);
@@ -1323,5 +1508,426 @@ mod tests {
                 "{fichier} ne correspond à aucun cas"
             );
         }
+    }
+
+    /// Un canal de terminal dont la sortie arrive au récepteur rendu.
+    fn canal() -> (Channel, Receiver<Vec<u8>>) {
+        let (envoi, reception) = mpsc::channel();
+        let canal = Channel::new(move |corps| {
+            if let InvokeResponseBody::Raw(octets) = corps {
+                let _ = envoi.send(octets);
+            }
+            Ok(())
+        });
+        (canal, reception)
+    }
+
+    fn ouvrir_terminal<R: Runtime>(
+        app: &AppHandle<R>,
+        nom: &str,
+        taille: (u16, u16),
+    ) -> (Result<(), ErreurDeCommande>, Receiver<Vec<u8>>) {
+        let (canal, reception) = canal();
+        let ouvert = tauri::async_runtime::block_on(terminal_ouvrir(
+            app.clone(),
+            app.state(),
+            app.state(),
+            nom.to_owned(),
+            canal,
+            taille.0,
+            taille.1,
+        ));
+        (ouvert, reception)
+    }
+
+    fn ecrire<R: Runtime>(
+        app: &AppHandle<R>,
+        nom: &str,
+        texte: &str,
+    ) -> Result<(), ErreurDeCommande> {
+        tauri::async_runtime::block_on(terminal_ecrire(
+            app.state(),
+            nom.to_owned(),
+            texte.to_owned(),
+        ))
+    }
+
+    /// La sortie reçue jusqu'à ce qu'elle contienne `attendu`, 5 s au plus.
+    fn lire_jusqu_a(reception: &Receiver<Vec<u8>>, attendu: &str) -> String {
+        let fin = Instant::now() + Duration::from_secs(5);
+        let mut lu = Vec::new();
+        while !String::from_utf8_lossy(&lu).contains(attendu) {
+            let reste = fin.saturating_duration_since(Instant::now());
+            let lot = reception.recv_timeout(reste).unwrap_or_else(|_| {
+                panic!(
+                    "« {attendu} » attendu, reçu {:?}",
+                    String::from_utf8_lossy(&lu)
+                )
+            });
+            lu.extend(lot);
+        }
+        String::from_utf8_lossy(&lu).into_owned()
+    }
+
+    fn attendre_que(condition: impl Fn() -> bool, quoi: &str) {
+        let fin = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < fin, "{quoi} : délai dépassé");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn lances(racine: &Path) -> usize {
+        fs::read_to_string(racine.join("lances")).map_or(0, |l| l.lines().count())
+    }
+
+    fn zone<R: Runtime>(app: &AppHandle<R>, nom: &str) -> ZoneDuTerminal {
+        rafraichir(app);
+        atelier(app.state())
+            .pieces
+            .into_iter()
+            .find(|p| p.nom == nom)
+            .unwrap()
+            .terminal
+    }
+
+    #[test]
+    fn le_terminal_lance_claude_sur_la_session_de_la_piece_et_rattache_sans_second_enfant() {
+        let racine = depot("terminal-ouvrir");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        let lu = lire_jusqu_a(&sortie, "claude ");
+        assert!(
+            lu.contains(&format!(
+                "--session-id {}",
+                terminal::uuid_de_session("exemple")
+            )),
+            "{lu}"
+        );
+        assert_eq!(
+            zone(app.handle(), "exemple").etat,
+            affichage::EtatDuTerminal::Claude
+        );
+        assert!(zone(app.handle(), "exemple").pastille);
+        assert!(!zone(app.handle(), "neuve").pastille);
+
+        // Page remplacée : la réouverture rattache le même claude au nouveau canal.
+        let (rouvert, nouvelle) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        rouvert.unwrap();
+        ecrire(app.handle(), "exemple", "bonjour\n").unwrap();
+        lire_jusqu_a(&nouvelle, "bonjour");
+        assert!(
+            !sortie
+                .try_iter()
+                .flatten()
+                .collect::<Vec<u8>>()
+                .windows(7)
+                .any(|m| m == b"bonjour"),
+            "l'ancien canal reçoit encore"
+        );
+        assert_eq!(lances(&racine), 1);
+
+        // Deux ouvertures en même temps : un seul enfant.
+        let handle = app.handle();
+        let (a, b) = std::thread::scope(|fil| {
+            let a = fil.spawn(|| ouvrir_terminal(handle, "neuve", (80, 24)).0);
+            let b = fil.spawn(|| ouvrir_terminal(handle, "neuve", (80, 24)).0);
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        a.unwrap();
+        b.unwrap();
+        attendre_que(|| lances(&racine) >= 2, "claude de neuve");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(lances(&racine), 2, "deux claude pour neuve");
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn les_commandes_du_terminal_refusent_un_terminal_ferme_un_nom_invalide_et_une_taille_nulle() {
+        let racine = depot("terminal-refus");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let refus = |r: Result<(), ErreurDeCommande>| r.unwrap_err().to_string();
+        assert_eq!(
+            refus(ecrire(app.handle(), "exemple", "x")),
+            "terminal fermé"
+        );
+        assert_eq!(
+            refus(ecrire(app.handle(), "../exemple", "x")),
+            "nom de pièce invalide : \"../exemple\""
+        );
+        let taille = |nom: &str, c, l| {
+            tauri::async_runtime::block_on(terminal_taille(app.state(), nom.to_owned(), c, l))
+        };
+        let fermer_ = |nom: &str| {
+            tauri::async_runtime::block_on(terminal_fermer(app.state(), nom.to_owned()))
+        };
+        let lu = |nom: &str| {
+            tauri::async_runtime::block_on(terminal_lu(app.state(), nom.to_owned(), 10))
+        };
+        assert_eq!(refus(taille("exemple", 80, 24)), "terminal fermé");
+        assert_eq!(refus(fermer_("exemple")), "terminal fermé");
+        assert_eq!(refus(lu("exemple")), "terminal fermé");
+        assert_eq!(
+            refus(ouvrir_terminal(app.handle(), "absente", (80, 24)).0),
+            "pièce inconnue : absente"
+        );
+        assert_eq!(
+            refus(ouvrir_terminal(app.handle(), "exemple", (80, 0)).0),
+            "terminal : taille nulle"
+        );
+        assert_eq!(lances(&racine), 0, "un claude lancé pour un refus");
+
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        lire_jusqu_a(&sortie, "claude ");
+        assert_eq!(refus(taille("exemple", 0, 24)), "terminal : taille nulle");
+        taille("exemple", 100, 30).unwrap();
+        lu("exemple").unwrap();
+        fermer_("exemple").unwrap();
+        attendre_que(
+            || zone(app.handle(), "exemple").etat == affichage::EtatDuTerminal::Aucun,
+            "fin du terminal",
+        );
+        assert_eq!(
+            refus(ecrire(app.handle(), "exemple", "x")),
+            "terminal fermé"
+        );
+        assert_eq!(refus(fermer_("exemple")), "terminal fermé");
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn un_second_exemplaire_n_ouvre_aucun_terminal() {
+        let racine = depot("terminal-second");
+        let premiere = tauri::test::mock_app();
+        preparer(premiere.handle(), &racine, reglage(&racine)).unwrap();
+        let seconde = tauri::test::mock_app();
+        preparer(seconde.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, _sortie) = ouvrir_terminal(seconde.handle(), "exemple", (80, 24));
+        assert_eq!(
+            ouvert.unwrap_err().to_string(),
+            "terminaux ouverts dans une autre fenêtre"
+        );
+        let attendue = ZoneDuTerminal {
+            etat: affichage::EtatDuTerminal::AutreFenetre,
+            message: Some("terminaux ouverts dans une autre fenêtre".to_owned()),
+            pastille: false,
+        };
+        assert_eq!(zone(seconde.handle(), "exemple"), attendue);
+        assert_eq!(
+            zone(premiere.handle(), "exemple").etat,
+            affichage::EtatDuTerminal::Aucun
+        );
+
+        let sans = tauri::test::mock_app();
+        preparer(
+            sans.handle(),
+            &racine,
+            Reglage {
+                verrou: None,
+                ..reglage(&racine)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ouvrir_terminal(sans.handle(), "exemple", (80, 24))
+                .0
+                .unwrap_err()
+                .to_string(),
+            "verrou des terminaux impossible : dossier de configuration introuvable"
+        );
+        assert_eq!(lances(&racine), 0);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn une_piece_disparue_garde_son_terminal_et_sa_ligne() {
+        let racine = depot("terminal-disparue");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "neuve", (80, 24));
+        ouvert.unwrap();
+        lire_jusqu_a(&sortie, "claude ");
+        fs::remove_dir_all(racine.join("pieces/neuve")).unwrap();
+        rafraichir(app.handle());
+        let lignes = atelier(app.state()).pieces;
+        assert_eq!(
+            lignes.iter().map(|p| p.nom.as_str()).collect::<Vec<_>>(),
+            ["exemple", "neuve"]
+        );
+        let ligne = serde_json::to_value(&lignes[1]).unwrap();
+        assert_eq!(ligne["disparue"], true);
+        assert_eq!(ligne["filiere"], serde_json::Value::Null);
+        assert_eq!(ligne["cotes"], serde_json::Value::Null);
+        assert_eq!(ligne["export"], serde_json::Value::Null);
+        assert_eq!(
+            ligne["terminal"],
+            serde_json::json!({"etat": "claude", "message": "pièce disparue", "pastille": true})
+        );
+        // Écrire et fermer se valident sur le terminal vivant ; la pièce n'est jamais notée.
+        ecrire(app.handle(), "neuve", "encore\n").unwrap();
+        lire_jusqu_a(&sortie, "encore");
+        let notee = Preferences {
+            derniere_piece: Some("neuve".to_owned()),
+            vues_depliees: false,
+        };
+        assert_eq!(
+            noter_preferences(app.state(), app.state(), notee)
+                .unwrap_err()
+                .to_string(),
+            "pièce inconnue : neuve"
+        );
+        assert_eq!(
+            ouvrir_terminal(app.handle(), "neuve", (80, 24)).0,
+            Ok(()),
+            "rattacher une pièce disparue"
+        );
+        tauri::async_runtime::block_on(terminal_fermer(app.state(), "neuve".to_owned())).unwrap();
+        attendre_que(
+            || {
+                rafraichir(app.handle());
+                atelier(app.state()).pieces.len() == 1
+            },
+            "ligne retirée à la fin du terminal",
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn fermer_l_appli_arrete_ses_terminaux() {
+        let racine = depot("terminal-fermeture");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        let lu = lire_jusqu_a(&sortie, "claude ");
+        let pid: i32 = lu.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let debut = Instant::now();
+        fermer(app.handle());
+        assert!(
+            debut.elapsed() < FIN_DES_TERMINAUX,
+            "fermer attend au-delà de son délai"
+        );
+        assert!(verrouiller(&app.state::<Mutex<Terminaux>>()).tous_finis());
+        assert!(
+            !Path::new(&format!("/proc/{pid}")).exists(),
+            "claude {pid} survit à la fermeture"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn arreter_refuse_le_groupe_du_chef_d_un_terminal_vivant() {
+        let racine = depot("terminal-arreter");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        lire_jusqu_a(&sortie, "claude ");
+        let chef = verrouiller(&app.state::<Mutex<Terminaux>>()).groupes()[0];
+        // Un état « en cours » qui porte le groupe de claude, verrou tenu.
+        let mut etat: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixtures().join("en_cours.json")).unwrap()).unwrap();
+        etat["groupe"] = chef.into();
+        fs::write(racine.join("out/exemple.json"), etat.to_string()).unwrap();
+        fs::write(racine.join("out/exemple.lock"), "").unwrap();
+        let verrou = fs::File::open(racine.join("out/exemple.lock")).unwrap();
+        verrou.lock().unwrap();
+        assert_eq!(
+            arreter(app.state(), app.state(), app.state(), "exemple".to_owned()),
+            Err(ErreurDeCommande::Arret(RefusDArret::GroupeInterdit(
+                i64::from(chef)
+            )))
+        );
+        assert!(
+            Path::new(&format!("/proc/{chef}")).exists(),
+            "claude signalé"
+        );
+        drop(verrou);
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn les_transitions_pendant_des_rafraichissements_en_boucle_ne_bloquent_pas() {
+        let racine = depot("terminal-transitions");
+        let app = tauri::test::mock_app();
+        let reglage = reglage(&racine);
+        // claude sort tout de suite, le shell aussi : deux transitions par ouverture.
+        faux_programmes(&racine, "exit 0");
+        script(
+            &racine.join("faux-shell"),
+            &format!(
+                "if [ \"$2\" = -c ]; then printf '%s\\n' --irwr-path-- '{}:/usr/bin:/bin' --irwr-path--; exit 0; fi\nexit 0",
+                racine.join("bin").display()
+            ),
+        );
+        preparer(app.handle(), &racine, reglage).unwrap();
+        let (fini, attente) = mpsc::channel();
+        let handle = app.handle();
+        let arret = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|fil| {
+            fil.spawn(|| {
+                while !arret.load(std::sync::atomic::Ordering::Relaxed) {
+                    rafraichir(handle);
+                }
+            });
+            fil.spawn(|| {
+                for _ in 0..10 {
+                    for nom in ["exemple", "neuve"] {
+                        let (ouvert, sortie) = ouvrir_terminal(handle, nom, (80, 24));
+                        ouvert.unwrap();
+                        let _ = sortie.iter().find(Vec::is_empty);
+                    }
+                }
+                let _ = fini.send(());
+            });
+            let fin = attente.recv_timeout(Duration::from_secs(30));
+            arret.store(true, std::sync::atomic::Ordering::Relaxed);
+            fin.expect("blocage entre les transitions et les rafraîchissements");
+        });
+        assert_eq!(lances(&racine), 20);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn la_capture_du_path_ratee_se_retente_et_rend_claude_introuvable() {
+        let racine = depot("terminal-capture");
+        faux_programmes(&racine, "exec cat");
+        let essai = racine.join("essai");
+        // Muet la première fois (aucune marque), puis le PATH du faux claude.
+        script(
+            &racine.join("shell-muet"),
+            &format!(
+                "if [ ! -e '{e}' ]; then : > '{e}'; echo bruit; exit 0; fi\nprintf '%s\\n' --irwr-path-- '{}' --irwr-path--",
+                racine.join("bin").display(),
+                e = essai.display()
+            ),
+        );
+        let shell = ShellDeLUtilisateur {
+            programme: racine.join("shell-muet"),
+            path: Mutex::new(None),
+        };
+        let sans = programmes(&racine, "exemple", &shell);
+        assert_eq!(sans.claude, None, "claude trouvé sans PATH capté");
+        assert_eq!(sans.shell.programme, racine.join("shell-muet"));
+        let avec = programmes(&racine, "exemple", &shell);
+        let claude = avec.claude.expect("PATH non recapté");
+        assert_eq!(
+            claude.programme,
+            racine.canonicalize().unwrap().join("bin/claude")
+        );
+        assert_eq!(claude.dossier, racine);
+        assert!(
+            claude
+                .environnement
+                .iter()
+                .any(|(k, v)| k == "IRWR_PIECE" && v == "exemple")
+        );
+        fs::remove_dir_all(racine).unwrap();
     }
 }

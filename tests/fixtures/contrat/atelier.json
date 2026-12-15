@@ -194,10 +194,16 @@
         "empreinte": "526d4a6bcb0b30c3e4510f7ff2cadc346a589b63fafcdce49e9e4fe488ca508d",
         "fichier": "piece.py"
       },
+      "disparue": false,
       "export": "exemple/exemple.step",
       "filiere": "build123d",
       "lancement": null,
-      "nom": "exemple"
+      "nom": "exemple",
+      "terminal": {
+        "etat": "aucun",
+        "message": null,
+        "pastille": false
+      }
     },
     {
       "affichage": {
@@ -231,10 +237,16 @@
         "empreinte": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "fichier": "scene.py"
       },
+      "disparue": false,
       "export": null,
       "filiere": "blender",
       "lancement": null,
-      "nom": "neuve"
+      "nom": "neuve",
+      "terminal": {
+        "etat": "aucun",
+        "message": null,
+        "pastille": false
+      }
     }
   ],
   "sortie": "/depot/out"

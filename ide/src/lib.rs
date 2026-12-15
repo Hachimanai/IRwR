@@ -11,7 +11,9 @@ pub mod surveillance;
 pub mod terminal;
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -47,6 +49,17 @@ pub fn racine_du_depot(depart: &Path) -> Option<PathBuf> {
             dossier.join("pieces").is_dir() && dossier.join("atelier/generer.py").is_file()
         })
         .map(Path::to_path_buf)
+}
+
+/// Premier fichier exécutable `nom` des seuls dossiers absolus de `path`.
+pub fn trouver(path: Option<&OsStr>, nom: &str) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dossier| dossier.is_absolute())
+        .map(|dossier| dossier.join(nom))
+        .find(|chemin| {
+            std::fs::metadata(chemin)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
 }
 
 #[cfg(test)]

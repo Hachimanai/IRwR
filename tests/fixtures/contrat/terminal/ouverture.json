@@ -1,0 +1,13 @@
+{
+  "cas": "ouverture",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Ouverture"
+  },
+  "terminal": {
+    "etat": "ouverture",
+    "message": null,
+    "pastille": false
+  }
+}

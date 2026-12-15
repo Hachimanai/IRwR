@@ -1,5 +1,5 @@
 //! Colle Tauri : trouve le dépôt, ouvre la fenêtre, trace le chargement de l'écran et arrête
-//! les runs de l'appli à sa fermeture.
+//! les terminaux et les runs de l'appli à sa fermeture.
 
 mod commandes;
 
@@ -25,8 +25,8 @@ extern "C" fn sur_signal(signal: libc::c_int) {
     unsafe { libc::write(TUBE.load(Ordering::Relaxed), (&raw const octet).cast(), 1) };
 }
 
-/// Un signal de fermeture ferme l'appli comme sa fenêtre : ses runs s'arrêtent. Un gestionnaire,
-/// pas un masque : un run lancé hériterait du masque et n'entendrait plus SIGTERM.
+/// Un signal de fermeture ferme l'appli comme sa fenêtre : ses terminaux et ses runs s'arrêtent.
+/// Un gestionnaire, pas un masque : un run lancé hériterait du masque et n'entendrait plus SIGTERM.
 fn fermer_sur_signal(app: AppHandle) {
     let mut tube = [0; 2];
     // SAFETY : `tube` a la place des deux descripteurs ; fermés à l'exec d'un run.
@@ -94,7 +94,9 @@ fn main() {
             commandes::tracer_ecran,
             commandes::terminal_ouvrir,
             commandes::terminal_ecrire,
-            commandes::terminal_taille
+            commandes::terminal_taille,
+            commandes::terminal_fermer,
+            commandes::terminal_lu
         ])
         .setup(move |app| {
             let reglage = commandes::Reglage {
@@ -112,6 +114,12 @@ fn main() {
                 chercher_bambu: Box::new(|| {
                     ide::bambu::trouver(std::env::var_os("PATH").as_deref())
                 }),
+                shell: ide::terminal::shell(),
+                verrou: app
+                    .path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|dossier| dossier.join("terminaux.lock")),
             };
             Ok(commandes::preparer(app.handle(), &racine, reglage)?)
         })
