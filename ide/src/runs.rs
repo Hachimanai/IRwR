@@ -284,7 +284,7 @@ pub fn groupe_a_signaler(
 
 /// Envoie `signal` au groupe, jamais à 0 ni à 1 (l'appli ou tout le système). Le groupe d'un run
 /// de l'appli : le PID de son chef, non récolté.
-fn signaler(groupe: i32, signal: i32) {
+pub(crate) fn signaler(groupe: i32, signal: i32) {
     if groupe <= 1 {
         return;
     }
@@ -300,7 +300,7 @@ fn signaler(groupe: i32, signal: i32) {
 
 /// Vrai quand le chef du run est sorti, sans le récolter : tant qu'il ne l'est pas, son numéro
 /// de groupe ne peut pas être repris par un autre processus.
-fn chef_sorti(enfant: &Child) -> bool {
+pub(crate) fn chef_sorti(enfant: &Child) -> bool {
     // SAFETY : siginfo_t est une structure C sans invariant ; tout à zéro est une valeur valide.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY : `info` est une structure valide à remplir ; WNOWAIT laisse l'enfant à récolter.

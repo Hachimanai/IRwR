@@ -1,6 +1,7 @@
 //! Terminal d'une pièce : un pseudo-terminal dont le maître reste dans l'appli, `claude` lancé
 //! dans sa propre session, puis le shell quand il se termine ; la sortie part par lots.
 
+use crate::runs::{chef_sorti, signaler};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -23,6 +24,12 @@ const LOT: Duration = Duration::from_millis(16);
 const LOT_MAXIMAL: usize = 1 << 20;
 /// Délai maximal de l'interrogation du shell.
 pub const DELAI_DU_SHELL: Duration = Duration::from_secs(5);
+/// Fermeture : délai entre SIGTERM et SIGKILL.
+const ESCALADE: Duration = Duration::from_secs(2);
+/// Au-delà, une frappe que le programme ne lit pas est refusée.
+const DELAI_D_ECRITURE: Duration = Duration::from_secs(1);
+/// Intervalle de la veille du programme du terminal.
+const PAS: Duration = Duration::from_millis(20);
 /// Bornes du `PATH` dans la sortie du shell interrogé.
 const MARQUE: &str = "--irwr-path--";
 
@@ -51,9 +58,11 @@ impl Terminaux {
 }
 
 pub struct Terminal {
-    maitre: File,
+    /// Fermé à la fin du dernier programme.
+    maitre: Arc<Mutex<Option<File>>>,
     sortie: Arc<Mutex<Sortie>>,
     fini: Arc<AtomicBool>,
+    fermeture: Arc<AtomicBool>,
 }
 
 impl Terminal {
@@ -75,27 +84,47 @@ impl Terminal {
         };
         let sortie = Arc::new(Mutex::new(sortie));
         let fini = Arc::new(AtomicBool::new(false));
+        let fermeture = Arc::new(AtomicBool::new(false));
+        let (arret, signal_d_arret) = tube()?;
         let lecteur = maitre.try_clone()?;
         let pour_lire = Arc::clone(&sortie);
-        std::thread::Builder::new()
+        let lecture = std::thread::Builder::new()
             .name("terminal-lecture".to_owned())
-            .spawn(move || lire(lecteur, &pour_lire))?;
-        let pour_veiller = Arc::clone(&fini);
-        let pour_finir = Arc::clone(&sortie);
+            .spawn(move || lire(lecteur, &arret, &pour_lire))?;
+        let maitre = Arc::new(Mutex::new(Some(maitre)));
+        let pour_fermer = Arc::clone(&maitre);
+        let pour_veiller = Arc::clone(&fermeture);
+        let pour_finir = Arc::clone(&fini);
+        let pour_le_lot_vide = Arc::clone(&sortie);
         std::thread::Builder::new()
             .name("terminal-vie".to_owned())
             .spawn(move || {
                 veiller(enfant, ensuite, &esclave, &pour_veiller);
+                // Une tâche d'une autre session qui tient l'esclave ne garde ni le pty ni la lecture.
                 drop(esclave);
-                // Laisse passer le dernier lot de la lecture avant de marquer la fin.
-                std::thread::sleep(Duration::from_millis(100));
-                (pour_finir.lock().unwrap_or_else(PoisonError::into_inner))(Vec::new());
+                pour_fermer
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                drop(signal_d_arret);
+                let _ = lecture.join();
+                pour_finir.store(true, Ordering::Relaxed);
+                (pour_le_lot_vide
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner))(Vec::new());
             })?;
         Ok(Terminal {
             maitre,
             sortie,
             fini,
+            fermeture,
         })
+    }
+
+    /// Ferme le terminal : SIGHUP puis SIGTERM au groupe du programme, SIGKILL après 2 s ; le
+    /// programme suivant ne part pas. Rend la main tout de suite.
+    pub fn fermer(&self) {
+        self.fermeture.store(true, Ordering::Relaxed);
     }
 
     /// Envoie la sortie à un nouvel écran (page rechargée) ; l'ancien ne reçoit plus rien.
@@ -108,14 +137,98 @@ impl Terminal {
         self.fini.load(Ordering::Relaxed)
     }
 
-    /// Frappes de l'écran, vers le programme du terminal.
+    /// Frappes de l'écran, vers le programme du terminal ; refusées si le programme ne les lit
+    /// pas en 1 s.
     pub fn ecrire(&self, octets: &[u8]) -> io::Result<()> {
-        (&self.maitre).write_all(octets)
+        let mut maitre = self.maitre()?;
+        let echeance = Instant::now() + DELAI_D_ECRITURE;
+        let mut reste = octets;
+        while !reste.is_empty() {
+            match maitre.write(reste) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(ecrits) => reste = &reste[ecrits..],
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    attendre_la_place(&maitre, echeance)?;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// Nouvelle taille, en cellules ; le programme reçoit SIGWINCH.
     pub fn taille(&self, colonnes: u16, lignes: u16) -> io::Result<()> {
-        poser_taille(&self.maitre, colonnes, lignes)
+        poser_taille(&self.maitre()?, colonnes, lignes)
+    }
+
+    /// Une copie du maître, prise sous le verrou : une écriture bloquée ne retient pas la fin.
+    fn maitre(&self) -> io::Result<File> {
+        self.maitre
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "terminal fini"))?
+            .try_clone()
+    }
+}
+
+/// Envoie `signal` au groupe du chef tant qu'il n'est pas sorti ; rend vrai si le signal part.
+/// Un chef sorti ou récolté ne fait rien signaler : son numéro de groupe a pu être repris.
+pub fn signaler_le_groupe(chef: &Child, signal: i32) -> bool {
+    if chef_sorti(chef) {
+        return false;
+    }
+    signaler(groupe(chef), signal);
+    true
+}
+
+fn groupe(chef: &Child) -> i32 {
+    i32::try_from(chef.id()).unwrap_or(0)
+}
+
+/// Tube dont la fermeture du côté écriture arrête la lecture.
+fn tube() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut bouts = [0; 2];
+    // SAFETY : pipe2 remplit les deux entiers de `bouts`, vérifiés par le retour.
+    if unsafe { libc::pipe2(bouts.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY : les deux descripteurs viennent d'être ouverts et n'appartiennent qu'ici.
+    Ok(unsafe {
+        (
+            OwnedFd::from_raw_fd(bouts[0]),
+            OwnedFd::from_raw_fd(bouts[1]),
+        )
+    })
+}
+
+/// Attend que le maître accepte une écriture, jusqu'à `echeance`.
+fn attendre_la_place(maitre: &File, echeance: Instant) -> io::Result<()> {
+    let reste = echeance
+        .saturating_duration_since(Instant::now())
+        .as_millis();
+    let mut attendu = libc::pollfd {
+        fd: maitre.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY : `attendu` est un pollfd valide sur le maître ouvert.
+    match unsafe {
+        libc::poll(
+            &raw mut attendu,
+            1,
+            i32::try_from(reste).unwrap_or(i32::MAX),
+        )
+    } {
+        0 => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "le programme ne lit pas ses frappes",
+        )),
+        n if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted => {
+            Err(io::Error::last_os_error())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -137,7 +250,8 @@ fn poser_taille(maitre: &File, colonnes: u16, lignes: u16) -> io::Result<()> {
     Ok(())
 }
 
-/// Maître et esclave d'un pseudo-terminal neuf, tous deux fermés à l'exec d'un autre enfant.
+/// Maître non bloquant et esclave d'un pseudo-terminal neuf, tous deux fermés à l'exec d'un
+/// autre enfant.
 fn ouvrir_pty() -> io::Result<(File, OwnedFd)> {
     // SAFETY : posix_openpt ne touche aucune mémoire ; le descripteur rendu est vérifié.
     let brut = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
@@ -146,6 +260,17 @@ fn ouvrir_pty() -> io::Result<(File, OwnedFd)> {
     }
     // SAFETY : `brut` vient d'être ouvert et n'appartient qu'ici.
     let maitre = unsafe { File::from_raw_fd(brut) };
+    // SAFETY : fcntl lit puis pose les drapeaux du maître ouvert.
+    if unsafe {
+        libc::fcntl(
+            brut,
+            libc::F_SETFL,
+            libc::fcntl(brut, libc::F_GETFL) | libc::O_NONBLOCK,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
     let mut nom = [0u8; 128];
     // SAFETY : grantpt, unlockpt et ptsname_r lisent le maître ouvert ; `nom` a la place annoncée.
     let pret = unsafe {
@@ -201,49 +326,49 @@ fn lancer(lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
     commande.spawn()
 }
 
-/// Attend la sortie du chef sans le récolter, tue son groupe, puis le récolte : le numéro de
-/// groupe ne peut pas être repris entre-temps. Lance ensuite `ensuite` sur le même esclave.
-fn veiller(mut enfant: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, fini: &AtomicBool) {
+/// Seul à signaler et à récolter le chef : à sa sortie, tue son groupe puis le récolte, et lance
+/// `ensuite` sur le même esclave, sauf fermeture. Fermeture : SIGHUP et SIGTERM, SIGKILL à 2 s.
+fn veiller(mut chef: Child, ensuite: Option<Lancement>, esclave: &OwnedFd, fermeture: &AtomicBool) {
     let mut suivant = ensuite;
+    let mut sigkill: Option<Instant> = None;
     loop {
-        attendre_sans_recolter(&enfant);
-        let groupe = i32::try_from(enfant.id()).unwrap_or(0);
-        if groupe > 1 {
-            // SAFETY : killpg ne touche aucune mémoire ; le chef non récolté tient le groupe.
-            unsafe { libc::killpg(groupe, libc::SIGKILL) };
+        if chef_sorti(&chef) {
+            // Le groupe se vide avant que son numéro se libère.
+            signaler(groupe(&chef), libc::SIGKILL);
+            let _ = chef.wait();
+            sigkill = None;
+            let lance = suivant
+                .take()
+                .filter(|_| !fermeture.load(Ordering::Relaxed))
+                .map(|lancement| lancer(&lancement, esclave));
+            match lance {
+                Some(Ok(nouveau)) => chef = nouveau,
+                _ => return,
+            }
+            continue;
         }
-        let _ = enfant.wait();
-        match suivant.take().map(|lancement| lancer(&lancement, esclave)) {
-            Some(Ok(nouvel)) => enfant = nouvel,
-            _ => break,
+        if fermeture.load(Ordering::Relaxed) {
+            match sigkill {
+                None => {
+                    signaler_le_groupe(&chef, libc::SIGHUP);
+                    signaler_le_groupe(&chef, libc::SIGTERM);
+                    sigkill = Some(Instant::now() + ESCALADE);
+                }
+                Some(echeance) if Instant::now() >= echeance => {
+                    signaler_le_groupe(&chef, libc::SIGKILL);
+                }
+                Some(_) => {}
+            }
         }
-    }
-    fini.store(true, Ordering::Relaxed);
-}
-
-fn attendre_sans_recolter(enfant: &Child) {
-    loop {
-        // SAFETY : siginfo_t est une structure C sans invariant ; tout à zéro est valide.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY : `info` est une structure valide à remplir ; WNOWAIT laisse l'enfant à récolter.
-        let retour = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                enfant.id(),
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        if retour == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return;
-        }
+        std::thread::sleep(PAS);
     }
 }
 
 /// Lit le maître et envoie la sortie par lots de 16 ms au plus, jusqu'à ce que plus personne ne
-/// tienne l'esclave.
-fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
+/// tienne l'esclave ou que `arret` se ferme ; il rend alors ce qui reste à lire, 1 Mio au plus.
+fn lire(mut maitre: File, arret: &OwnedFd, sortie: &Mutex<Sortie>) {
     let mut lot = Vec::new();
+    let mut apres_l_arret = 0;
     let mut bloc = vec![0u8; 65536];
     let mut echeance: Option<Instant> = None;
     let envoyer = |lot: &mut Vec<u8>| {
@@ -256,26 +381,38 @@ fn lire(mut maitre: File, sortie: &Mutex<Sortie>) {
             let reste = fin.saturating_duration_since(Instant::now()).as_micros();
             i32::try_from(reste.div_ceil(1000)).unwrap_or(i32::MAX)
         });
-        let mut attendu = libc::pollfd {
-            fd: maitre.as_raw_fd(),
+        let mut attendus = [maitre.as_raw_fd(), arret.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
             events: libc::POLLIN,
             revents: 0,
-        };
-        // SAFETY : `attendu` est un pollfd valide sur le maître ouvert.
-        let pret = unsafe { libc::poll(&raw mut attendu, 1, attente) };
+        });
+        // SAFETY : `attendus` porte deux pollfd valides sur des descripteurs ouverts.
+        let pret = unsafe { libc::poll(attendus.as_mut_ptr(), 2, attente) };
         if pret < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
             break;
         }
-        if pret > 0 {
+        let lisible = pret > 0 && attendus[0].revents != 0;
+        let arrete = pret > 0 && attendus[1].revents != 0;
+        if lisible {
             match maitre.read(&mut bloc) {
                 Ok(0) => break,
                 Ok(lus) => {
                     lot.extend_from_slice(&bloc[..lus]);
                     echeance.get_or_insert_with(|| Instant::now() + LOT);
+                    if arrete {
+                        apres_l_arret += lus;
+                    }
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) => {}
                 Err(_) => break,
             }
+        }
+        if arrete && (!lisible || apres_l_arret >= LOT_MAXIMAL) {
+            break;
         }
         if echeance.is_some_and(|fin| Instant::now() >= fin) || lot.len() >= LOT_MAXIMAL {
             envoyer(&mut lot);
@@ -408,10 +545,8 @@ pub fn capter_path(shell: &Path, delai: Duration) -> Option<OsString> {
         }
     });
     let path = reception.recv_timeout(delai).ok();
-    if let Ok(groupe) = i32::try_from(enfant.id()) {
-        // SAFETY : killpg ne touche aucune mémoire ; le chef non récolté tient le groupe.
-        unsafe { libc::killpg(groupe, libc::SIGKILL) };
-    }
+    // Le chef non récolté tient le groupe.
+    signaler(groupe(&enfant), libc::SIGKILL);
     let _ = enfant.wait();
     path.map(|path| path_reel(&path))
 }

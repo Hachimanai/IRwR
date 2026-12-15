@@ -2,12 +2,13 @@
 //! capture du `PATH`.
 
 use ide::terminal::{
-    Lancement, Terminal, arguments_de_claude, capter_path, environnement, extraire_path, trouver,
-    uuid_de_session,
+    Lancement, Terminal, arguments_de_claude, capter_path, environnement, extraire_path,
+    signaler_le_groupe, trouver, uuid_de_session,
 };
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -358,5 +359,231 @@ fn claude_se_cherche_executable_dans_les_dossiers_absolus() {
         std::env::join_paths(["relatif".into(), dossier.join("a"), dossier.join("b")]).unwrap();
     assert_eq!(trouver(&path, "claude"), Some(dossier.join("b/claude")));
     assert_eq!(trouver(OsStr::new("/nulle-part"), "claude"), None);
+    fs::remove_dir_all(dossier).unwrap();
+}
+
+/// `(état, groupe)` lus dans `/proc/<pid>/stat`.
+fn statut(pid: i32) -> Option<(char, i32)> {
+    let texte = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut champs = texte.rsplit_once(')')?.1.split_whitespace();
+    let etat = champs.next()?.chars().next()?;
+    let groupe = champs.nth(1)?.parse().ok()?;
+    Some((etat, groupe))
+}
+
+/// Un zombie compte comme mort.
+fn vivant(pid: i32) -> bool {
+    statut(pid).is_some_and(|(etat, _)| etat != 'Z')
+}
+
+/// Processus vivants du groupe, lus dans `/proc`.
+fn membres(groupe: i32) -> Vec<i32> {
+    fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|entree| entree.file_name().to_str()?.parse().ok())
+        .filter(|pid| statut(*pid).is_some_and(|(etat, g)| g == groupe && etat != 'Z'))
+        .collect()
+}
+
+/// Le nombre écrit après `cle` dans la sortie.
+fn nombre(lu: &str, cle: &str) -> i32 {
+    lu.split(cle)
+        .nth(1)
+        .and_then(|reste| reste.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("« {cle} » absent de {lu:?}"))
+}
+
+/// Le chemin `/dev/pts/N` écrit par `tty` dans la sortie.
+fn pts(lu: &str) -> String {
+    let debut = lu
+        .find("/dev/pts/")
+        .expect("aucun /dev/pts/ dans la sortie");
+    lu[debut..].split_whitespace().next().unwrap().to_owned()
+}
+
+/// La sortie reçue jusqu'au lot vide de la fin, `delai` au plus ; `None` sans fin.
+fn jusqu_a_la_fin(reception: &Receiver<Vec<u8>>, delai: Duration) -> Option<String> {
+    let fin = Instant::now() + delai;
+    let mut lu = Vec::new();
+    loop {
+        let reste = fin.saturating_duration_since(Instant::now());
+        match reception.recv_timeout(reste) {
+            Ok(lot) if lot.is_empty() => return Some(String::from_utf8_lossy(&lu).into_owned()),
+            Ok(lot) => lu.extend(lot),
+            Err(_) => return None,
+        }
+    }
+}
+
+fn attendre_que(condition: impl Fn() -> bool, quoi: &str) {
+    let fin = Instant::now() + Duration::from_secs(5);
+    while !condition() {
+        assert!(Instant::now() < fin, "{quoi} : délai dépassé");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn fermer_a_ne_laisse_aucun_processus_de_a_et_b_vit() {
+    let (a, sortie_a) = ouvrir(
+        &lancement(
+            "/bin/sh",
+            &["-c", "echo pid $$; tty; sleep 30 & echo pret; wait"],
+        ),
+        None,
+    );
+    let lu_a = attendre(&sortie_a, "pret");
+    let groupe_a = nombre(&lu_a, "pid ");
+    let tty_a = pts(&lu_a);
+    let (b, sortie_b) = ouvrir(
+        &lancement("/bin/sh", &["-c", "echo pid $$; tty; echo pret; exec cat"]),
+        None,
+    );
+    let lu_b = attendre(&sortie_b, "pret");
+    let pid_b = nombre(&lu_b, "pid ");
+    let tty_b = pts(&lu_b);
+    assert_ne!(tty_a, tty_b);
+    assert!(
+        !membres(groupe_a).is_empty(),
+        "le groupe de A ne tourne pas"
+    );
+
+    a.fermer();
+    assert!(
+        jusqu_a_la_fin(&sortie_a, Duration::from_millis(2500)).is_some(),
+        "A ne finit pas en 2,5 s"
+    );
+    assert!(a.fini());
+    attendre_que(|| membres(groupe_a).is_empty(), "groupe de A vidé");
+
+    assert!(!b.fini(), "B fini avec A");
+    b.ecrire(b"vivant\n").unwrap();
+    attendre(&sortie_b, "vivant");
+    let fds: Vec<String> = fs::read_dir(format!("/proc/{pid_b}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|fd| fs::read_link(fd.path()).ok())
+        .map(|cible| cible.display().to_string())
+        .collect();
+    assert!(
+        fds.iter().all(|cible| !cible.contains("ptmx")),
+        "B tient un maître : {fds:?}"
+    );
+    assert!(
+        fds.iter()
+            .filter(|cible| cible.starts_with("/dev/pts/"))
+            .all(|cible| *cible == tty_b),
+        "B tient un autre esclave que le sien ({tty_b}) : {fds:?}"
+    );
+    b.fermer();
+}
+
+#[test]
+fn fermer_tue_en_moins_de_2_5_s_un_groupe_qui_ignore_hup_et_term() {
+    let script = "trap '' HUP TERM; sleep 30 & echo pid $$ petit $!; wait";
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
+    let lu = attendre(&sortie, "petit ");
+    let chef = nombre(&lu, "pid ");
+    let petit = nombre(&lu, "petit ");
+    let debut = Instant::now();
+    terminal.fermer();
+    assert!(
+        jusqu_a_la_fin(&sortie, Duration::from_secs(5)).is_some(),
+        "aucune fin"
+    );
+    let duree = debut.elapsed();
+    assert!(
+        duree >= Duration::from_millis(1900),
+        "fin avant le SIGKILL : {duree:?}"
+    );
+    assert!(
+        duree < Duration::from_millis(2500),
+        "fin en {duree:?}, 2,5 s au plus"
+    );
+    attendre_que(
+        || !vivant(chef) && !vivant(petit) && membres(chef).is_empty(),
+        "groupe vidé",
+    );
+}
+
+#[test]
+fn fermer_pendant_le_premier_programme_ne_lance_pas_le_suivant() {
+    let premier = lancement("/bin/sh", &["-c", "echo premier; sleep 30"]);
+    let ensuite = lancement("/bin/sh", &["-c", "echo ensuite"]);
+    let (terminal, sortie) = ouvrir(&premier, Some(ensuite));
+    let mut lu = attendre(&sortie, "premier");
+    terminal.fermer();
+    lu += &jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    assert!(!lu.contains("ensuite"), "le suivant est parti : {lu:?}");
+    assert!(terminal.fini());
+}
+
+#[test]
+fn un_groupe_dont_le_chef_est_recolte_n_est_jamais_signale() {
+    let mut recolte = Command::new("/bin/true").process_group(0).spawn().unwrap();
+    recolte.wait().unwrap();
+    assert!(!signaler_le_groupe(&recolte, libc::SIGKILL), "chef récolté");
+
+    let mut sorti = Command::new("/bin/true").process_group(0).spawn().unwrap();
+    let pid = i32::try_from(sorti.id()).unwrap();
+    attendre_que(|| !vivant(pid), "chef sorti");
+    assert!(
+        !signaler_le_groupe(&sorti, libc::SIGKILL),
+        "chef sorti, non récolté"
+    );
+    assert_eq!(sorti.wait().unwrap().code(), Some(0));
+
+    let mut vif = Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    assert!(signaler_le_groupe(&vif, libc::SIGKILL), "chef vivant");
+    assert_eq!(vif.wait().unwrap().signal(), Some(libc::SIGKILL));
+
+    // Fermer un terminal fini ne signale plus rien.
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", "echo seul"]), None);
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+    terminal.fermer();
+    assert!(terminal.fini());
+    assert!(
+        terminal.ecrire(b"x").is_err(),
+        "écriture dans un terminal fini"
+    );
+}
+
+#[test]
+fn une_tache_d_une_autre_session_ne_garde_ni_le_pty_ni_la_lecture() {
+    let dossier = dossier_jetable("pty-ferme");
+    let temoin = dossier.join("pid");
+    let eio = dossier.join("eio");
+    // La tâche écrit sur l'esclave jusqu'à l'erreur, qui ne vient qu'une fois le maître fermé partout.
+    let script = format!(
+        "setsid sh -c 'echo $$ > {0}; while printf .; do sleep 0.05; done; echo eio > {1}' & \
+         while [ ! -s {0} ]; do :; done; echo lance; sleep 0.3",
+        temoin.display(),
+        eio.display()
+    );
+    let (terminal, sortie) = ouvrir(&lancement("/bin/sh", &["-c", &script]), None);
+    attendre(&sortie, "lance");
+    let ecrit = std::thread::scope(|fil| {
+        // Une écriture que personne ne lit, en cours à la fin du chef.
+        let ecriture = fil.spawn(|| terminal.ecrire("x\n".repeat(400_000).as_bytes()));
+        assert!(
+            jusqu_a_la_fin(&sortie, Duration::from_secs(5)).is_some(),
+            "aucune fin tant que la tâche tient l'esclave"
+        );
+        ecriture.join().unwrap()
+    });
+    assert!(ecrit.is_err(), "une écriture non lue a abouti");
+    attendre_que(|| eio.exists(), "écriture de la tâche en erreur");
+    assert!(
+        sortie.recv_timeout(Duration::from_millis(300)).is_err(),
+        "un lot après la fin"
+    );
+    let pid = fs::read_to_string(&temoin).unwrap().trim().to_owned();
+    let _ = Command::new("kill").arg(&pid).output();
     fs::remove_dir_all(dossier).unwrap();
 }
