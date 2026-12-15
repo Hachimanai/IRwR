@@ -38,4 +38,20 @@
 **Priority:** P3
 **Depends on:** jalon 1 de l'IDE
 
+### Clic 3D vers le prompt du terminal
+
+**What:** Un clic sur la pièce dans la vue 3D colle dans le prompt du terminal de la pièce le point touché et l'orientation de la surface (« face +X, point (12.0, 4.5, 12.0) mm »), sans Entrée.
+
+**Why:** Montrer une face à Claude au lieu de la décrire en mots.
+
+**Pros:** Le geste le plus neuf du terminal par pièce ; son contrat est déjà écrit et relu.
+
+**Cons:** Une exception écrite à « l'appli ne calcule aucune géométrie » (lire un point et une normale du maillage) ; un délai de 300 ms sur chaque clic simple pour le distinguer du double-clic qui recadre.
+
+**Context:** Reporté à la revue CEO du 2026-12-14 (D1) : il ne sert que si l'essai du terminal intégré et l'étape 2 tiennent, et un usage réel de l'étape 2 dira quel texte coller (point, face, arête). Contrat complet dans la section « Clic 3D » de `docs/designs/terminal-par-piece.md` : geste, description tirée du STL, collage par `paste()` sans `\r` ni `\n`, cas sans terminal vivant, tests du banc. Point de départ : `ide/ui/vue3d.js` (`dblclick` → `recadrer`).
+
+**Effort:** S (humain M)
+**Priority:** P3
+**Depends on:** étape 2 du terminal par pièce, en usage réel
+
 ## Completed
