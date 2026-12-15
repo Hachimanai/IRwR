@@ -1,0 +1,14 @@
+[
+  {
+    "demande": 1,
+    "message": "Quitter l'atelier ? 2 terminaux tournent : ils s'arrêtent."
+  },
+  {
+    "demande": 1,
+    "message": "Quitter l'atelier ? 1 terminal tourne : il s'arrête."
+  },
+  {
+    "demande": 1,
+    "message": "Quitter l'atelier ?"
+  }
+]

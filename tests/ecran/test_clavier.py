@@ -1039,13 +1039,9 @@ def test_entree_pendant_l_ecriture_survit_a_une_liste_refaite(ecran: Ecran) -> N
 
 # -- Bandeau de fermeture de la fenêtre ----------------------------------------------------------
 
-# Textes formés par le cœur (`message_de_fermeture`, testé par cargo test) : l'écran les pose tels
+# Textes formés par le cœur, lus dans la sortie de référence de cargo test : l'écran les pose tels
 # quels.
-FERMETURES = [
-    "Quitter l'atelier ? 2 terminaux tournent : ils s'arrêtent.",
-    "Quitter l'atelier ? 1 terminal tourne : il s'arrête.",
-    "Quitter l'atelier ?",
-]
+FERMETURES = [demande["message"] for demande in banc.FERMETURES]
 
 
 def fermer_la_fenetre(ecran: Ecran, demande: int, message: str = FERMETURES[0]) -> None:
@@ -1110,3 +1106,31 @@ def test_annuler_et_quitter_au_clic(ecran: Ecran) -> None:
     fermer_la_fenetre(ecran, 2)
     page.get_by_role("button", name="Quitter").click()
     attendre_appels(ecran, "quitter", 1)
+
+
+def test_annuler_rend_le_focus_a_la_liste_si_son_element_a_disparu(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours", "gachette"))
+    page = ecran.page
+    page.get_by_role("button", name="Arrêter").focus()
+    fermer_la_fenetre(ecran, 1)
+    emettre(ecran, piece("ok", "gachette"))
+    expect(page.get_by_role("button", name="Arrêter")).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("alertdialog")).to_be_hidden()
+    expect(page.locator(".ligne-piece[data-nom='gachette']")).to_be_focused()
+
+
+def test_le_bandeau_se_fige_pendant_quitter_et_revient_sur_un_refus(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok"))
+    page = ecran.page
+    ecran.retenir("quitter")
+    fermer_la_fenetre(ecran, 1)
+    page.get_by_role("button", name="Quitter").click()
+    expect(page.get_by_role("button", name="Annuler")).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("alertdialog")).to_be_visible()
+    page.evaluate("() => { window.__BOUCHON__.refus = { quitter: 'refusé' }; }")
+    ecran.relacher()
+    expect(page.get_by_role("button", name="Quitter")).to_be_enabled()
+    expect(page.locator("#refus")).to_have_text("✗ Quitter : refusé")
+    assert ecran.appels("quitter") == [{}]

@@ -223,7 +223,7 @@ pub fn fermeture_montree(fermeture: State<'_, Fermeture>, demande: u64) {
 /// Quitter, depuis le bandeau : terminaux et runs arrêtés, puis l'appli sort.
 #[tauri::command]
 pub async fn quitter<R: Runtime>(app: AppHandle<R>) {
-    sortir(&app);
+    let _ = tauri::async_runtime::spawn_blocking(move || sortir(&app)).await;
 }
 
 fn sortir<R: Runtime>(app: &AppHandle<R>) {
@@ -1955,6 +1955,8 @@ mod tests {
         !Path::new(&format!("/proc/{pid}")).exists()
     }
 
+    /// Demandes de bandeau de référence, lues par le banc d'écran : écrites si elles manquent,
+    /// comparées sinon.
     #[test]
     fn le_bandeau_dit_combien_de_terminaux_s_arretent() {
         assert_eq!(message_de_fermeture(0), "Quitter l'atelier ?");
@@ -1966,6 +1968,15 @@ mod tests {
             message_de_fermeture(2),
             "Quitter l'atelier ? 2 terminaux tournent : ils s'arrêtent."
         );
+        let demandes: Vec<DemandeDeFermeture> = [2, 1, 0]
+            .into_iter()
+            .map(|vivants| DemandeDeFermeture {
+                demande: 1,
+                message: message_de_fermeture(vivants),
+            })
+            .collect();
+        let texte = serde_json::to_string_pretty(&demandes).unwrap() + "\n";
+        comparer_a_la_reference(&fixtures().join("../fermeture.json"), &texte);
     }
 
     #[test]

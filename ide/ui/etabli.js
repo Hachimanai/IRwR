@@ -257,7 +257,7 @@ function ouvrirTerminal(nom = ecran.choisie) {
       if (!ouvert()) return;
       t.lance = true;
       ajuster(nom, t);
-      if (ecran.choisie === nom) xterm.focus();
+      if (ecran.choisie === nom && $("fermeture").hidden) xterm.focus();
     },
     (erreur) => {
       fermerTerminal(nom, t);
@@ -922,11 +922,30 @@ function demanderFermeture({ demande, message }) {
   invoquer("fermeture_montree", { demande }).catch(refuser("fermeture"));
 }
 
+// Annule le bandeau ; le focus revient où il était, sinon sur la liste si l'élément a disparu.
 function annulerFermeture() {
   $("fermeture").hidden = true;
   const avant = ecran.focusAvantFermeture;
   ecran.focusAvantFermeture = null;
-  if (avant?.isConnected) avant.focus();
+  const choisie = [...$("liste").querySelectorAll(".ligne-piece")].find(
+    (bouton) => bouton.dataset.nom === ecran.choisie,
+  );
+  // Un élément caché ou retiré ne prend pas le focus : le suivant le reçoit.
+  for (const element of [avant, choisie]) {
+    element?.focus();
+    if (element && document.activeElement === element) return;
+  }
+}
+
+// Quitter : le cœur arrête terminaux et runs, puis ferme ; le bandeau ne répond plus d'ici là.
+function quitter() {
+  $("quitter").disabled = true;
+  $("annuler-fermeture").disabled = true;
+  invoquer("quitter").catch((erreur) => {
+    $("quitter").disabled = false;
+    $("annuler-fermeture").disabled = false;
+    refuser("Quitter")(erreur);
+  });
 }
 
 // Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus.
@@ -937,7 +956,7 @@ function clavier(evenement) {
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
   const { key, ctrlKey } = evenement;
   if (key === "Escape" && !$("fermeture").hidden) {
-    annulerFermeture();
+    if (!$("annuler-fermeture").disabled) annulerFermeture();
   } else if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
@@ -1008,7 +1027,7 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
-  $("quitter").addEventListener("click", () => invoquer("quitter").catch(refuser("Quitter")));
+  $("quitter").addEventListener("click", quitter);
   $("annuler-fermeture").addEventListener("click", annulerFermeture);
   $("ouvrir-terminal").addEventListener("click", () => ouvrirTerminal());
   new ResizeObserver(() => dessinerTerminal()).observe($("terminal"));

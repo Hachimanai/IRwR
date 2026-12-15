@@ -40,6 +40,8 @@ AFFICHAGES = {cas: reference["affichage"] for cas, reference in _lire("affichage
 PREFERENCES = _lire("preferences")
 ECRITURES = _lire("ecrire_cote")
 ENVELOPPE = json.loads((CONTRAT / "atelier.json").read_text(encoding="utf-8"))
+# Demandes de bandeau de fermeture (événement « fermeture ») pour 2, 1 et 0 terminaux vivants.
+FERMETURES = json.loads((CONTRAT / "fermeture.json").read_text(encoding="utf-8"))
 SORTIE = ENVELOPPE["sortie"]
 
 
