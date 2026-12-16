@@ -1344,6 +1344,7 @@ def test_le_bandeau_de_fermeture_reprend_echap_et_f6_au_terminal(ecran: Ecran) -
     page.keyboard.press("F6")
     expect(annuler).to_be_focused()
     saisie(ecran).focus()
+    page.keyboard.press("a")
     page.keyboard.press("Escape")
     expect(page.locator("#fermeture")).to_be_hidden()
     _rien_au_programme(ecran, 0)
