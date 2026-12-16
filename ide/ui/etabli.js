@@ -848,15 +848,22 @@ function quitter() {
 function clavier(evenement) {
   const cible = document.activeElement;
   const { key, ctrlKey } = evenement;
-  // Toutes les touches du terminal sont au programme qui y tourne, sauf F6.
-  if (cible?.closest(".ecran-terminal") && key !== "F6") return;
+  // Toutes les touches d'un terminal vivant sont au programme qui y tourne, sauf F6 ; bandeau de
+  // fermeture ouvert, elles reviennent à l'Établi.
+  if (cible?.closest(".ecran-terminal:not(.finie)") && $("fermeture").hidden && key !== "F6") return;
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
   if (key === "Escape" && !$("fermeture").hidden) {
     if (!$("annuler-fermeture").disabled) annulerFermeture();
   } else if (key === "F6") {
-    // F6 passe de la zone du terminal à la pièce affichée de la liste, et de partout ailleurs au terminal.
-    if (!$("fermeture").hidden) return;
-    if (cible?.closest("#terminal")) document.querySelector('.ligne-piece[aria-current="true"]')?.focus();
+    // F6 passe de la zone du terminal à la pièce affichée de la liste, et de partout ailleurs au
+    // terminal ; bandeau de fermeture ouvert, il y ramène. Tenue enfoncée, elle n'agit qu'une fois.
+    const bandeau = !$("fermeture").hidden;
+    if (evenement.repeat || (bandeau && $("annuler-fermeture").disabled)) {
+      evenement.preventDefault();
+      return;
+    }
+    if (bandeau) $("annuler-fermeture").focus();
+    else if (cible?.closest("#terminal")) document.querySelector('.ligne-piece[aria-current="true"]')?.focus();
     else allerAuTerminal();
   } else if ((key === "ArrowUp" || key === "ArrowDown") && cible?.id === "barre") {
     changerHauteur(key === "ArrowUp" ? 1 : -1);

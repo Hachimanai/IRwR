@@ -337,6 +337,12 @@ body {
   cursor: default;
 }
 
+/* La barre touche les bords de la fenêtre : focalisée, elle s'en écarte de son anneau. */
+.barre:focus-visible {
+  left: calc(var(--focus-epaisseur) + var(--focus-decalage));
+  right: calc(var(--focus-epaisseur) + var(--focus-decalage));
+}
+
 .tete-terminal {
   display: flex;
   align-items: center;

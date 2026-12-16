@@ -1147,11 +1147,15 @@ def test_la_barre_se_regle_au_clavier_ligne_a_ligne_dans_ses_bornes(ecran: Ecran
     barre = page.get_by_role("separator", name="hauteur du terminal")
     expect(barre).to_have_attribute("aria-valuemin", "6")
     expect(barre).to_have_attribute("aria-valuenow", "15")
+    expect(barre).to_have_attribute("aria-valuetext", "15 lignes")
     plafond = int(barre.get_attribute("aria-valuemax") or 0)
     assert plafond > 16
     barre.focus()
     page.keyboard.press("ArrowUp")
     expect(barre).to_have_attribute("aria-valuenow", "16")
+    # Focalisée, la barre s'écarte des bords de son anneau (2 px d'épaisseur, 2 px de décalage).
+    cadre = barre.bounding_box()
+    assert cadre and cadre["x"] >= 4 and cadre["x"] + cadre["width"] <= 1440 - 4, cadre
     attendre_appels(ecran, "terminal_taille", 1)
     assert ecran.appels("terminal_taille")[-1]["lignes"] == 16
     for _ in range(15):
@@ -1180,6 +1184,7 @@ def test_la_barre_est_grisee_avec_sa_raison_quand_le_repli_s_impose(ecran: Ecran
     expect(page.get_by_role("button", name="Déplier")).to_be_focused()
     expect(barre).to_be_attached()
     expect(barre).to_have_attribute("aria-disabled", "true")
+    expect(barre).to_have_attribute("aria-valuetext", "replié")
     expect(barre).to_have_accessible_description("replier la trace pour 6 lignes")
     avant = barre.get_attribute("aria-valuenow")
     tailles = len(ecran.appels("terminal_taille"))
@@ -1255,7 +1260,11 @@ def test_une_sortie_finie_ne_prend_ni_tabulation_ni_frappe(ecran: Ecran) -> None
     frappes = len(ecran.appels("terminal_ecrire"))
     page.locator('.ecran-terminal[data-nom="en_cours"] .xterm-screen').click()
     expect(saisie(ecran)).to_be_focused()
+    expect(saisie(ecran)).to_have_attribute("aria-readonly", "true")
     page.keyboard.press("a")
+    # Ses touches reviennent à l'Établi : Ctrl+Entrée génère, comme ailleurs.
+    page.keyboard.press("Control+Enter")
+    attendre_appels(ecran, "generer", 1)
     page.keyboard.press("Tab")
     expect(saisie(ecran)).not_to_be_focused()
     _rien_au_programme(ecran, frappes)
@@ -1273,6 +1282,7 @@ def test_la_zone_du_terminal_est_nommee_et_son_en_tete_annonce(ecran: Ecran) -> 
     assert titre.get_attribute("hidden") is None
     _dans_le_terminal(ecran)
     expect(titre).to_have_text("terminal · en_cours claude")
+    expect(page.get_by_role("textbox", name="saisie du terminal de en_cours")).to_be_focused()
     ligne_piece = page.locator('.ligne-piece[data-nom="en_cours"] .lecteur')
     expect(ligne_piece).to_have_text(re.compile(", terminal ouvert$"))
     terminal = TERMINAUX["claude_introuvable"]
@@ -1280,6 +1290,81 @@ def test_la_zone_du_terminal_est_nommee_et_son_en_tete_annonce(ecran: Ecran) -> 
     expect(titre).to_have_text(f"terminal · en_cours shell · {terminal['message']}")
     page.get_by_role("button", name="ok OK").click()
     expect(page.get_by_role("region", name="terminal de ok")).to_have_count(1)
+
+
+def test_a_la_plus_grande_hauteur_fleche_haut_garde_la_hauteur_choisie(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    barre = page.locator("#barre")
+    # Le terminal qui a le focus rétrécit sous ses 15 lignes : la barre est à son plafond.
+    page.set_viewport_size({"width": 1440, "height": 600})
+    page.wait_for_function("() => document.querySelector('.ecran-terminal').xterm.rows < 15")
+    assert barre.get_attribute("aria-valuenow") == barre.get_attribute("aria-valuemax")
+    barre.focus()
+    page.keyboard.press("ArrowUp")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(barre).to_have_attribute("aria-valuenow", "15")
+
+
+def test_f6_sans_rendu_webgl_va_a_l_en_tete_du_terminal(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    page.locator(".ecran-terminal").evaluate("e => e.classList.add('sans-rendu')")
+    _sur_la_liste(ecran)
+    page.keyboard.press("F6")
+    expect(page.get_by_role("button", name="Replier")).to_be_focused()
+
+
+def test_f6_tenue_n_agit_qu_une_fois(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    _sur_la_liste(ecran)
+    page.keyboard.press("F6")
+    expect(saisie(ecran)).to_be_focused()
+    page.evaluate(
+        """() => document.activeElement.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F6", repeat: true, bubbles: true, cancelable: true }))"""
+    )
+    expect(saisie(ecran)).to_be_focused()
+
+
+def test_le_bandeau_de_fermeture_reprend_echap_et_f6_au_terminal(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    fermer_la_fenetre(ecran, 1)
+    annuler = page.locator("#annuler-fermeture")
+    expect(annuler).to_be_focused()
+    # Revenu au terminal par Tab, F6 ramène au bandeau, Échap l'annule ; rien au programme.
+    saisie(ecran).focus()
+    page.keyboard.press("F6")
+    expect(annuler).to_be_focused()
+    saisie(ecran).focus()
+    page.keyboard.press("Escape")
+    expect(page.locator("#fermeture")).to_be_hidden()
+    _rien_au_programme(ecran, 0)
+
+
+def test_la_fin_du_terminal_d_une_piece_disparue_rend_le_focus_a_la_liste(ecran: Ecran) -> None:
+    champs = {"filiere": None, "cotes": None, "export": None, "disparue": True}
+    vieille = piece("ok", "vieille", terminal=TERMINAUX["piece_disparue"], **champs)
+    ouvrir(ecran, piece("ok"), vieille)
+    page = ecran.page
+    page.locator('.ligne-piece[data-nom="vieille"]').click()
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    page.wait_for_function(
+        "() => document.querySelector('.ecran-terminal[data-nom=\"vieille\"]:not(.cache)')"
+    )
+    page.locator('.ligne-piece[data-nom="vieille"]').focus()
+    page.keyboard.press("F6")
+    expect(saisie(ecran, "vieille")).to_be_focused()
+    emettre(ecran, piece("ok"), {**vieille, "terminal": TERMINAUX["aucun"]})
+    ecran.sortir("vieille", "")
+    expect(page.locator('.ligne-piece[aria-current="true"]')).to_be_focused()
 
 
 # -- Bandeau de fermeture de la fenêtre ----------------------------------------------------------

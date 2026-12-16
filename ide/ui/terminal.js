@@ -221,6 +221,7 @@ function disposer() {
   barre.setAttribute("aria-valuemin", String(LIGNES_MIN));
   barre.setAttribute("aria-valuemax", String(Math.max(LIGNES_MIN, possibles)));
   barre.setAttribute("aria-valuenow", String(rangs));
+  barre.setAttribute("aria-valuetext", plie ? "replié" : `${rangs} lignes`);
 
   $("confirmation").hidden = !confirme;
   for (const bouton of document.querySelectorAll(".confirmation-terminal")) bouton.hidden = !confirme;
@@ -234,10 +235,14 @@ function disposer() {
   // sinon à la pièce affichée de la liste.
   if (avaitLeFocus && !visible(actif)) {
     const suivant =
-      [$("ouvrir-terminal"), $("replier"), $("fermer-terminal")].find(visible) ??
-      document.querySelector('.ligne-piece[aria-current="true"]');
+      [$("ouvrir-terminal"), $("replier"), $("fermer-terminal")].find(visible) ?? pieceDeLaListe();
     suivant?.focus();
   }
+}
+
+// La pièce affichée dans la liste, sinon la première.
+function pieceDeLaListe() {
+  return document.querySelector('.ligne-piece[aria-current="true"]') ?? document.querySelector(".ligne-piece");
 }
 
 // Ouvre le terminal de la pièce `nom`, ou rattache celui qui vit ; `demande` : à la demande de
@@ -323,9 +328,11 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   t.element.xterm = t.xterm;
   t.fit = new FitAddon();
   t.xterm.loadAddon(t.fit);
-  // F6 reste à l'Établi ; une sortie finie laisse toutes les touches à la page.
-  t.xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6" && !t.fini);
+  // F6 reste à l'Établi ; une sortie finie, ou le bandeau de fermeture ouvert, laisse toutes les
+  // touches à la page.
+  t.xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6" && !t.fini && $("fermeture").hidden);
   t.xterm.open(t.element);
+  t.xterm.textarea.setAttribute("aria-label", `saisie du terminal de ${nom}`);
   try {
     rendre(t, WebglAddon);
   } catch {
@@ -389,10 +396,12 @@ function finir(t) {
   const avaitLeFocus = $("terminal").contains(document.activeElement);
   t.fini = true;
   t.enVol = false;
+  t.element?.classList.add("finie");
   if (t.xterm) {
     t.xterm.options.disableStdin = true;
     // Lecture seule : la tabulation va d'« Ouvrir » à « Fermer » sans s'y arrêter.
     t.xterm.textarea.tabIndex = -1;
+    t.xterm.textarea.setAttribute("aria-readonly", "true");
   }
   // Fermé à la demande, ou rattachement sans terminal vivant (aucune sortie) : rien à relire.
   if (t.ferme || !t.xterm || (t.rattachement && !t.ecrit)) retirer(t);
@@ -400,7 +409,7 @@ function finir(t) {
   disposer();
   const actif = document.activeElement;
   if (!avaitLeFocus || (!dansXterm && actif !== document.body && actif.offsetParent)) return;
-  const suivant = [$("ouvrir-terminal"), $("fermer-terminal")].find((b) => !b.hidden);
+  const suivant = [$("ouvrir-terminal"), $("fermer-terminal")].find((b) => !b.hidden) ?? pieceDeLaListe();
   suivant?.focus();
 }
 
@@ -453,8 +462,8 @@ function basculer() {
 // bouton visible de son en-tête (Ouvrir, Annuler, Déplier, Fermer).
 export function allerAuTerminal() {
   const t = zone.instances.get(zone.choisie);
-  const deplie = !$("terminal").hidden && !$("terminal").classList.contains("replie");
-  if (deplie && t?.xterm && !t.enVol && !t.fini && !zone.confirmation) t.xterm.focus();
+  // Vu à l'écran : ni replié, ni caché, ni sans rendu.
+  if (t?.element && visible(t.element) && !t.enVol && !t.fini && !zone.confirmation) t.xterm.focus();
   else [$("ouvrir-terminal"), $("annuler-terminal"), $("replier"), $("fermer-terminal")].find(visible)?.focus();
 }
 
@@ -467,10 +476,13 @@ function regler(voulu, plafond = Math.max(LIGNES_MIN, lignesPossibles())) {
   disposer();
 }
 
-// ↑↓ sur la barre : une ligne de plus ou de moins que la hauteur affichée.
+// ↑↓ sur la barre : une ligne de plus ou de moins que la hauteur affichée, sans effet aux bornes.
 export function changerHauteur(pas) {
-  if ($("barre").hidden || $("barre").getAttribute("aria-disabled") === "true") return;
-  regler(Number($("barre").getAttribute("aria-valuenow")) + pas);
+  const barre = $("barre");
+  if (barre.hidden || barre.getAttribute("aria-disabled") === "true") return;
+  const voulu = Number(barre.getAttribute("aria-valuenow")) + pas;
+  if (voulu < LIGNES_MIN || voulu > Number(barre.getAttribute("aria-valuemax"))) return;
+  regler(voulu);
 }
 
 // Barre glissée : la hauteur suit, en lignes, dans les bornes de `regler`.
@@ -483,7 +495,10 @@ function glisser(evenement) {
   const depart = evenement.clientY;
   const corps = document.querySelector(".corps-terminal").offsetHeight;
   const plafond = Math.max(LIGNES_MIN, lignesPossibles());
-  const suivre = (mouvement) => regler(Math.round((corps - (mouvement.clientY - depart)) / c), plafond);
+  const suivre = (mouvement) => {
+    if (barre.getAttribute("aria-disabled") === "true") return;
+    regler(Math.round((corps - (mouvement.clientY - depart)) / c), plafond);
+  };
   // La capture se perd au lâcher, à l'annulation comme quand la barre se cache.
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
