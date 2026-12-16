@@ -49,6 +49,8 @@ const DELAI_D_ECRITURE: Duration = Duration::from_secs(1);
 const PAS: Duration = Duration::from_millis(20);
 /// Au rattachement, attente maximale du redessin à une ligne de moins.
 const REDESSIN: Duration = Duration::from_millis(300);
+/// Au rattachement, attente minimale de ce redessin.
+const REDESSIN_MIN: Duration = Duration::from_millis(100);
 /// Bornes du `PATH` dans la sortie du shell interrogé.
 const MARQUE: &str = "--irwr-path--";
 
@@ -99,7 +101,7 @@ pub enum Raison {
     ClaudeIntrouvable {
         shell: String,
     },
-    /// Le shell n'a pas rendu son `PATH` en `DELAI_DU_SHELL`.
+    /// Le shell n'a pas rendu son `PATH` : lancement raté, sortie sans marques ou délai dépassé.
     PathNonLu {
         shell: String,
     },
@@ -125,10 +127,9 @@ impl Raison {
             Raison::ClaudeIntrouvable { shell } => {
                 format!("claude introuvable via {shell} : voir docs/postes.md")
             }
-            Raison::PathNonLu { shell } => format!(
-                "claude introuvable : PATH de {shell} non lu en {} s : voir docs/postes.md",
-                DELAI_DU_SHELL.as_secs()
-            ),
+            Raison::PathNonLu { shell } => {
+                format!("claude introuvable : PATH de {shell} non lu : voir docs/postes.md")
+            }
             Raison::SessionIntrouvable => {
                 format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
             }
@@ -477,8 +478,12 @@ impl Terminal {
             std::thread::Builder::new()
                 .name("terminal-redessin".to_owned())
                 .spawn(move || {
-                    let fin = Instant::now() + REDESSIN;
-                    while commun.lectures.load(Ordering::Relaxed) == avant && Instant::now() < fin {
+                    let debut = Instant::now();
+                    // Une sortie qui coule déjà ne vaut réponse qu'après `REDESSIN_MIN`.
+                    while Instant::now() < debut + REDESSIN
+                        && (commun.lectures.load(Ordering::Relaxed) == avant
+                            || debut.elapsed() < REDESSIN_MIN)
+                    {
                         std::thread::sleep(PAS);
                     }
                     let maitre = verrouiller(&commun.maitre);
@@ -547,7 +552,7 @@ fn reprise(claude: &Lancement) -> Option<Lancement> {
     Some(reprise)
 }
 
-/// Nom de fichier d'un programme, pour les messages.
+/// Un programme qui n'a pas démarré, avec l'erreur du système.
 fn en_echec(lancement: &Lancement, erreur: &io::Error) -> Raison {
     Raison::LancementEnEchec {
         programme: nom_de(&lancement.programme),

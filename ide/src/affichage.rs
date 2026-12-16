@@ -732,7 +732,7 @@ mod tests {
                 None,
                 false,
                 T::Shell,
-                Some("claude introuvable : PATH de fish non lu en 5 s : voir docs/postes.md"),
+                Some("claude introuvable : PATH de fish non lu : voir docs/postes.md"),
             ),
             (
                 "claude_non_lance",

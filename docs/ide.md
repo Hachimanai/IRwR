@@ -197,7 +197,7 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   | claude | xterm | claude | ● |
   | shell (claude sorti) | xterm, sortie de claude gardée au-dessus | shell | ● |
   | claude introuvable | xterm (shell) | shell · claude introuvable via <shell> : voir docs/postes.md | ● |
-  | PATH du shell non lu (5 s, ou sortie sans marques) | xterm (shell) | shell · claude introuvable : PATH de <shell> non lu en 5 s : voir docs/postes.md | ● |
+  | PATH du shell non lu (5 s dépassées, sortie sans marques, shell non lancé) | xterm (shell) | shell · claude introuvable : PATH de <shell> non lu : voir docs/postes.md | ● |
   | claude (ou sa reprise) qui ne démarre pas | xterm (shell) | shell · claude non lancé : <erreur> | ● |
   | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
   | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |

@@ -460,7 +460,7 @@ function confirmer() {
   });
 }
 
-// Annule la confirmation de fermeture ; vrai si elle était posée (Échap).
+// Annule la confirmation de fermeture posée (Annuler, Échap).
 export function annulerFermetureTerminal() {
   if (!zone.confirmation) return;
   zone.confirmation = null;

@@ -994,6 +994,20 @@ fn le_rattachement_fait_redessiner_le_programme() {
 }
 
 #[test]
+fn le_rattachement_fait_redessiner_un_programme_qui_ecrit_deja() {
+    // Une sortie continue, et la taille relue toutes les 50 ms seulement.
+    let script = r#"(while :; do echo tic; sleep 0.005; done) & d=; while :; do s=$(stty size); [ "$s" != "$d" ] && echo "taille $s" && d=$s; sleep 0.05; done"#;
+    let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
+    attendre(&ancienne, "taille 24 80");
+    let (envoi, nouvelle) = sortie();
+    terminal.rattacher(envoi, (80, 24)).unwrap();
+    let lu = attendre(&nouvelle, "taille 23 80");
+    assert!(!lu.contains("taille 24 80"), "{lu:?}");
+    attendre(&nouvelle, "taille 24 80");
+    terminal.fermer();
+}
+
+#[test]
 fn un_second_verrou_des_terminaux_est_refuse() {
     let dossier = dossier_jetable("instance");
     let chemin = dossier.join("config/terminaux.lock");
