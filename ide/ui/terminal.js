@@ -39,6 +39,11 @@ function texte(element, valeur) {
   if (element.textContent !== nouveau) element.textContent = nouveau;
 }
 
+// Vu à l'écran : ni caché, ni retiré, ni invisible.
+function visible(element) {
+  return element.isConnected && element.offsetParent !== null && getComputedStyle(element).visibility === "visible";
+}
+
 function piece() {
   return zone.pieces.find((p) => p.nom === zone.choisie) ?? null;
 }
@@ -64,6 +69,7 @@ function theme() {
     red: couleur("--echec"),
     green: couleur("--ok"),
     yellow: couleur("--avert"),
+    scrollbarSliderBackground: couleur("--bordure"),
   };
 }
 
@@ -117,7 +123,10 @@ function ajuster(t, rangs, envoyer) {
   const taille = `${colonnes}×${rangs}`;
   if (!envoyer || !t.lance || t.fini || taille === t.taille) return;
   t.taille = taille;
-  invoquer("terminal_taille", { nom: t.nom, colonnes, lignes: rangs }).catch(zone.refuser("terminal"));
+  // Dans la file des frappes : les tailles arrivent dans l'ordre.
+  t.file = t.file
+    .then(() => invoquer("terminal_taille", { nom: t.nom, colonnes, lignes: rangs }))
+    .catch(zone.refuser("terminal"));
 }
 
 // Une instance vivante pour chaque terminal vivant : une page neuve rattache les siens.
@@ -144,6 +153,8 @@ export function dessinerTerminal(pieces, choisie) {
 function disposer() {
   const p = piece();
   const section = $("terminal");
+  const actif = document.activeElement;
+  const avaitLeFocus = section.contains(actif);
   section.hidden = !p;
   const t = p ? zone.instances.get(p.nom) : null;
   const etat = p?.terminal.etat ?? "aucun";
@@ -157,13 +168,15 @@ function disposer() {
   const plie = replie(possibles);
   const rangs = lignes(possibles);
   section.classList.toggle("replie", plie);
+  const confirme = Boolean(p) && zone.confirmation === p.nom;
   for (const autre of zone.instances.values()) {
     autre.element?.classList.toggle("cache", !(autre === t && monte));
+    // Pendant la question, Tab et Échap restent à l'en-tête.
+    if (autre.element) autre.element.inert = confirme;
   }
   // Un terminal caché ou replié garde sa dernière taille.
   if (monte && !plie) ajuster(t, rangs, true);
 
-  const confirme = Boolean(p) && zone.confirmation === p.nom;
   // Vivant pour le cœur sans instance ici (rattachement en échec) : seul « Fermer » l'arrête.
   const orphelin = !t && ["claude", "shell"].includes(etat);
   const ouvrir = $("ouvrir-terminal");
@@ -187,12 +200,15 @@ function disposer() {
   texte($("programme"), vivant && ["claude", "shell"].includes(etat) ? ` ${etat}` : "");
   texte($("message-terminal"), message ? `${titre ? " · " : ""}${message}` : "");
   $("message-terminal").hidden = !message;
+  $("titre-terminal").title = $("titre-terminal").textContent.trim();
 
   $("replier").hidden = !monte || confirme;
   texte($("replier"), plie ? "Déplier" : "Replier");
   const bloque = possibles < LIGNES_MIN;
   $("replier").setAttribute("aria-disabled", String(plie && bloque));
-  texte($("raison-replier"), plie && bloque && monte ? "fenêtre trop basse pour 6 lignes" : null);
+  const trace = $("trace");
+  const pourquoi = trace.open && !trace.hidden ? "replier la trace pour 6 lignes" : "fenêtre trop basse pour 6 lignes";
+  texte($("raison-replier"), plie && bloque && monte ? pourquoi : null);
   $("fermer-terminal").hidden = !(monte || orphelin) || confirme;
   $("barre").hidden = !monte || plie || confirme;
 
@@ -201,6 +217,16 @@ function disposer() {
   if (confirme) {
     const qui = etat === "shell" ? "le shell" : "claude";
     texte($("texte-confirmation"), `Fermer le terminal de ${p.nom} ? ${qui} s'arrête`);
+  }
+  $("confirmation").title = confirme ? $("texte-confirmation").textContent : "";
+
+  // Un contrôle focalisé qui disparaît passe le focus au premier bouton visible de l'en-tête,
+  // sinon à la pièce affichée de la liste.
+  if (avaitLeFocus && !visible(actif)) {
+    const suivant =
+      [$("ouvrir-terminal"), $("replier"), $("fermer-terminal")].find(visible) ??
+      document.querySelector('.ligne-piece[aria-current="true"]');
+    suivant?.focus();
   }
 }
 
@@ -301,9 +327,9 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   const ouverture = invoquer("terminal_ouvrir", {
     nom,
     canal: canal((octets) => {
+      // La sortie d'une ouverture remplacée ne s'acquitte pas : elle compterait contre la suivante.
       if (!octets.length) finir(t);
       else if (ouvert() && !t.fini) t.xterm.write(octets, () => acquitter(nom, octets.length));
-      else acquitter(nom, octets.length);
     }),
     colonnes: t.xterm.cols,
     lignes: t.xterm.rows,

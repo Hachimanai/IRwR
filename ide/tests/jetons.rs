@@ -231,7 +231,7 @@ fn theme_du_terminal() -> Vec<(String, String)> {
 fn le_theme_du_terminal_vient_des_jetons() {
     let css = variables_css();
     let theme = theme_du_terminal();
-    assert_eq!(theme.len(), 7, "{theme:?}");
+    assert_eq!(theme.len(), 8, "{theme:?}");
     for (option, jeton) in theme {
         assert!(css.contains_key(&jeton), "{jeton} absent de :root");
         let pose = format!("{option}: couleur(\"{jeton}\")");

@@ -655,11 +655,16 @@ def attendre_appels(ecran: Ecran, commande: str, n: int) -> list[dict[str, Any]]
 
 def attendre_sortie(ecran: Ecran, nom: str, attendu: str) -> None:
     """Attend que le tampon de l'xterm de `nom` contienne `attendu`."""
-    fin = 50
-    while attendu not in ecran.ecrit(nom):
-        fin -= 1
-        assert fin, ecran.ecrit(nom)
-        ecran.page.wait_for_timeout(20)
+    ecran.page.wait_for_function(
+        """([nom, attendu]) => {
+      const tampon = document.querySelector(`.ecran-terminal[data-nom="${nom}"]`)?.xterm?.buffer.active;
+      if (!tampon) return false;
+      let texte = "";
+      for (let i = 0; i < tampon.length; i++) texte += tampon.getLine(i).translateToString(true) + "\\n";
+      return texte.includes(attendu);
+    }""",
+        arg=[nom, attendu],
+    )
 
 
 def ouvrir_le_terminal(ecran: Ecran, *pieces: dict[str, Any], nom: str) -> None:
@@ -801,9 +806,9 @@ def test_une_sortie_tardive_de_l_ancienne_ouverture_n_atteint_pas_la_nouvelle(ec
     ecran.sortir("gachette", "neuf\r\n")
     ecran.sortir("gachette", "tardif\r\n", rang=0)
     attendre_sortie(ecran, "gachette", "neuf")
-    # La sortie tardive est acquittée sans être écrite.
-    lus = attendre_appels(ecran, "terminal_lu", 2)
-    assert {"nom": "gachette", "octets": len("tardif\r\n")} in lus
+    # La sortie tardive n'est ni écrite ni acquittée : son acquit compterait contre la nouvelle.
+    ecran.page.wait_for_timeout(200)
+    assert ecran.appels("terminal_lu") == [{"nom": "gachette", "octets": len("neuf\r\n")}]
     assert "tardif" not in ecran.ecrit("gachette")
 
 
@@ -899,6 +904,8 @@ def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
     page.locator("#fermer-terminal").click()
     expect(page.locator("#confirmation")).to_have_text("Fermer le terminal de gachette ? claude s'arrête")
     expect(page.locator("#annuler-terminal")).to_be_focused()
+    # La question posée, Tab ne mène pas à l'xterm.
+    assert xterm(ecran, "gachette").evaluate("e => e.inert")
     page.keyboard.press("Escape")
     expect(page.locator("#confirmation")).to_be_hidden()
     expect(page.locator("#fermer-terminal")).to_be_focused()
@@ -916,7 +923,8 @@ def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
     assert len(ecran.appels("terminal_ouvrir")) == 1
     emettre(ecran, *pieces)
     expect(page.locator(".ecran-terminal")).to_have_count(0)
-    expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()
+    # « Fermer » qui avait le focus se cache : le focus passe au bouton revenu.
+    expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_focused()
 
 
 # État de référence → ce que montre la zone : bouton (absent, ouvrable, grisé avec sa raison),
@@ -1136,3 +1144,18 @@ def test_un_rattachement_ne_relance_pas_un_terminal_fini_pendant_le_chargement(e
     page.wait_for_timeout(300)
     assert ecran.appels("terminal_ouvrir") == []
     expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()
+
+
+def test_un_repli_impose_sous_6_lignes_donne_le_focus_a_deplier(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    pieces = [avec_terminal("echec", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    expect(xterm(ecran, "gachette").locator("textarea")).to_be_focused()
+    # La trace de l'ÉCHEC dépliée d'office ne laisse plus 6 lignes.
+    page.set_viewport_size({"width": 1100, "height": 520})
+    deplier = page.get_by_role("button", name="Déplier")
+    expect(deplier).to_be_focused()
+    expect(deplier).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#raison-replier")).to_have_text("replier la trace pour 6 lignes")

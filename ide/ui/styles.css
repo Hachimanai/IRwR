@@ -387,8 +387,13 @@ body {
   color: var(--texte);
 }
 
+/* Le nom de la pièce garde la place : « pièce disparue » se coupe d'abord. */
 .disparue {
-  flex: none;
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--taille-meta);
 }
 

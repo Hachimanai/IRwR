@@ -114,6 +114,7 @@ pose chaque option de ce tableau depuis son jeton.
 | Option d'xterm.js | Jeton |
 | --- | --- |
 | `background` | `--panneau` |
+| `scrollbarSliderBackground` | `--bordure` |
 | `foreground` | `--texte` |
 | `cursor` | `--action` |
 | `selectionBackground` | `--selection` |
