@@ -70,6 +70,7 @@ function theme() {
     green: couleur("--ok"),
     yellow: couleur("--avert"),
     scrollbarSliderBackground: couleur("--bordure"),
+    overviewRulerBorder: couleur("--bordure"),
   };
 }
 
@@ -239,7 +240,7 @@ export function ouvrirTerminal(nom = zone.choisie, demande = true) {
   if (demande && (p?.disparue || ["ouverture", "autre fenêtre"].includes(p?.terminal.etat))) return;
   if (avant) retirer(avant);
   zone.eteints.delete(nom);
-  const t = { nom, rattachement: !demande, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
+  const t = { nom, rattachement: !demande, ecrit: false, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
   zone.instances.set(nom, t);
   if (zone.alerte?.nom === nom) zone.alerte = null;
   disposer();
@@ -331,7 +332,10 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
     canal: canal((octets) => {
       // La sortie d'une ouverture remplacée ne s'acquitte pas : elle compterait contre la suivante.
       if (!octets.length) finir(t);
-      else if (ouvert() && !t.fini) t.xterm.write(octets, () => acquitter(nom, octets.length));
+      else if (ouvert() && !t.fini) {
+        t.ecrit = true;
+        t.xterm.write(octets, () => acquitter(nom, octets.length));
+      }
     }),
     colonnes: t.xterm.cols,
     lignes: t.xterm.rows,
@@ -377,8 +381,8 @@ function finir(t) {
   t.fini = true;
   t.enVol = false;
   if (t.xterm) t.xterm.options.disableStdin = true;
-  // Fermé à la demande, ou rattachement sans terminal vivant : rien à relire.
-  if (t.ferme || !t.xterm || (t.rattachement && !t.lance)) retirer(t);
+  // Fermé à la demande, ou rattachement sans terminal vivant (aucune sortie) : rien à relire.
+  if (t.ferme || !t.xterm || (t.rattachement && !t.ecrit)) retirer(t);
   if (zone.confirmation === t.nom) zone.confirmation = null;
   disposer();
   const actif = document.activeElement;

@@ -116,6 +116,7 @@ pose chaque option de ce tableau depuis son jeton.
 | --- | --- |
 | `background` | `--panneau` |
 | `scrollbarSliderBackground` | `--bordure` |
+| `overviewRulerBorder` | `--bordure` |
 | `foreground` | `--texte` |
 | `cursor` | `--action` |
 | `selectionBackground` | `--selection` |

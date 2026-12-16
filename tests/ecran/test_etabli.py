@@ -1167,7 +1167,8 @@ def test_un_repli_impose_sous_6_lignes_donne_le_focus_a_deplier(ecran: Ecran) ->
     expect(page.locator("#raison-replier")).to_have_text("replier la trace pour 6 lignes")
 
 
-def test_un_rattachement_sans_terminal_vivant_ne_laisse_rien(ecran: Ecran) -> None:
+@pytest.mark.parametrize("fin_d_abord", [True, False])
+def test_un_rattachement_sans_terminal_vivant_ne_laisse_rien(ecran: Ecran, fin_d_abord: bool) -> None:
     page = ecran.page
     retenues: list[Any] = []
     page.route("**/xterm/xterm.mjs", lambda route: retenues.append(route))
@@ -1177,10 +1178,15 @@ def test_un_rattachement_sans_terminal_vivant_ne_laisse_rien(ecran: Ecran) -> No
     ecran.retenir("terminal_ouvrir")
     retenues[0].continue_()
     attendre_appels(ecran, "terminal_ouvrir", 1)
-    # Le cœur n'a plus de terminal vivant : le lot de fin arrive avant la réponse.
+    # Le cœur n'a plus de terminal vivant : le lot de fin arrive avant ou après la réponse.
     expect(xterm(ecran, "gachette")).to_have_count(1)
-    ecran.sortir("gachette", "")
-    ecran.relacher()
+    if fin_d_abord:
+        ecran.sortir("gachette", "")
+        ecran.relacher()
+    else:
+        ecran.relacher()
+        expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+        ecran.sortir("gachette", "")
     expect(page.locator(".ecran-terminal")).to_have_count(0)
     emettre(ecran, avec_terminal("ok", "gachette"))
     expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()
