@@ -200,7 +200,7 @@ def test_l_ouverture_reprend_la_derniere_piece_sans_rien_relancer(ecran: Ecran) 
 
 
 def test_une_piece_disparue_s_affiche_sans_filiere_et_ne_se_note_pas(ecran: Ecran) -> None:
-    disparue = piece("ok", "vieille", filiere=None, cotes=None, disparue=True)
+    disparue = piece("disparue_en_cours", "vieille", filiere=None, cotes=None, disparue=True)
     ouvrir(ecran, "ok", disparue)
     page = ecran.page
     page.locator('.ligne-piece[data-nom="vieille"]').click()
@@ -1006,7 +1006,7 @@ def test_une_hauteur_notee_sous_6_lignes_vaut_6(ecran: Ecran) -> None:
 
 def test_le_reglage_sur_une_piece_disparue_se_note_avec_la_derniere_piece(ecran: Ecran) -> None:
     ecran.page.set_viewport_size({"width": 1440, "height": 900})
-    disparue = avec_terminal("ok", "vieille", "claude", filiere=None, cotes=None, disparue=True)
+    disparue = avec_terminal("disparue_en_cours", "vieille", "claude", filiere=None, cotes=None, disparue=True)
     ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), disparue, hauteur=15, replie=False)
     page = ecran.page
     # ↑ sur la barre, puis la pièce disparue avant 300 ms : la hauteur se note quand même.
@@ -1065,8 +1065,13 @@ def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
     page = ecran.page
     ouvrir_le_terminal(ecran, *pieces, nom="gachette")
     page.locator("#fermer-terminal").click()
-    expect(page.locator("#confirmation")).to_have_text("Fermer le terminal de gachette ? claude s'arrête")
+    question = "Fermer le terminal de gachette ? claude s'arrête"
+    expect(page.locator("#confirmation")).to_have_text(question)
     expect(page.locator("#annuler-terminal")).to_be_focused()
+    # Le lecteur d'écran entend la question, puis la retrouve sur chaque bouton.
+    expect(page.get_by_role("alert")).to_have_text(question)
+    expect(page.locator("#annuler-terminal")).to_have_accessible_description(question)
+    expect(page.locator("#confirmer-terminal")).to_have_accessible_description(question)
     # La question posée, Tab ne mène pas à l'xterm.
     assert xterm(ecran, "gachette").evaluate("e => e.inert")
     page.keyboard.press("Escape")
@@ -1113,7 +1118,7 @@ def test_chaque_etat_du_terminal_se_dessine_tel_que_le_coeur_le_dit(ecran: Ecran
     terminal = TERMINAUX[cas]
     disparue = cas == "piece_disparue"
     champs = {"filiere": None, "cotes": None, "export": None, "disparue": True} if disparue else {}
-    banc.ouvrir(ecran, avec_terminal("ok", "gachette", cas, **champs))
+    banc.ouvrir(ecran, avec_terminal("disparue_en_cours" if disparue else "ok", "gachette", cas, **champs))
     page = ecran.page
     bouton, programme, message = ZONES[cas]
     texte_message = page.locator("#message-terminal")
@@ -1140,7 +1145,9 @@ def test_chaque_etat_du_terminal_se_dessine_tel_que_le_coeur_le_dit(ecran: Ecran
         assert len(ecran.appels("terminal_ouvrir")) == (0 if grise else 1)
     if disparue:
         expect(page.locator(".ligne-piece .disparue")).to_have_text(terminal["message"])
+        # Ce que le cœur dit d'une pièce disparue en plein run : Arrêter, pas Générer.
         expect(page.locator("#generer")).to_be_disabled()
+        expect(page.locator("#arreter")).to_be_visible()
         expect(page.locator("#titre-terminal")).to_have_text(
             f"terminal · gachette claude · {terminal['message']}"
         )
@@ -1184,6 +1191,23 @@ def test_sans_webgl_le_terminal_ne_s_ouvre_pas_et_le_dit(ecran: Ecran) -> None:
     expect(page.locator("#message-terminal")).to_have_text("terminal indisponible : rendu WebGL impossible")
     expect(page.locator(".ecran-terminal")).to_have_count(0)
     assert ecran.appels("terminal_ouvrir") == []
+
+
+def test_vingt_terminaux_fermes_laissent_son_contexte_a_la_vue_3d(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    # three.js restaure un contexte perdu : seules les pertes se comptent.
+    toile = page.locator(".toile-3d")
+    toile.evaluate("c => { window.pertes = 0; c.addEventListener('webglcontextlost', () => window.pertes++); }")
+    for _ in range(20):
+        ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+        page.locator("#fermer-terminal").click()
+        page.locator("#confirmer-terminal").click()
+        ecran.sortir("gachette", "")
+        emettre(ecran, *pieces)
+        expect(page.locator(".ecran-terminal")).to_have_count(0)
+    assert page.evaluate("window.pertes") == 0
 
 
 @pytest.mark.parametrize("reprise", [True, False])

@@ -47,6 +47,8 @@ const ESCALADE: [(Duration, i32); 3] = [
 const DELAI_D_ECRITURE: Duration = Duration::from_secs(1);
 /// Intervalle de la veille du programme du terminal, et de la lecture en pause.
 const PAS: Duration = Duration::from_millis(20);
+/// Au rattachement, attente maximale du redessin à une ligne de moins.
+const REDESSIN: Duration = Duration::from_millis(300);
 /// Bornes du `PATH` dans la sortie du shell interrogé.
 const MARQUE: &str = "--irwr-path--";
 
@@ -264,6 +266,8 @@ struct Commun {
     non_acquittes: AtomicUsize,
     /// Début de la sortie du programme qui tourne.
     debut: Mutex<Vec<u8>>,
+    /// Lectures du maître depuis l'ouverture.
+    lectures: AtomicUsize,
 }
 
 pub fn ferme() -> io::Error {
@@ -370,6 +374,7 @@ impl Terminal {
             chef: AtomicI32::new(0),
             non_acquittes: AtomicUsize::new(0),
             debut: Mutex::new(Vec::new()),
+            lectures: AtomicUsize::new(0),
         });
         let (arret, signal_d_arret) = tube()?;
         let pour_lire = Arc::clone(&commun);
@@ -448,7 +453,8 @@ impl Terminal {
     }
 
     /// Envoie la sortie au nouvel écran seul et pose sa taille, après une ligne de moins qui fait
-    /// redessiner le programme. Terminal fini : le lot vide de fin.
+    /// redessiner le programme : la vraie taille revient quand il a répondu, ou après `REDESSIN`,
+    /// depuis un fil. Terminal fini : le lot vide de fin.
     pub fn rattacher(&self, sortie: Sortie, (colonnes, lignes): (u16, u16)) -> io::Result<()> {
         {
             let mut actuelle = verrouiller(&self.commun.sortie);
@@ -460,10 +466,28 @@ impl Terminal {
             }
         }
         let redessiner = || {
-            if lignes > 1 {
-                self.taille(colonnes, lignes - 1)?;
+            if lignes == 1 {
+                return self.taille(colonnes, lignes);
             }
-            self.taille(colonnes, lignes)
+            self.taille(colonnes, lignes - 1)?;
+            let commun = Arc::clone(&self.commun);
+            let avant = commun.lectures.load(Ordering::Relaxed);
+            std::thread::Builder::new()
+                .name("terminal-redessin".to_owned())
+                .spawn(move || {
+                    let fin = Instant::now() + REDESSIN;
+                    while commun.lectures.load(Ordering::Relaxed) == avant && Instant::now() < fin {
+                        std::thread::sleep(PAS);
+                    }
+                    let maitre = verrouiller(&commun.maitre);
+                    // Une taille posée entre-temps par l'écran reste.
+                    if let Some(maitre) = maitre.as_ref()
+                        && lire_taille(maitre) == Some((colonnes, lignes - 1))
+                    {
+                        let _ = poser_taille(maitre, colonnes, lignes);
+                    }
+                })
+                .map(drop)
         };
         match redessiner() {
             // Maître déjà fermé : la fin est engagée, le lot vide suivra sur cette sortie.
@@ -600,6 +624,14 @@ fn attendre_la_place(maitre: &File, echeance: Instant) -> io::Result<()> {
 }
 
 /// Taille du pseudo-terminal, en cellules ; une taille nulle est refusée.
+fn lire_taille(maitre: &File) -> Option<(u16, u16)> {
+    // SAFETY : winsize est une structure C sans invariant ; tout à zéro est une valeur valide.
+    let mut taille: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY : l'ioctl remplit `taille`, une winsize valide, depuis le maître ouvert.
+    let retour = unsafe { libc::ioctl(maitre.as_raw_fd(), libc::TIOCGWINSZ, &raw mut taille) };
+    (retour == 0).then_some((taille.ws_col, taille.ws_row))
+}
+
 fn poser_taille(maitre: &File, colonnes: u16, lignes: u16) -> io::Result<()> {
     if colonnes == 0 || lignes == 0 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "taille nulle"));
@@ -814,6 +846,7 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
             match maitre.read(&mut bloc) {
                 Ok(0) => break,
                 Ok(lus) => {
+                    commun.lectures.fetch_add(1, Ordering::Relaxed);
                     let mut debut = verrouiller(&commun.debut);
                     let place = DEBUT.saturating_sub(debut.len()).min(lus);
                     debut.extend_from_slice(&bloc[..place]);
@@ -949,11 +982,14 @@ pub fn extraire_path(sortie: &[u8]) -> Option<OsString> {
     (!path.is_empty() && !path.contains('\n')).then(|| OsString::from(path))
 }
 
-/// Chaque dossier du `PATH` rendu à son chemin réel : un dossier propre à un shell (fnm) peut
-/// disparaître avec lui. Un dossier introuvable reste tel quel.
+/// Chaque dossier absolu du `PATH` rendu à son chemin réel : un dossier propre à un shell (fnm)
+/// peut disparaître avec lui. Un dossier relatif ou introuvable reste tel quel.
 pub fn path_reel(path: &OsStr) -> OsString {
     let dossiers: Vec<PathBuf> = std::env::split_paths(path)
-        .map(|dossier| std::fs::canonicalize(&dossier).unwrap_or(dossier))
+        .map(|dossier| match dossier.is_absolute() {
+            true => std::fs::canonicalize(&dossier).unwrap_or(dossier),
+            false => dossier,
+        })
         .collect();
     std::env::join_paths(dossiers).unwrap_or_else(|_| path.to_owned())
 }

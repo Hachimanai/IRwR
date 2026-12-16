@@ -58,7 +58,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     les octets affichés ; Rust choisit programme, arguments, dossier et environnement (hérité,
     sans `CLAUDECODE` ni `CLAUDE_CODE_*`). Ouvrir lance seulement pour une pièce de
     l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
-    terminaux vivants, pièce disparue comprise ;
+    terminaux vivants, pièce disparue comprise, et `arreter` sur l'inventaire ou un terminal
+    vivant ;
   - menace acceptée : une page compromise taperait des commandes avec les droits de
     l'utilisateur ; parades : CSP sans origine distante, aucune page distante chargée, garde de
     navigation, programme et arguments fixés par Rust ;

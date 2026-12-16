@@ -16,6 +16,7 @@
     "ecarts": [],
     "etat": "en cours",
     "externe": true,
+    "generer": true,
     "jeton": "235cd1601c227ef9",
     "log": "exemple.log",
     "message": null,
@@ -34,6 +35,7 @@
   "cas": "externe",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/en_cours.json",
     "perimes": [],
     "verrou": "tenu"

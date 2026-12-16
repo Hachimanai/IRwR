@@ -106,6 +106,8 @@ pub struct Affichage {
     pub age: Option<String>,
     /// Générer se lit « Relancer » : un run est en cours ou en attente.
     pub relancer: bool,
+    /// Générer s'offre : faux pour une pièce disparue, que `generer` refuse.
+    pub generer: bool,
     /// Trace dépliée d'office, si la fenêtre est assez haute.
     pub trace_ouverte: bool,
     pub bandeau_3d: Option<Bandeau>,
@@ -140,6 +142,7 @@ impl Affichage {
             fin: None,
             age: None,
             relancer: false,
+            generer: true,
             trace_ouverte: false,
             bandeau_3d: None,
             bandeau_png: None,
@@ -196,6 +199,16 @@ impl Affichage {
 /// `etat::sonder_verrou`, `demande` de la file des runs.
 pub fn affichage(lu: &EtatLu, verrou: Verrou, demande: Option<Demande>) -> Affichage {
     selon_la_demande(lu, verrou, demande).regles()
+}
+
+impl Affichage {
+    /// Une pièce disparue, hors de l'inventaire : Générer ne s'offre plus ; Arrêter reste, servi
+    /// tant que son terminal vit.
+    #[must_use]
+    pub fn disparue(mut self) -> Self {
+        self.generer = false;
+        self
+    }
 }
 
 fn selon_la_demande(lu: &EtatLu, verrou: Verrou, demande: Option<Demande>) -> Affichage {
@@ -419,6 +432,14 @@ mod tests {
         marques: (Marque, Marque),
         arreter: bool,
         detail: Option<&'static str>,
+        disparue: bool,
+    }
+
+    impl Cas {
+        fn affichage(&self) -> Affichage {
+            let vu = affichage(&self.lu, self.verrou, self.demande);
+            if self.disparue { vu.disparue() } else { vu }
+        }
     }
 
     #[allow(clippy::too_many_arguments)] // une ligne de la table : chaque colonne est un argument
@@ -443,6 +464,7 @@ mod tests {
             marques,
             arreter,
             detail,
+            disparue: false,
         }
     }
 
@@ -482,14 +504,17 @@ mod tests {
             cas("echec_source_disparue", "etats/echec_source_disparue.json", lu("echec_source_disparue.json", &[]), Libre, None, E::Echec, (M::DernierReussi, M::Nette), false, None),
             cas("erreur_usage", "etats/erreur_usage.json", lu("erreur_usage.json", &[]), Libre, None, E::ErreurUsage, (M::DernierReussi, M::Nette), false, None),
             cas("avertissement_perime", "etats/avertissement.json", lu("avertissement.json", &["commun/jeux.py", p]), Libre, None, E::Perime, (M::Perime, M::Perime), false, Some("jeux.py, piece.py")),
+            // Pièce disparue en plein run : Arrêter reste, Générer non.
+            Cas { disparue: true, ..cas("disparue_en_cours", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Lance), E::EnCours, grise, true, None) },
         ]
     }
 
     #[test]
     fn la_table_d_affichage() {
         for cas in table() {
-            let obtenu = affichage(&cas.lu, cas.verrou, cas.demande);
+            let obtenu = cas.affichage();
             let nom = cas.nom;
+            assert_eq!(obtenu.generer, !cas.disparue, "{nom}");
             assert_eq!(obtenu.etat, cas.etat, "{nom}");
             assert_eq!((obtenu.vue_3d, obtenu.vues_png), cas.marques, "{nom}");
             assert_eq!(obtenu.arreter, cas.arreter, "{nom}");
@@ -629,8 +654,9 @@ mod tests {
                     "perimes": match &cas.lu { EtatLu::Lu { perimes, .. } => perimes.clone(), _ => Vec::new() },
                     "verrou": cas.verrou,
                     "demande": cas.demande,
+                    "disparue": cas.disparue,
                 },
-                "affichage": affichage(&cas.lu, cas.verrou, cas.demande),
+                "affichage": cas.affichage(),
             });
             let texte = serde_json::to_string_pretty(&reference).unwrap() + "\n";
             let fichier = dossier.join(format!("{}.json", cas.nom));

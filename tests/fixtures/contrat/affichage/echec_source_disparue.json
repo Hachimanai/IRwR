@@ -13,6 +13,7 @@
     "ecarts": [],
     "etat": "ÉCHEC",
     "externe": false,
+    "generer": true,
     "jeton": "077f3e3abed5271c",
     "log": "exemple.log",
     "message": "erreur inattendue (FileNotFoundError : [Errno 2] No such file or directory: '/chemin/du/depot/pieces/exemple/piece.py')",
@@ -152,6 +153,7 @@
   "cas": "echec_source_disparue",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/echec_source_disparue.json",
     "perimes": [],
     "verrou": "libre"

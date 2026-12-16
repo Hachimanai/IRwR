@@ -10,6 +10,7 @@
     "ecarts": [],
     "etat": "jamais",
     "externe": false,
+    "generer": true,
     "jeton": null,
     "log": null,
     "message": null,
@@ -28,6 +29,7 @@
   "cas": "jamais",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "absent",
     "perimes": [],
     "verrou": "libre"

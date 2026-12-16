@@ -13,6 +13,7 @@
     "ecarts": [],
     "etat": "interrompu",
     "externe": false,
+    "generer": true,
     "jeton": "235cd1601c227ef9",
     "log": "exemple.log",
     "message": null,
@@ -31,6 +32,7 @@
   "cas": "arrete",
   "entree": {
     "demande": "arrete",
+    "disparue": false,
     "etat": "etats/en_cours.json",
     "perimes": [],
     "verrou": "tenu"

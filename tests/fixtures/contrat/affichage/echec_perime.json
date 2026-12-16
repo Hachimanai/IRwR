@@ -25,6 +25,7 @@
     ],
     "etat": "ÉCHEC",
     "externe": false,
+    "generer": true,
     "jeton": "474b56010738d987",
     "log": "exemple.log",
     "message": "rien n'est exporté",
@@ -177,6 +178,7 @@
   "cas": "echec_perime",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/echec.json",
     "perimes": [
       "pieces/exemple/piece.py"

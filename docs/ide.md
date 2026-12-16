@@ -197,7 +197,7 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
   | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |
   | autre fenêtre | bouton grisé, focalisable, « terminaux ouverts dans une autre fenêtre » (ou « verrou des terminaux impossible : … ») | — | — |
-  | pièce disparue | xterm gardé, ni Générer ni « Ouvrir » : seul « Fermer » l'arrête | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● |
+  | pièce disparue | xterm gardé, ni Générer ni « Ouvrir » : seul « Fermer » l'arrête ; un run en cours garde Arrêter (`generer` faux dans `affichage`) | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● |
 
 - **Fermer un terminal** : toujours confirmé dans l'en-tête, « Fermer le terminal de <nom> ?
   claude s'arrête » (« le shell » s'il tourne seul), [Fermer] [Annuler] ; le focus va sur

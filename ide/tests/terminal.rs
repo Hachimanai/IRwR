@@ -356,6 +356,34 @@ fn le_path_du_shell_se_capte_rendu_a_ses_chemins_reels() {
 }
 
 #[test]
+fn un_claude_d_une_entree_relative_du_path_n_est_jamais_trouve() {
+    let dossier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("path-relatif");
+    let _ = fs::remove_dir_all(&dossier);
+    fs::create_dir_all(dossier.join("bin")).unwrap();
+    faux_shell(&dossier.join("bin"), "exit 0");
+    fs::rename(dossier.join("bin/shell"), dossier.join("bin/claude")).unwrap();
+    let relatif = dossier
+        .join("bin")
+        .strip_prefix(std::env::current_dir().unwrap())
+        .unwrap()
+        .to_owned();
+    let shell = faux_shell(
+        &dossier,
+        &format!(
+            "PATH={}:.:/usr/bin; export PATH; eval \"$3\"",
+            relatif.display()
+        ),
+    );
+    let path = capter_path(&shell, Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        trouver(Some(&path), "claude"),
+        None,
+        "PATH capté : {path:?}"
+    );
+    fs::remove_dir_all(dossier).unwrap();
+}
+
+#[test]
 fn un_shell_muet_rend_rien_dans_le_delai() {
     let dossier = dossier_jetable("muet");
     let shell = faux_shell(&dossier, "sleep 30");
@@ -862,13 +890,15 @@ fn un_rattachement_apres_la_fin_recoit_le_lot_vide() {
 
 #[test]
 fn le_rattachement_fait_redessiner_le_programme() {
-    let script = "trap 'echo winch' WINCH; echo pret; while :; do sleep 0.05; done";
+    // Comme claude (Node), ne redessine que si la taille lue a vraiment changé.
+    let script = r#"d=; while :; do s=$(stty size); [ "$s" != "$d" ] && echo "taille $s" && d=$s; sleep 0.01; done"#;
     let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
-    attendre(&ancienne, "pret");
+    attendre(&ancienne, "taille 24 80");
     let (envoi, nouvelle) = sortie();
-    // Même taille qu'à l'ouverture : le programme est quand même prévenu.
+    // Même taille qu'à l'ouverture : le programme voit quand même un changement, puis la taille.
     terminal.rattacher(envoi, (80, 24)).unwrap();
-    attendre(&nouvelle, "winch");
+    let lu = attendre(&nouvelle, "taille 24 80");
+    assert!(lu.contains("taille 23 80\r\ntaille 24 80"), "{lu:?}");
     terminal.fermer();
 }
 

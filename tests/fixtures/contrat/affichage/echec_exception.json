@@ -13,6 +13,7 @@
     "ecarts": [],
     "etat": "ÉCHEC",
     "externe": false,
+    "generer": true,
     "jeton": "635960f026e44b6c",
     "log": "exemple.log",
     "message": "/chemin/du/depot/pieces/exemple/piece.py a levé une exception",
@@ -152,6 +153,7 @@
   "cas": "echec_exception",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/echec_exception.json",
     "perimes": [],
     "verrou": "libre"

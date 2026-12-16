@@ -275,8 +275,7 @@ function dessinerPiece() {
   // Arrêter caché sous le focus : le focus passe à la ligne d'état.
   if (!a?.arreter && document.activeElement === $("arreter")) ligne.focus();
   $("arreter").hidden = !a?.arreter;
-  // Une pièce disparue ne propose que la fermeture de son terminal.
-  $("generer").disabled = !p || p.disparue;
+  $("generer").disabled = !a?.generer;
   texte($("generer"), a?.relancer ? "Relancer" : "Générer");
   // Grisé mais focalisable : sa raison se lit au clavier par aria-describedby.
   const raison = !ecran.atelier?.bambu
@@ -423,11 +422,11 @@ function dessinerVue3d(p) {
   if (!p) message = "aucune pièce dans pieces/";
   else if (marque === "vide") message = "jamais générée";
   else if (!webgl) message = "vue 3D indisponible (WebGL)";
-  else if (illisible) message = "STL illisible : régénérer";
-  else if (!montre && marque !== "en cours") message = "pas de STL : régénérer";
+  else if (illisible) message = a.generer ? "STL illisible : régénérer" : "STL illisible";
+  else if (!montre && marque !== "en cours") message = a.generer ? "pas de STL : régénérer" : "pas de STL";
   zone.querySelector(".message-3d").hidden = !message || enGrand;
   texte(zone.querySelector(".texte-3d"), message);
-  zone.querySelector(".generer-3d").hidden = !p || p.disparue || marque !== "vide";
+  zone.querySelector(".generer-3d").hidden = !a?.generer || marque !== "vide";
   $("recadrer").hidden = !webgl || !montre || enGrand;
   if (enGrand) bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, true);
   else if (webgl) bandeau(zone.querySelector(".bandeau"), a?.bandeau_3d, montre);
@@ -796,7 +795,7 @@ function fermerEnGrand() {
 
 // Lance le rendu de la pièce `nom`, par défaut celle affichée.
 function generer(nom = piece()?.nom) {
-  if (!nom || ecran.atelier?.pieces.find((p) => p.nom === nom)?.disparue) return;
+  if (!ecran.atelier?.pieces.find((p) => p.nom === nom)?.affichage.generer) return;
   $("refus").hidden = true;
   invoquer("generer", { nom }).catch(refuser("Générer"));
 }

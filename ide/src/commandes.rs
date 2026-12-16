@@ -102,8 +102,9 @@ pub fn photographier(
         .chain(disparues)
         .map(|(nom, filiere)| {
             let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &nom);
-            let vu = affichage(&lu, verrou, file.demande(&nom));
             let disparue = filiere.is_none();
+            let vu = affichage(&lu, verrou, file.demande(&nom));
+            let vu = if disparue { vu.disparue() } else { vu };
             PieceAffichee {
                 export: filiere.and_then(|f| bambu::export(&lu, &vu, f)),
                 affichage: vu,
@@ -356,9 +357,14 @@ pub fn arreter(
     nom: String,
 ) -> Result<(), ErreurDeCommande> {
     let mut runs = verrouiller(&runs);
-    verifier(runs.racine(), &nom)?;
     // Ordre des verrous : `Runs`, puis `Terminaux`.
-    let interdits = verrouiller(&terminaux).groupes();
+    let terminaux = verrouiller(&terminaux);
+    // Une pièce disparue s'arrête tant que son terminal vit.
+    if vivant(&terminaux, &nom).is_err() {
+        verifier(runs.racine(), &nom)?;
+    }
+    let interdits = terminaux.groupes();
+    drop(terminaux);
     runs.arreter(&nom, Instant::now(), &interdits)
         .map_err(ErreurDeCommande::Arret)?;
     drop(runs);
@@ -1932,6 +1938,12 @@ mod tests {
             ligne["terminal"],
             serde_json::json!({"etat": "claude", "message": "pièce disparue", "pastille": true})
         );
+        assert_eq!(ligne["affichage"]["generer"], false);
+        // Arrêter se sert, comme sur une pièce de l'inventaire.
+        assert!(!matches!(
+            arreter(app.state(), app.state(), app.state(), "neuve".to_owned()),
+            Err(ErreurDeCommande::PieceInconnue(_))
+        ));
         // Écrire et fermer se valident sur le terminal vivant ; la pièce n'est jamais notée.
         ecrire(app.handle(), "neuve", "encore\n").unwrap();
         lire_jusqu_a(&sortie, "encore");

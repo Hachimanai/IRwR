@@ -19,6 +19,7 @@
     ],
     "etat": "AVERTISSEMENT",
     "externe": false,
+    "generer": true,
     "jeton": "fb6fbed30eb070cc",
     "log": "exemple.log",
     "message": null,
@@ -169,6 +170,7 @@
   "cas": "avertissement",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/avertissement.json",
     "perimes": [],
     "verrou": "libre"

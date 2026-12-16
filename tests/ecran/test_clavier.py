@@ -1352,7 +1352,7 @@ def test_le_bandeau_de_fermeture_reprend_echap_et_f6_au_terminal(ecran: Ecran) -
 
 def test_la_fin_du_terminal_d_une_piece_disparue_rend_le_focus_a_la_liste(ecran: Ecran) -> None:
     champs = {"filiere": None, "cotes": None, "export": None, "disparue": True}
-    vieille = piece("ok", "vieille", terminal=TERMINAUX["piece_disparue"], **champs)
+    vieille = piece("disparue_en_cours", "vieille", terminal=TERMINAUX["piece_disparue"], **champs)
     ouvrir(ecran, piece("ok"), vieille)
     page = ecran.page
     page.locator('.ligne-piece[data-nom="vieille"]').click()

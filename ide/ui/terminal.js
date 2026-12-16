@@ -290,7 +290,10 @@ function retirer(t) {
     zone.instances.delete(t.nom);
     zone.eteints.add(t.nom);
   }
+  // Le contexte WebGL rendu tout de suite : le navigateur en tient peu, la vue 3D compte.
+  const contextes = [...(t.element?.querySelectorAll("canvas") ?? [])].map((toile) => toile.getContext("webgl2"));
   t.xterm?.dispose();
+  for (const contexte of contextes) contexte?.getExtension("WEBGL_lose_context")?.loseContext();
   t.element?.remove();
 }
 

@@ -14,6 +14,7 @@
     "ecarts": [],
     "etat": "OK",
     "externe": false,
+    "generer": true,
     "jeton": "d3ecde582b4a1905",
     "log": "exemple.log",
     "message": null,
@@ -164,6 +165,7 @@
   "cas": "final_verrou_tenu",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/ok.json",
     "perimes": [],
     "verrou": "tenu"

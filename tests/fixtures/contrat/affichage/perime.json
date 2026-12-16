@@ -20,6 +20,7 @@
     "ecarts": [],
     "etat": "périmé",
     "externe": false,
+    "generer": true,
     "jeton": "d3ecde582b4a1905",
     "log": "exemple.log",
     "message": null,
@@ -172,6 +173,7 @@
   "cas": "perime",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/ok.json",
     "perimes": [
       "commun/jeux.py"

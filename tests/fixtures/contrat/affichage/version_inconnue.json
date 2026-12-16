@@ -10,6 +10,7 @@
     "ecarts": [],
     "etat": "illisible",
     "externe": false,
+    "generer": true,
     "jeton": null,
     "log": null,
     "message": null,
@@ -28,6 +29,7 @@
   "cas": "version_inconnue",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/ok.json, version 2",
     "perimes": [],
     "verrou": "libre"

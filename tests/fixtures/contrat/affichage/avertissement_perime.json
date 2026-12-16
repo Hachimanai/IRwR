@@ -25,6 +25,7 @@
     ],
     "etat": "périmé",
     "externe": false,
+    "generer": true,
     "jeton": "fb6fbed30eb070cc",
     "log": "exemple.log",
     "message": null,
@@ -178,6 +179,7 @@
   "cas": "avertissement_perime",
   "entree": {
     "demande": null,
+    "disparue": false,
     "etat": "etats/avertissement.json",
     "perimes": [
       "commun/jeux.py",
