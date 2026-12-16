@@ -778,7 +778,8 @@ def test_la_fin_garde_la_sortie_lisible_jusqu_a_fermer(ecran: Ecran) -> None:
     assert "dernier mot" in ecran.ecrit("gachette")
     message = TERMINAUX["shell_en_echec"]["message"]
     expect(page.locator("#titre-terminal")).to_have_text(f"terminal · gachette · {message}")
-    expect(page.locator("#replier")).to_be_hidden()
+    # Une sortie finie se replie et se déplie comme une vivante (q019).
+    expect(page.locator("#replier")).to_be_visible()
     # La sortie finie ne prend plus de frappes ; « Fermer » la retire sans confirmation.
     assert xterm(ecran, "gachette").evaluate("e => e.xterm.options.disableStdin")
     page.get_by_role("button", name="Fermer").click()
@@ -1023,9 +1024,9 @@ def test_un_contexte_webgl_perdu_reprend_sinon_le_dit(ecran: Ecran, reprise: boo
     toiles = xterm(ecran, "gachette").locator("canvas").count()
     page.evaluate(
         """(reprise) => {
-      const contexte = [...document.querySelectorAll(".ecran-terminal canvas")]
-        .map((c) => c.getContext("webgl2"))
-        .find(Boolean);
+      const toiles = [...document.querySelectorAll(".ecran-terminal canvas")];
+      for (const toile of toiles) toile.dataset.ancienne = "";
+      const contexte = toiles.map((c) => c.getContext("webgl2")).find(Boolean);
       if (!reprise) {
         const avant = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function (type, ...reste) {
@@ -1042,6 +1043,8 @@ def test_un_contexte_webgl_perdu_reprend_sinon_le_dit(ecran: Ecran, reprise: boo
         expect(page.locator("#message-terminal")).to_be_hidden()
         expect(xterm(ecran, "gachette")).not_to_have_class(re.compile("sans-rendu"))
         assert xterm(ecran, "gachette").locator("canvas").count() == toiles
+        # Un greffon neuf a posé sa propre toile.
+        assert xterm(ecran, "gachette").locator("canvas:not([data-ancienne])").count() >= 1
     else:
         expect(page.locator("#message-terminal")).to_have_text(
             " · rendu WebGL perdu : sortie invisible", timeout=6000
@@ -1049,3 +1052,87 @@ def test_un_contexte_webgl_perdu_reprend_sinon_le_dit(ecran: Ecran, reprise: boo
         expect(xterm(ecran, "gachette")).to_have_class(re.compile("sans-rendu"))
         expect(page.locator("#fermer-terminal")).to_be_visible()
         assert ecran.appels("terminal_fermer") == []
+
+
+def test_une_ouverture_lente_ne_vole_pas_le_focus(ecran: Ecran) -> None:
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette"))
+    page = ecran.page
+    ecran.retenir("terminal_ouvrir")
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    page.locator("#generer").focus()
+    ecran.relacher()
+    expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+    expect(page.locator("#generer")).to_be_focused()
+
+
+def test_une_sortie_finie_repliee_se_deplie(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    # Replié d'office : le focus va sur « Déplier », pas sur un xterm invisible.
+    expect(page.get_by_role("button", name="Déplier")).to_be_focused()
+    ecran.sortir("gachette", "dernier mot\r\n")
+    ecran.sortir("gachette", "")
+    emettre(ecran, *pieces)
+    page.get_by_role("button", name="Déplier").click()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    attendre_sortie(ecran, "gachette", "dernier mot")
+
+
+def test_un_terminal_qui_a_le_focus_retrecit_au_lieu_de_se_replier(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    zone = xterm(ecran, "gachette")
+    expect(zone.locator("textarea")).to_be_focused()
+    page.set_viewport_size({"width": 1440, "height": 600})
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    page.wait_for_function("() => document.querySelector('.ecran-terminal').xterm.rows < 15")
+    assert zone.evaluate("e => e.xterm.rows") >= 6
+    expect(zone.locator("textarea")).to_be_focused()
+    assert page.locator("#zone-3d").bounding_box()["height"] >= 160
+
+
+def test_un_rattachement_en_echec_se_dit_et_se_ferme_quand_meme(ecran: Ecran) -> None:
+    # Seul le greffon WebGL d'xterm.js se voit refuser son contexte, pas la vue 3D.
+    ecran.page.add_init_script(
+        """{
+      const avant = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...reste) {
+        const xterm = type === "webgl2" && new Error().stack.includes("addon-webgl");
+        return xterm ? null : avant.call(this, type, ...reste);
+      };
+    }"""
+    )
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette", "claude_introuvable"))
+    page = ecran.page
+    # Le message du cœur et l'échec local se lisent tous deux.
+    expect(page.locator("#message-terminal")).to_have_text(
+        "claude introuvable via fish : voir docs/postes.md · terminal indisponible : rendu WebGL impossible"
+    )
+    assert ecran.appels("terminal_ouvrir") == []
+    page.locator("#fermer-terminal").click()
+    expect(page.locator("#texte-confirmation")).to_have_text("Fermer le terminal de gachette ? le shell s'arrête")
+    page.locator("#confirmer-terminal").click()
+    attendre_appels(ecran, "terminal_fermer", 1)
+    assert ecran.appels("terminal_fermer") == [{"nom": "gachette"}]
+
+
+def test_un_rattachement_ne_relance_pas_un_terminal_fini_pendant_le_chargement(ecran: Ecran) -> None:
+    page = ecran.page
+    retenues: list[Any] = []
+    page.route("**/xterm/xterm.mjs", lambda route: retenues.append(route))
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette", "shell"))
+    while not retenues:
+        page.wait_for_timeout(20)
+    emettre(ecran, avec_terminal("ok", "gachette"))
+    retenues[0].continue_()
+    page.wait_for_timeout(300)
+    assert ecran.appels("terminal_ouvrir") == []
+    expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()

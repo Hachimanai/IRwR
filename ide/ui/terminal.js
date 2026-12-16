@@ -150,6 +150,10 @@ function disposer() {
   const monte = Boolean(t?.xterm) && !t.enVol;
   const vivant = monte && !t.fini;
   const possibles = lignesPossibles();
+  // Le repli imposé cesse quand la hauteur choisie tient ; un terminal qui a le focus rétrécit
+  // au lieu de se replier.
+  if (zone.hauteur <= possibles) zone.force = false;
+  else if (monte && t.element.contains(document.activeElement)) zone.force = true;
   const plie = replie(possibles);
   const rangs = lignes(possibles);
   section.classList.toggle("replie", plie);
@@ -159,7 +163,9 @@ function disposer() {
   // Un terminal caché ou replié garde sa dernière taille.
   if (monte && !plie) ajuster(t, rangs, true);
 
-  const confirme = Boolean(t) && zone.confirmation === p.nom;
+  const confirme = Boolean(p) && zone.confirmation === p.nom;
+  // Vivant pour le cœur sans instance ici (rattachement en échec) : seul « Fermer » l'arrête.
+  const orphelin = !t && ["claude", "shell"].includes(etat);
   const ouvrir = $("ouvrir-terminal");
   const montrerOuvrir = Boolean(p) && !p.disparue && !vivant && !confirme;
   ouvrir.hidden = !montrerOuvrir;
@@ -173,7 +179,8 @@ function disposer() {
   // En-tête : « terminal · <nom> », ce qui tourne et le message du cœur, sauf s'il est la raison.
   const titre = monte || Boolean(p?.disparue);
   const alerte = t?.alerte ?? (p && zone.alerte?.nom === p.nom ? zone.alerte.texte : null);
-  const message = (raison === p?.terminal.message ? null : p?.terminal.message) || alerte;
+  const coeur = raison === p?.terminal.message ? null : p?.terminal.message;
+  const message = [coeur, alerte].filter(Boolean).join(" · ");
   $("titre-terminal").hidden = confirme || (!titre && !message);
   $("nom-terminal").hidden = !titre;
   if (p) texte($("nom-terminal"), `terminal · ${p.nom}`);
@@ -181,13 +188,13 @@ function disposer() {
   texte($("message-terminal"), message ? `${titre ? " · " : ""}${message}` : "");
   $("message-terminal").hidden = !message;
 
-  $("replier").hidden = !vivant || confirme;
+  $("replier").hidden = !monte || confirme;
   texte($("replier"), plie ? "Déplier" : "Replier");
   const bloque = possibles < LIGNES_MIN;
   $("replier").setAttribute("aria-disabled", String(plie && bloque));
-  texte($("raison-replier"), plie && bloque && vivant ? "fenêtre trop basse pour 6 lignes" : null);
-  $("fermer-terminal").hidden = !monte || confirme;
-  $("barre").hidden = !vivant || plie || confirme;
+  texte($("raison-replier"), plie && bloque && monte ? "fenêtre trop basse pour 6 lignes" : null);
+  $("fermer-terminal").hidden = !(monte || orphelin) || confirme;
+  $("barre").hidden = !monte || plie || confirme;
 
   $("confirmation").hidden = !confirme;
   for (const bouton of document.querySelectorAll(".confirmation-terminal")) bouton.hidden = !confirme;
@@ -208,21 +215,19 @@ export function ouvrirTerminal(nom = zone.choisie, demande = true) {
   zone.eteints.delete(nom);
   const t = { nom, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
   zone.instances.set(nom, t);
-  zone.alerte = null;
+  if (zone.alerte?.nom === nom) zone.alerte = null;
   disposer();
-  charger().then(
-    (modules) => monter(t, modules, demande),
-    (erreur) => {
-      abandonner(t, `terminal indisponible : ${String(erreur)}`);
-    },
-  );
+  charger()
+    .then((modules) => monter(t, modules, demande))
+    .catch((erreur) => abandonner(t, `terminal indisponible : ${String(erreur)}`));
 }
 
 // Retire l'instance `t`, montée ou non, et dit `alerte` dans la zone.
 function abandonner(t, alerte) {
   if (zone.instances.get(t.nom) !== t) return;
   retirer(t);
-  zone.alerte = alerte ? { nom: t.nom, texte: alerte } : null;
+  if (alerte) zone.alerte = { nom: t.nom, texte: alerte };
+  else if (zone.alerte?.nom === t.nom) zone.alerte = null;
   disposer();
 }
 
@@ -255,6 +260,12 @@ function rendre(t, WebglAddon) {
 function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   if (zone.instances.get(t.nom) !== t) return;
   const { nom } = t;
+  // Un rattachement ne lance rien : le terminal a pu finir pendant le chargement.
+  const p = zone.pieces.find((x) => x.nom === nom);
+  if (!demande && !["claude", "shell"].includes(p?.terminal.etat)) {
+    abandonner(t, null);
+    return;
+  }
   t.element = document.createElement("div");
   t.element.className = "ecran-terminal cache";
   t.element.dataset.nom = nom;
@@ -310,7 +321,11 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
       t.enVol = false;
       t.lance = true;
       disposer();
-      if (demande && zone.choisie === nom && $("fermeture").hidden) t.xterm.focus();
+      const actif = document.activeElement;
+      const libre = actif === document.body || $("terminal").contains(actif);
+      if (!demande || zone.choisie !== nom || !$("fermeture").hidden || !libre) return;
+      if ($("terminal").classList.contains("replie")) $("replier").focus();
+      else t.xterm.focus();
     },
     (erreur) => {
       abandonner(t, "");
@@ -328,14 +343,16 @@ function acquitter(nom, octets) {
 // demandée ; le focus passe à l'en-tête.
 function finir(t) {
   if (zone.instances.get(t.nom) !== t || t.fini) return;
-  const avaitLeFocus = t.element?.contains(document.activeElement);
+  const dansXterm = Boolean(t.element?.contains(document.activeElement));
+  const avaitLeFocus = $("terminal").contains(document.activeElement);
   t.fini = true;
   t.enVol = false;
   if (t.xterm) t.xterm.options.disableStdin = true;
   if (t.ferme || !t.xterm) retirer(t);
   if (zone.confirmation === t.nom) zone.confirmation = null;
   disposer();
-  if (!avaitLeFocus) return;
+  const actif = document.activeElement;
+  if (!avaitLeFocus || (!dansXterm && actif !== document.body && actif.offsetParent)) return;
   const suivant = [$("ouvrir-terminal"), $("fermer-terminal")].find((b) => !b.hidden);
   suivant?.focus();
 }
@@ -343,26 +360,29 @@ function finir(t) {
 // « Fermer » : retire une sortie finie ; demande confirmation pour un programme qui tourne.
 function fermer() {
   const t = zone.instances.get(zone.choisie);
-  if (!t) return;
-  if (t.fini) {
+  if (t?.fini) {
     retirer(t);
     disposer();
     $("ouvrir-terminal").focus();
     return;
   }
-  zone.confirmation = t.nom;
+  zone.confirmation = zone.choisie;
   disposer();
   $("annuler-terminal").focus();
 }
 
 function confirmer() {
-  const t = zone.instances.get(zone.confirmation);
+  const nom = zone.confirmation;
+  const t = zone.instances.get(nom);
   zone.confirmation = null;
   disposer();
-  if (!t) return;
-  t.ferme = true;
+  if (!nom) return;
+  if (t) t.ferme = true;
   $("fermer-terminal").focus();
-  invoquer("terminal_fermer", { nom: t.nom }).catch(zone.refuser("terminal"));
+  invoquer("terminal_fermer", { nom }).catch((erreur) => {
+    if (t) t.ferme = false;
+    zone.refuser("terminal")(erreur);
+  });
 }
 
 // Annule la confirmation de fermeture ; vrai si elle était posée (Échap).
@@ -400,14 +420,13 @@ function glisser(evenement) {
     zone.force = false;
     disposer();
   };
+  // La capture se perd au lâcher, à l'annulation comme quand la barre se cache.
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
-    barre.removeEventListener("pointerup", lacher);
-    barre.removeEventListener("pointercancel", lacher);
+    barre.removeEventListener("lostpointercapture", lacher);
   };
   barre.addEventListener("pointermove", suivre);
-  barre.addEventListener("pointerup", lacher);
-  barre.addEventListener("pointercancel", lacher);
+  barre.addEventListener("lostpointercapture", lacher);
 }
 
 // Branche les contrôles de la zone ; `refuser` dit un refus du cœur dans la ligne des refus.

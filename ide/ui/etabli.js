@@ -411,7 +411,7 @@ function dessinerVue3d(p) {
   else if (!montre && marque !== "en cours") message = "pas de STL : régénérer";
   zone.querySelector(".message-3d").hidden = !message || enGrand;
   texte(zone.querySelector(".texte-3d"), message);
-  zone.querySelector(".generer-3d").hidden = !p || marque !== "vide";
+  zone.querySelector(".generer-3d").hidden = !p || p.disparue || marque !== "vide";
   $("recadrer").hidden = !webgl || !montre || enGrand;
   if (enGrand) bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, true);
   else if (webgl) bandeau(zone.querySelector(".bandeau"), a?.bandeau_3d, montre);
@@ -780,7 +780,7 @@ function fermerEnGrand() {
 
 // Lance le rendu de la pièce `nom`, par défaut celle affichée.
 function generer(nom = piece()?.nom) {
-  if (!nom || piece()?.disparue) return;
+  if (!nom || ecran.atelier?.pieces.find((p) => p.nom === nom)?.disparue) return;
   $("refus").hidden = true;
   invoquer("generer", { nom }).catch(refuser("Générer"));
 }
