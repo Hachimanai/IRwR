@@ -23,6 +23,7 @@
   --taille-meta: 12px;
   --focus-epaisseur: 2px;
   --focus-decalage: 2px;
+  --defilement: 8px;
   --grise: 0.55;
   --fondu: 150ms;
 }
@@ -72,8 +73,8 @@ body {
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--defilement);
+  height: var(--defilement);
 }
 
 ::-webkit-scrollbar-track {

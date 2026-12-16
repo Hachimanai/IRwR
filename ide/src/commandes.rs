@@ -492,8 +492,10 @@ fn refus_du_terminal(erreur: std::io::Error) -> ErreurDeCommande {
 }
 
 /// Ouvre le terminal de la pièce de l'inventaire à la taille de sa zone, ou rattache à ce `canal`
-/// celui qui vit. Rust choisit le programme : `claude`, puis le shell.
+/// celui qui vit. Rust choisit le programme : `claude`, puis le shell. `rattacher` : ne lance
+/// rien ; sans terminal vivant, le canal reçoit le lot vide de fin.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn terminal_ouvrir<R: Runtime>(
     app: AppHandle<R>,
     ecran: State<'_, Mutex<Ecran>>,
@@ -502,6 +504,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
     canal: Channel,
     colonnes: u16,
     lignes: u16,
+    rattacher: bool,
 ) -> Result<(), ErreurDeCommande> {
     let sortie = move || -> terminal::Sortie {
         let canal = canal.clone();
@@ -528,6 +531,10 @@ pub async fn terminal_ouvrir<R: Runtime>(
             return vivant
                 .rattacher(sortie(), taille)
                 .map_err(refus_du_terminal);
+        }
+        if rattacher {
+            sortie()(Vec::new());
+            return Ok(());
         }
     }
     let racine = verrouiller(&ecran).racine.clone();
@@ -1618,6 +1625,16 @@ mod tests {
         nom: &str,
         taille: (u16, u16),
     ) -> (Result<(), ErreurDeCommande>, Receiver<Vec<u8>>) {
+        demander_terminal(app, nom, taille, false)
+    }
+
+    /// `terminal_ouvrir` ; `rattacher` : seulement rattacher un terminal vivant.
+    fn demander_terminal<R: Runtime>(
+        app: &AppHandle<R>,
+        nom: &str,
+        taille: (u16, u16),
+        rattacher: bool,
+    ) -> (Result<(), ErreurDeCommande>, Receiver<Vec<u8>>) {
         let (canal, reception) = canal();
         let ouvert = tauri::async_runtime::block_on(terminal_ouvrir(
             app.clone(),
@@ -1627,6 +1644,7 @@ mod tests {
             canal,
             taille.0,
             taille.1,
+            rattacher,
         ));
         (ouvert, reception)
     }
@@ -1737,6 +1755,49 @@ mod tests {
         attendre_que(|| lances(&racine) >= 2, "claude de neuve");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(lances(&racine), 2, "deux claude pour neuve");
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn rattacher_seulement_ne_lance_rien_et_rend_la_fin_sans_terminal_vivant() {
+        let racine = depot("terminal-rattacher");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let fin = |reception: &Receiver<Vec<u8>>| {
+            let lot = reception.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(lot.is_empty(), "{lot:?}");
+        };
+        let (rattache, sortie) = demander_terminal(app.handle(), "exemple", (80, 24), true);
+        rattache.unwrap();
+        fin(&sortie);
+        assert_eq!(lances(&racine), 0, "un rattachement a lancé claude");
+        assert_eq!(
+            zone(app.handle(), "exemple").etat,
+            affichage::EtatDuTerminal::Aucun
+        );
+
+        // Vivant : rattaché au nouveau canal, sans second enfant.
+        let (ouvert, premiere) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
+        ouvert.unwrap();
+        lire_jusqu_a(&premiere, "claude ");
+        let (rattache, seconde) = demander_terminal(app.handle(), "exemple", (80, 24), true);
+        rattache.unwrap();
+        ecrire(app.handle(), "exemple", "bonjour\n").unwrap();
+        lire_jusqu_a(&seconde, "bonjour");
+        assert_eq!(lances(&racine), 1);
+
+        // Fini : la fin, et toujours aucun lancement.
+        tauri::async_runtime::block_on(terminal_fermer(app.state(), "exemple".to_owned())).unwrap();
+        attendre_que(
+            || zone(app.handle(), "exemple").etat == affichage::EtatDuTerminal::Aucun,
+            "fin du terminal",
+        );
+        let (rattache, apres) = demander_terminal(app.handle(), "exemple", (80, 24), true);
+        rattache.unwrap();
+        fin(&apres);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(lances(&racine), 1, "un rattachement a relancé claude");
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
     }

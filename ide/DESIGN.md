@@ -86,10 +86,11 @@ Rien sous 12 px.
 | --- | --- | --- |
 | `--focus-epaisseur` | `2px` | anneau de focus, à l'ambre |
 | `--focus-decalage` | `2px` | décalage de l'anneau |
+| `--defilement` | `8px` | largeur des barres de défilement, celle d'xterm.js comprise |
 
 - Anneau de focus : `--focus-epaisseur` en `--action`, décalé de `--focus-decalage`, au
   clavier seulement (`:focus-visible`).
-- Barres de défilement fines en `--bordure`.
+- Barres de défilement fines : `--defilement` de large, en `--bordure`.
 - Sélection en `--selection` ; curseur de saisie en `--action`.
 
 ## Mouvement

@@ -700,6 +700,10 @@ def test_ouvrir_montre_la_sortie_l_acquitte_et_pose_la_pastille(ecran: Ecran) ->
     ouvrir_le_terminal(ecran, *pieces, nom="gachette")
     [appel] = ecran.appels("terminal_ouvrir")
     assert appel["nom"] == "gachette" and appel["colonnes"] > 0 and appel["lignes"] == 15
+    # À la demande : le cœur lance le programme s'il ne vit pas.
+    assert appel["rattacher"] is False
+    # Barre de défilement fine, à la largeur du jeton --defilement.
+    assert xterm(ecran, "gachette").locator(".scrollbar.vertical").evaluate("e => e.offsetWidth") == 8
     ecran.sortir("gachette", "bonjour\r\n")
     attendre_sortie(ecran, "gachette", "bonjour")
     assert attendre_appels(ecran, "terminal_lu", 1) == [{"nom": "gachette", "octets": 9}]
@@ -745,6 +749,8 @@ def test_une_page_neuve_rattache_ses_terminaux_vivants_a_la_taille_de_la_zone(ec
     assert sorted(a["nom"] for a in appels) == ["gachette", "rafale"]
     assert {(a["colonnes"], a["lignes"]) for a in appels} == {(appels[0]["colonnes"], 15)}
     assert appels[0]["colonnes"] > 80
+    # Rattacher seulement : une page neuve ne lance jamais de programme.
+    assert {a["rattacher"] for a in appels} == {True}
     expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
     expect(xterm(ecran, "rafale")).to_have_class(re.compile(r"\bcache\b"))
     # Rattaché sans demande : le focus ne quitte pas la liste.
@@ -1159,3 +1165,37 @@ def test_un_repli_impose_sous_6_lignes_donne_le_focus_a_deplier(ecran: Ecran) ->
     expect(deplier).to_be_focused()
     expect(deplier).to_have_attribute("aria-disabled", "true")
     expect(page.locator("#raison-replier")).to_have_text("replier la trace pour 6 lignes")
+
+
+def test_un_rattachement_sans_terminal_vivant_ne_laisse_rien(ecran: Ecran) -> None:
+    page = ecran.page
+    retenues: list[Any] = []
+    page.route("**/xterm/xterm.mjs", lambda route: retenues.append(route))
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette", "shell"))
+    while not retenues:
+        page.wait_for_timeout(20)
+    ecran.retenir("terminal_ouvrir")
+    retenues[0].continue_()
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    # Le cœur n'a plus de terminal vivant : le lot de fin arrive avant la réponse.
+    expect(xterm(ecran, "gachette")).to_have_count(1)
+    ecran.sortir("gachette", "")
+    ecran.relacher()
+    expect(page.locator(".ecran-terminal")).to_have_count(0)
+    emettre(ecran, avec_terminal("ok", "gachette"))
+    expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+
+
+def test_une_sortie_finie_dont_la_piece_quitte_la_liste_se_retire(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette"), avec_terminal("ok", "rafale")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    ecran.sortir("gachette", "dernier mot\r\n")
+    attendre_sortie(ecran, "gachette", "dernier mot")
+    ecran.sortir("gachette", "")
+    emettre(ecran, *pieces)
+    expect(xterm(ecran, "gachette")).to_have_count(1)
+    emettre(ecran, pieces[1])
+    expect(page.locator(".ecran-terminal")).to_have_count(0)

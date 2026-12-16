@@ -239,7 +239,7 @@ export function ouvrirTerminal(nom = zone.choisie, demande = true) {
   if (demande && (p?.disparue || ["ouverture", "autre fenêtre"].includes(p?.terminal.etat))) return;
   if (avant) retirer(avant);
   zone.eteints.delete(nom);
-  const t = { nom, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
+  const t = { nom, rattachement: !demande, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
   zone.instances.set(nom, t);
   if (zone.alerte?.nom === nom) zone.alerte = null;
   disposer();
@@ -304,6 +304,8 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
     fontFamily: variable("--police-mono"),
     fontSize: parseFloat(variable("--taille-texte")),
     theme: theme(),
+    // Largeur de la barre de défilement.
+    overviewRuler: { width: parseFloat(variable("--defilement")) },
     // Un lien OSC 8 ne s'ouvre pas : la fenêtre ne quitte pas l'écran.
     linkHandler: { activate() {} },
   });
@@ -333,6 +335,7 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
     }),
     colonnes: t.xterm.cols,
     lignes: t.xterm.rows,
+    rattacher: !demande,
   });
   // Les frappes partent une à une, dans l'ordre, une fois le terminal ouvert.
   t.file = ouverture.catch(() => {});
@@ -374,7 +377,8 @@ function finir(t) {
   t.fini = true;
   t.enVol = false;
   if (t.xterm) t.xterm.options.disableStdin = true;
-  if (t.ferme || !t.xterm) retirer(t);
+  // Fermé à la demande, ou rattachement sans terminal vivant : rien à relire.
+  if (t.ferme || !t.xterm || (t.rattachement && !t.lance)) retirer(t);
   if (zone.confirmation === t.nom) zone.confirmation = null;
   disposer();
   const actif = document.activeElement;
@@ -467,5 +471,4 @@ export function brancherTerminal(refuser) {
   $("replier").addEventListener("click", basculer);
   $("barre").addEventListener("pointerdown", glisser);
   new ResizeObserver(disposer).observe($("zone-3d"));
-  window.addEventListener("resize", disposer);
 }
