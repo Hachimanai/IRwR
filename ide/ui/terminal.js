@@ -519,8 +519,8 @@ function glisser(evenement) {
     voulu = borner(Math.round((corps - (mouvement.clientY - depart)) / c));
     regler(voulu, plafond);
   };
-  // La capture se perd au lâcher, à l'annulation comme quand la barre se cache. Lâchée aux lignes
-  // de départ, la barre n'a rien choisi : la hauteur choisie reste, même rognée par la fenêtre.
+  // La capture se perd au lâcher, à l'annulation comme quand la barre se cache. Lâchée sur sa
+  // ligne de départ, elle garde la hauteur choisie.
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
     barre.removeEventListener("lostpointercapture", lacher);

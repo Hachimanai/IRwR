@@ -1,6 +1,6 @@
 //! Préférences de l'écran : dernière pièce affichée, dépli « +6 vues », hauteur et repli du
 //! terminal, dans le dossier de configuration de l'appli, hors du dépôt. Absentes ou illisibles,
-//! elles valent les défauts ; un champ absent vaut le sien.
+//! elles valent les défauts.
 
 use crate::inventaire::{FICHIERS, Piece};
 use serde::{Deserialize, Serialize};
