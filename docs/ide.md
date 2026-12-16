@@ -176,7 +176,10 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
 - **Programmes**, choisis par Rust, dossier = racine du dépôt :
   `claude --session-id <uuid> --name <nom> --append-system-prompt …`, l'UUID (v8) tiré du
   SHA-256 du nom ; rouvrir la pièce reprend sa conversation tant que Claude Code la garde.
-  Session déjà prise : une seule relance, `claude --resume <uuid>`. `claude` sorti, le shell
+  Session déjà prise : une seule relance, `claude --resume <uuid>`. Une session tenue par un
+  `claude` vivant ailleurs (onglet Konsole, même pièce dans un autre clone ou worktree : l'UUID
+  ne dépend que du nom) n'est pas distinguée d'une session dormante : la reprise s'y fait
+  quand même, et deux `claude` peuvent écrire la même session. `claude` sorti, le shell
   de l'utilisateur (`$SHELL -i`, sinon celui de `passwd`) prend le même terminal ; sa sortie
   finit le terminal.
 - **Environnement** : celui de l'appli sans `CLAUDECODE` ni `CLAUDE_CODE_*`, avec
