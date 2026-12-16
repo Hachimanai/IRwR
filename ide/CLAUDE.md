@@ -1,7 +1,8 @@
 # IDE de l'atelier (`ide/`)
 
 Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, leurs vues et leur état,
-réécrit les cotes littérales et lance `uv run generer <nom>`. La géométrie reste en Python :
+réécrit les cotes littérales, lance `uv run generer <nom>` et tient un terminal par pièce, où
+tourne `claude`. La géométrie reste en Python :
 l'appli n'en calcule aucune. Architecture et jalons : `docs/ide.md`.
 
 Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par les tests.
@@ -10,16 +11,17 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 
 | Chemin | Rôle |
 | --- | --- |
-| `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`, `bambu`) |
-| `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; arrête les runs à la fermeture |
-| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`, `noter_preferences`, `ouvrir_bambu` et `tracer_ecran`, événement `affichage` (cotes et export de chaque pièce compris), portée du protocole asset, fils de surveillance et des runs |
+| `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, `trouver` (un programme dans un `PATH`), puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`, `bambu`, `terminal`) |
+| `src/terminal.rs` | terminal d'une pièce : pseudo-terminal, `claude` sur la session de la pièce puis le shell, fils lecteur, écrivain et de vie, fermeture au groupe, verrou d'instance, capture du `PATH` du shell |
+| `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; retient la fermeture de la fenêtre (bandeau de l'écran), ferme sans bandeau sur un signal (SIGINT, SIGTERM, SIGHUP) ; arrête les terminaux et les runs à la sortie |
+| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`, `noter_preferences`, `ouvrir_bambu`, `tracer_ecran`, `terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`, `terminal_fermer`, `terminal_lu`, `quitter` et `fermeture_montree` ; événements `affichage` (cotes, export et terminal de chaque pièce compris) et `fermeture` ; portée du protocole asset, fils de surveillance et des runs, état `Mutex<Terminaux>` |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
-| `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, `etabli.js` (l'Établi : liste, ligne d'état, zone 3D, vues, trace, cotes), `vue3d.js` (vue 3D du STL) |
-| `ui/three/`, `ui/fonts/` | copies de three.js et des polices ; version, licence et sha256 dans leur `SOURCES.md` |
+| `ui/` | écran servi tel quel : `index.html`, `styles.css`, `pont.js`, `etabli.js` (l'Établi : liste, ligne d'état, zone 3D, vues, trace, cotes, bandeau de fermeture, clavier), `vue3d.js` (vue 3D du STL), `terminal.js` (zone du terminal : xterm.js, en-tête, barre, repli, fermeture) |
+| `ui/three/`, `ui/fonts/`, `ui/xterm/` | copies de three.js, des polices et d'xterm.js (avec `addon-fit` et `addon-webgl`) ; version, licence, sha256 et lignes retouchées dans leur `SOURCES.md` |
 | `DESIGN.md` | seule source des jetons de design |
-| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) ; runs sur un faux `generer` et arrêt d'un vrai run Blender (`runs.rs`, sauté sans Blender) |
+| `tests/` | garde-fous de la configuration (`configuration.rs`) et des jetons (`jetons.rs`, thème du terminal compris) ; verrou d'un vrai `generer` (`generer.rs`, demande uv et l'environnement synchronisé) ; runs sur un faux `generer` et arrêt d'un vrai run Blender (`runs.rs`, sauté sans Blender) ; terminaux sur de vrais pseudo-terminaux (`terminal.rs`) |
 | `ide.sh` | construit, teste et lance ; `--test` sans lancer |
 | `ouvrir.sh` | lance sans tests : recompile en release si le code a changé ; `--menu` écrit l'entrée de menu du bureau qui le lance |
 
@@ -41,18 +43,25 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 - **Contrat avec `generer`** : `.claude/rules/contrat.md`. `out/<nom>.json` se lit, ne s'écrit
   jamais ici. Une règle recopiée de Python se teste sur `tests/fixtures/contrat/`.
 - **Pas de Node** : ni `package.json` ni outil de construction. JS et CSS servis tels quels ;
-  three.js copié dans `ide/`, avec sa version et sa licence.
+  three.js et xterm.js copiés dans `ide/`, avec leur version et leur licence.
 - **Sécurité Tauri** :
   - CSP sans aucune origine distante ;
   - permissions (capabilities) limitées au dépôt ;
-  - une seule commande écrit dans le dépôt (`ecrire_cote`), et seulement dans
+  - `ecrire_cote` reste la seule commande qui écrit un fichier du dépôt, et seulement
     `pieces/<nom>/piece.py` ou `scene.py` ; `noter_preferences` écrit hors du dépôt, dans
-    `preferences.json` du dossier de configuration de l'appli ;
+    `preferences.json` du dossier de configuration de l'appli, comme le verrou
+    `terminaux.lock` ; `terminal_ecrire` transmet des frappes à un processus que l'écran n'a
+    pas choisi ;
   - `<nom>` validé par la règle de nom avant tout usage ;
-  - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`) : l'écran ne
-    donne que le nom, la taille et les frappes ; Rust choisit programme, arguments, dossier et
-    environnement. Une frappe vaut une commande lancée avec les droits de l'utilisateur, hors de
-    la règle « une seule commande écrit » : d'où la CSP sans origine distante ;
+  - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`,
+    `terminal_fermer`, `terminal_lu`) : l'écran ne donne que le nom, la taille, les frappes et
+    les octets affichés ; Rust choisit programme, arguments, dossier et environnement (hérité,
+    sans `CLAUDECODE` ni `CLAUDE_CODE_*`). Ouvrir lance seulement pour une pièce de
+    l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
+    terminaux vivants, pièce disparue comprise ;
+  - menace acceptée : une page compromise taperait des commandes avec les droits de
+    l'utilisateur ; parades : CSP sans origine distante, aucune page distante chargée, garde de
+    navigation, programme et arguments fixés par Rust ;
   - `uv` lancé directement, jamais à travers un shell ;
   - Bambu Studio (`ouvrir_bambu`) aussi : cherché au démarrage comme dans `init.sh`
     (`bambu-studio`, `BambuStudio`, puis `flatpak run com.bambulab.BambuStudio`), dans les
@@ -82,7 +91,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   `http://asset.localhost` dans `img-src` et `connect-src` seulement, pour les PNG et le STL ;
   `blob:` dans `img-src` seul, pour les PNG que l'écran garde en mémoire. `'unsafe-inline'`
   dans `style-src-elem` seul, pour les balises `<style>` d'xterm.js (rendu WebGL du
-  terminal) ; `script-src` et `style-src` restent `'self'`.
+  terminal, seul admis) ; `script-src` et `style-src` restent `'self'`.
 - **Protocole asset** : `assetProtocol.scope` reste vide dans `tauri.conf.json` ; `preparer`
   (`commandes.rs`) ouvre `<racine>/out/` au démarrage. Tauri y refuse `..`, les fichiers cachés
   et un lien qui sort de `out/` (testé). L'écran forme l'adresse par `adresseDeSortie` de
@@ -100,16 +109,21 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   Couleurs, polices et tailles de texte : seulement les variables de `ui/styles.css`,
   recopiées de `DESIGN.md`.
 - **Clavier** : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
-  qui agit selon le focus. Ctrl+Entrée valide un champ de cote modifié, Générer ailleurs ;
-  Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
+  qui agit selon le focus. Le bandeau de fermeture de la fenêtre passe avant tout : Échap
+  l'annule, F6 y ramène. Sinon, dans un terminal vivant, toutes les touches vont au programme
+  sauf F6 (laissée par `attachCustomKeyEventHandler` de `terminal.js`), qui revient à la pièce
+  affichée de la liste ; ailleurs, F6 va au terminal de la pièce affichée, sinon au premier
+  bouton de son en-tête. Échap sur l'en-tête du terminal annule sa confirmation de fermeture ;
+  ↑↓ sur la barre change la hauteur d'une ligne. Ctrl+Entrée valide un champ de cote modifié,
+  Générer ailleurs ; Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
   d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
   tabulation et ne note la pièce affichée qu'après 300 ms sans nouveau pas. Un clic sur
   Générer qui quitte un champ de cote modifié, comme Ctrl+Entrée, écrit la cote sans Générer en
   plus, car l'écriture relance le rendu ; Générer suit si la cote revient « inchangée ». Les
   écritures de cote partent une à une, chacune sur l'empreinte laissée par la précédente.
-  Ordre de tabulation : liste, pièce, vues et cotes, puis l'en-tête, dernier du DOM et placé
-  en haut par la feuille de style. Un bouton indisponible avec une raison reste
-  focalisable (`aria-disabled`, raison par `aria-describedby`, montrée au focus clavier).
+  Ordre de tabulation : liste, pièce, vues et cotes, barre, boutons de l'en-tête du terminal,
+  terminal, puis l'en-tête, dernier du DOM et placé en haut par la feuille de style. Un bouton
+  indisponible avec une raison reste focalisable (`aria-disabled`, raison par `aria-describedby`, montrée au focus clavier).
 - **Vue 3D** (`ui/vue3d.js`) : l'angle de départ se lit dans `vues.iso_avant_droite` de l'état,
   jamais recopié de `atelier/rendu.py` ; comportement : `docs/ide.md`, « Écran ».
 - **three.js** : s'importe par chemin relatif (`./three/three.module.js`) ; les modules
@@ -133,7 +147,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   - à la fin d'un run, le groupe reçoit SIGKILL avant que son chef soit récolté : aucun
     petit-fils ne reste, et le numéro de groupe ne peut pas avoir été repris ;
   - Arrêter un run de terminal : aucun signal hors de la garde `groupe_a_signaler`
-    (`docs/ide.md`, « Arrêter ») ;
+    (`docs/ide.md`, « Arrêter »), qui refuse aussi le groupe du chef de chaque terminal vivant
+    (`Terminaux::groupes`), au premier signal comme au SIGKILL ;
   - `runs` reçoit la commande à lancer (`Commande`) : les tests lancent un faux `generer` ;
   - une ligne par run (début UTC, pièce, déclencheur, durée, code) dans
     `<app_log_dir>/runs.log`, hors du dépôt ; un lancement impossible (« uv introuvable »)
@@ -178,8 +193,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     `refus`) dans `tests/fixtures/contrat/ecrire_cote/`, que le bouchon du banc rend ;
   - le lecteur suit les fins de ligne de Python (`\n`, `\r\n`, `\r` seul), la marque
     d'ordre des octets et les f-strings imbriquées de Python 3.12.
-- **Préférences** (`preferences`) : dernière pièce affichée et dépli « +6 vues », dans
-  `<app_config_dir>/preferences.json`, hors du dépôt :
+- **Préférences** (`preferences`) : dernière pièce affichée, dépli « +6 vues », hauteur du
+  terminal en lignes (`hauteur_terminal`, 15 par défaut, gardée telle quelle : l'écran la
+  borne) et repli choisi (`terminal_replie`), dans `<app_config_dir>/preferences.json`, hors du
+  dépôt ; un fichier sans ces deux champs se relit :
   - absent, illisible, trop gros, pas un fichier régulier ou JSON faux (champ inconnu compris) :
     les défauts, l'erreur tracée une fois ; ouvert sans attente, comme la sonde du verrou ;
   - `preferences` rouvre la dernière pièce si elle est dans l'inventaire, sinon celle dont la
@@ -191,6 +208,29 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     `atelier` dans `tests/fixtures/contrat/atelier.json` : le bouchon du banc d'écran les lit ;
   - un temporaire laissé (lien, tube nommé) est supprimé puis recréé (`create_new`), jamais
     suivi.
+- **Terminaux** (`terminal`, comportement : `docs/ide.md`, « Terminal de la pièce ») :
+  - pseudo-terminal par `posix_openpt` avec `O_CLOEXEC`, esclave ouvert `O_CLOEXEC` et gardé
+    par l'appli pour lancer `claude` puis le shell : aucun run ni autre terminal n'hérite d'un
+    bout ;
+  - chaque programme est chef d'une session neuve (son groupe est son PID) ; sa fin se voit
+    par `chef_sorti`, puis SIGKILL du groupe et récolte, comme les runs ; fermer envoie SIGHUP,
+    SIGTERM 0,5 s après, SIGKILL à 2 s, depuis un fil ;
+  - `claude --session-id <uuid v8 du nom>` d'abord, `--resume` une seule fois si le début de
+    sa sortie (4 Kio) dit la session prise ; jamais `--resume` sur un UUID inconnu ;
+  - commandes `terminal_*` `async` : ni capture du `PATH` (5 s), ni frappe (fil écrivain par
+    terminal, hors du verrou), ni escalade ne bloquent la fenêtre ;
+  - sortie par lots de 16 ms dans le `Channel` du terminal ; lecture en pause au-delà de 1 Mio
+    non acquitté par `terminal_lu`, reprise sous 256 Kio ;
+  - verrous dans l'ordre `Ecran`, `Runs`, `Terminaux` ; `Terminaux` relâché avant de relire
+    l'atelier ; aucune ligne stderr par terminal ;
+  - une seule instance tient `terminaux.lock` (`flock`, relâché par le noyau à la sortie) ;
+  - `cargo test` écrit et compare l'état de chaque cas dans `tests/fixtures/contrat/terminal/`
+    et les textes du bandeau dans `tests/fixtures/contrat/fermeture.json`, que lit le bouchon.
+- **Fermeture de la fenêtre** : `main.rs` retient chaque demande, et `retenir_la_fermeture`
+  émet `fermeture` avec le texte du bandeau ; l'écran le montre et accuse par
+  `fermeture_montree`, sans quoi l'appli sort après 3 s. `quitter` arrête terminaux et runs
+  dans un fil bloquant (`spawn_blocking`), attend les terminaux 3 s au plus, puis sort. Un
+  signal ferme sans bandeau. Échap passe au bandeau avant tout autre usage.
 - **Noms en français**, comme le Python du dépôt (`inventaire`, `etat`, `cotes`, `runs`).
 
 ## Vérifier avant de conclure
@@ -204,8 +244,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   `tauri.conf.json`) à Playwright, WebKit puis Chromium, et dit au résumé lequel a tourné. Un
   seul navigateur sert toute la session : le banc passe après les autres tests. Le
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
-  bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/` et
-  `atelier.json` : aucun état recalculé en JS. Un test peut retenir la réponse d'une commande
+  bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/`,
+  `terminal/`, `atelier.json` et `fermeture.json` : aucun état recalculé en JS. Son faux
+  terminal rend un faux `Channel` à la sortie scriptée et journalise frappes, tailles,
+  fermetures et acquittements. Un test peut retenir la réponse d'une commande
   (`Ecran.retenir`, puis `relacher`) pour voir une demande en vol. Son `convertFileSrc` rend la forme
   `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
   sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
@@ -215,5 +257,6 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   rendu réel sous WebKitGTK n'est prouvé que par la recette à la main.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
-- cargo et WebKitGTK sont facultatifs : `init.sh` les signale sans échouer, et le travail de
-  pièce ne dépend pas de l'appli.
+- cargo, WebKitGTK et `claude` sont facultatifs : `init.sh` les signale sans échouer, et le
+  travail de pièce ne dépend pas de l'appli. Sans `claude` dans le `PATH` du shell interactif,
+  le terminal ouvre le shell seul (`docs/postes.md`).

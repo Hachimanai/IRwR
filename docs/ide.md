@@ -3,7 +3,8 @@
 Une fenêtre pour travailler une pièce sans quitter des yeux ses vues : la liste des pièces,
 la vue 3D du STL et les vues PNG rechargées à chaque run, l'état du rendu, les cotes
 littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec Claude
-reste dans un vrai terminal, sous la fenêtre. Règles de code : `ide/CLAUDE.md` ; contrat avec
+a lieu dans le terminal de la pièce, sous ses vues : un `claude` par pièce, sur la session de
+la pièce. Règles de code : `ide/CLAUDE.md` ; contrat avec
 `generer` : `.claude/rules/contrat.md`.
 
 Maquettes : https://claude.ai/artifact/GcRG6x8f4BZDfBCbUzFRfz (écran D : disposition
@@ -14,16 +15,16 @@ retenue). Plan et décisions des revues du 2026-12-08 :
 
 | Jalon | Contenu |
 | --- | --- |
-| 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Konsole, avec `claude` dedans, rangée sous la fenêtre par une règle de fenêtre KWin. |
-| 2 | Terminal intégré, un par pièce : xterm.js et un pseudo-terminal tenu par le cœur (`libc`), `claude` lancé sur la session de la pièce. Plan : `docs/designs/terminal-par-piece.md` ; essai concluant, voir « Essai du terminal intégré ». |
-| ensuite | Onglets Fiche (cotes du `NOTES.md` reliées aux constantes) et Tirages (saisie d'un tirage, lecture de l'éprouvette de jeux). Pas encore spécifiés. |
+| 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Claude dans une Konsole à part, rangée sous la fenêtre par une règle de fenêtre KWin (facultative depuis le jalon 2). |
+| 2 | Terminal intégré, un par pièce : xterm.js et un pseudo-terminal tenu par le cœur (`libc`), `claude` lancé sur la session de la pièce, puis le shell ; ouverture à la demande, pastille ● dans la liste, hauteur et repli communs notés dans les préférences, fermeture confirmée du terminal et de la fenêtre, F6. Voir « Terminal de la pièce » ; plan : `docs/designs/terminal-par-piece.md` ; essai : « Essai du terminal intégré ». |
+| ensuite | Clic 3D vers le prompt du terminal (`TODOS.md`). Onglets Fiche (cotes du `NOTES.md` reliées aux constantes) et Tirages (saisie d'un tirage, lecture de l'éprouvette de jeux). Pas encore spécifiés. |
 
 ## Flux
 
 ```
   pieces/<nom>/piece.py|scene.py      modules de pieces/ et commun/ importés
           │                                   │
-  Claude (Konsole) ─► uv run generer <nom> ◄──┴── appli (runs)
+ claude (terminal) ─► uv run generer <nom> ◄──┴── appli (runs)
                           │
           verrou out/<nom>.lock ─ un second run attend
           out/<nom>.json « en cours », avec l'empreinte de la source seule
@@ -38,8 +39,19 @@ retenue). Plan et décisions des revues du 2026-12-08 :
           source ou dépendance enregistrée ─► relance des pièces qui en dépendent
 ```
 
+Terminal d'une pièce (`terminal`, `ui/terminal.js`) :
+
+```
+  frappe ─► xterm.js ─► terminal_ecrire ─► fil écrivain ─► maître du PTY ─► claude, puis shell
+  claude ─► PTY ─► fil lecteur (lots de 16 ms) ─► Channel du terminal ─► xterm.write
+          ─► terminal_lu (acquitté) ; plus de 1 Mio non acquitté : lecture en pause
+  zone ajustée ─► terminal_taille ─► PTY (SIGWINCH)
+  vie du terminal (ouverture, claude ─► shell, fin) ─► affichage() : champ terminal par pièce
+```
+
 Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli écrivent dans
-la source de la pièce, `generer` seul écrit l'état, l'appli relit.
+la source de la pièce, `generer` seul écrit l'état, l'appli relit. L'écran ne choisit rien de
+ce que lance le terminal : il donne le nom, la taille et les frappes.
 
 ## Modules Rust
 
@@ -48,18 +60,20 @@ la source de la pièce, `generer` seul écrit l'état, l'appli relit.
 | `inventaire` | les pièces et leur filière, même règle de nom que `generer` |
 | `surveillance` | événements de fichiers sur les dossiers `pieces/`, `commun/` et `out/` |
 | `etat` | lecture de `out/<nom>.json` (version 1 seule) et sonde du verrou ; « périmé » quand une empreinte diffère du fichier actuel |
-| `runs` | lancement de `generer` en groupe de processus, file des runs (un run de l'appli à la fois), annulation et relance, Arrêter, journal des runs |
-| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de sa demande dans la file des runs |
+| `runs` | lancement de `generer` en groupe de processus, file des runs (un run de l'appli à la fois), annulation et relance, Arrêter (jamais le groupe du chef d'un terminal vivant), journal des runs |
+| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de sa demande dans la file des runs ; l'état de son terminal (`terminal` : `etat`, `message`, `pastille`) |
 | `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
-| `preferences` | dernière pièce affichée et dépli « +6 vues », dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
+| `preferences` | dernière pièce affichée, dépli « +6 vues », hauteur (`hauteur_terminal`, en lignes) et repli (`terminal_replie`) du terminal communs à toutes les pièces, dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
 | `bambu` | Bambu Studio trouvé au démarrage, et l'export à lui ouvrir validé dans `out/<nom>/` |
+| `terminal` | le terminal d'une pièce : pseudo-terminal, `claude` sur la session de la pièce puis le shell, sortie par lots retenue sans acquittement, fermeture au groupe, verrou d'une seule fenêtre à terminaux, `PATH` du shell interactif |
 
 ## Écran
 
 | Fichier de `ide/ui/` | Rôle |
 | --- | --- |
-| `pont.js` | seul module qui parle au cœur : commandes, événement « affichage », adresse des fichiers de `out/` |
-| `etabli.js` | l'Établi : liste des pièces, ligne d'état (chrono, Arrêter), zone 3D, vues PNG, trace, cotes, en-tête (Générer, Bambu Studio), clavier |
+| `pont.js` | seul module qui parle au cœur : commandes, événements « affichage » et « fermeture », canal de sortie d'un terminal, adresse des fichiers de `out/` |
+| `etabli.js` | l'Établi : liste des pièces, ligne d'état (chrono, Arrêter), zone 3D, vues PNG, trace, cotes, en-tête (Générer, Bambu Studio), bandeau de fermeture de la fenêtre, clavier |
+| `terminal.js` | zone du terminal de la pièce affichée : une instance xterm.js par terminal, en-tête, barre, repli, fermeture confirmée |
 | `vue3d.js` | vue 3D du STL |
 
 L'écran dessine ce que le cœur lui envoie et n'en déduit aucun état. L'affichage reste sur la
@@ -131,9 +145,11 @@ arrête aussi, sans confirmation.
   « interrompu » et sort en 130 s'il tenait déjà le verrou ; arrêté avant (démarrage, attente
   d'un autre run), il sort sans écrire d'état, et l'écran revient au dernier état sur disque.
   Le prochain enregistrement ou Générer relance.
-- **Run de terminal** (lancé par Claude dans Konsole, D21) : même bouton. L'appli lit `groupe`
-  dans l'état « en cours » et ne le signale que si l'état est « en cours », le verrou tenu, et
-  le groupe supérieur à 1 et différent du sien. L'état se relit après la sonde, la garde se
+- **Run de terminal** (lancé hors de l'appli : par `claude` ou le shell du terminal d'une
+  pièce, ou dans un autre terminal ; D21) : même bouton. L'appli lit `groupe` dans l'état
+  « en cours » et ne le signale que si l'état est « en cours », le verrou tenu, et le groupe
+  supérieur à 1, différent du sien et d'aucun chef de terminal vivant de l'appli (`claude` ou
+  le shell d'une pièce), au premier signal comme au SIGKILL. L'état se relit après la sonde, la garde se
   relit avant le SIGKILL. Refus affichés : « aucun run en cours », « le run est déjà fini
   (verrou libre) », « groupe de processus <n> refusé ». Dans le terminal, `generer` écrit
   « generer : interrompu » et sort en 130.
@@ -144,18 +160,93 @@ arrête aussi, sans confirmation.
   sans contrôle de tâches (`sh init.sh`, `make`, outil Bash d'un agent) partage le groupe de
   son lanceur, qui est coupé avec lui.
 
+## Terminal de la pièce
+
+Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Thème et police :
+`ide/DESIGN.md`, « Terminal ».
+
+- **Ouverture, à la demande** : ni la sélection d'une pièce, ni ↑↓ dans la liste, ni le
+  démarrage n'ouvrent de terminal. La zone d'une pièce sans terminal montre « Ouvrir le
+  terminal de <nom> » (Entrée ou clic). `terminal_ouvrir` lance celui d'une pièce de
+  l'inventaire à la taille de sa zone, ou rattache au nouvel écran celui qui vit (page
+  rechargée) sans rien lancer. Pas de plafond ; la pastille ● de la liste (« terminal ouvert »
+  au lecteur d'écran) marque ceux qui vivent. Une instance xterm.js par terminal, cachée hors
+  de sa pièce, reçoit sa sortie (historique de 5 000 lignes).
+- **Programmes**, choisis par Rust, dossier = racine du dépôt :
+  `claude --session-id <uuid> --name <nom> --append-system-prompt …`, l'UUID (v8) tiré du
+  SHA-256 du nom ; rouvrir la pièce reprend sa conversation tant que Claude Code la garde.
+  Session déjà prise : une seule relance, `claude --resume <uuid>`. `claude` sorti, le shell
+  de l'utilisateur (`$SHELL -i`, sinon celui de `passwd`) prend le même terminal ; sa sortie
+  finit le terminal.
+- **Environnement** : celui de l'appli sans `CLAUDECODE` ni `CLAUDE_CODE_*`, avec
+  `TERM=xterm-256color`, `COLORTERM=truecolor`, `IRWR_PIECE=<nom>` et le `PATH` du shell
+  interactif, capté une fois au démarrage (5 s au plus, sous `setsid`, entrée nulle, entre deux
+  marques) et recapté à l'ouverture suivante s'il a échoué. `claude` s'y cherche à chaque
+  ouverture (`docs/postes.md`).
+- **États** : `affichage()` les donne par pièce (champ `terminal` : `etat`, `message`,
+  `pastille`) ; les messages vont dans l'en-tête, jamais dans la sortie.
+
+  | État | Zone | En-tête | Liste |
+  | --- | --- | --- | --- |
+  | aucun | « Ouvrir le terminal de <nom> » | — | — |
+  | ouverture (capture du `PATH`) | le même bouton, grisé, « ouverture… » | — | — |
+  | claude | xterm | claude | ● |
+  | shell (claude sorti) | xterm, sortie de claude gardée au-dessus | shell | ● |
+  | claude introuvable | xterm (shell) | shell · claude introuvable via <shell> : voir docs/postes.md | ● |
+  | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
+  | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |
+  | autre fenêtre | bouton grisé, focalisable, « terminaux ouverts dans une autre fenêtre » (ou « verrou des terminaux impossible : … ») | — | — |
+  | pièce disparue | xterm gardé | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● ; seul « Fermer » |
+
+- **Fermer un terminal** : toujours confirmé dans l'en-tête, « Fermer le terminal de <nom> ?
+  claude s'arrête » (« le shell » s'il tourne seul), [Fermer] [Annuler] ; le focus va sur
+  Annuler, Échap annule. `terminal_fermer` envoie au groupe du programme SIGHUP, SIGTERM
+  0,5 s après, SIGKILL à 2 s ; le shell ne prend pas la suite.
+- **Hauteur et repli** : une hauteur en lignes (15 par défaut, 6 au moins) et un repli, communs
+  à toutes les pièces, notés dans `preferences.json`. La barre se glisse, ou se règle par ↑↓
+  une fois focalisée (`role="separator"`, valeurs en lignes). Le terminal s'affiche replié tant
+  que sa hauteur ne laisse pas 160 px à la vue 3D (fenêtre de 1100 × 480) ; « Déplier » prend
+  alors la plus grande hauteur qui tient, au moins 6 lignes, sinon il est grisé avec sa raison.
+  Ce repli imposé ne se note pas. Replié, le terminal se réduit à son en-tête et garde sa taille.
+- **Sortie retenue** : l'écran acquitte ce qu'il a affiché par `terminal_lu` ; au-delà de
+  1 Mio non acquitté, le cœur cesse de lire le terminal et reprend sous 256 Kio (`yes`, gros
+  `cat`).
+- **Une seule fenêtre à terminaux** : un `flock` sur `terminaux.lock` du dossier de
+  configuration, tenu toute la vie de l'appli ; une seconde instance n'ouvre aucun terminal.
+- **Clavier** : ordre de tabulation vues et cotes, barre, boutons de l'en-tête du terminal,
+  terminal, puis l'en-tête de l'Établi. Dans un terminal vivant, toutes les touches vont au
+  programme (Tab, Échap, flèches, Ctrl+Entrée), sauf F6, qui revient à la pièce affichée de
+  la liste ; ailleurs, F6 va au terminal de la pièce affichée, sinon au premier bouton de son
+  en-tête. Une sortie finie, ou le bandeau de fermeture ouvert, rend les touches à l'Établi.
+
+## Fermeture de la fenêtre
+
+Fermer la fenêtre demande toujours confirmation : `main.rs` retient la fermeture, et l'écran
+montre sous l'en-tête un bandeau (`role="alertdialog"`) « Quitter l'atelier ? 2 terminaux
+tournent : ils s'arrêtent. » (sans terminal : « Quitter l'atelier ? ») avec [Quitter] [Annuler].
+Le focus va sur Annuler, Échap annule ; une seconde demande pendant le bandeau ne change rien.
+
+- L'écran accuse le bandeau par `fermeture_montree` ; sans accusé sous 3 s, l'appli sort comme
+  sur un signal.
+- `quitter` arrête les terminaux (même escalade que Fermer) et les runs, attend la fin des
+  terminaux 3 s au plus, puis sort.
+- Un signal de fermeture (Ctrl+C, `kill`, SIGHUP) ferme sans bandeau, faute d'écran pour le
+  demander.
+
 ## Banc d'écran
 
 `uv run pytest tests/ecran` sert `ide/ui/` en statique, avec la CSP de `tauri.conf.json`, à
 Playwright Python 1.64.0. Un bouchon remplace `window.__TAURI__` et rend les sorties de
 référence que `cargo test` écrit dans `tests/fixtures/contrat/` : aucun état recalculé en JS.
+Il porte un faux terminal : `terminal_ouvrir` rend un faux `Channel` à la sortie scriptée, et
+les frappes, tailles, fermetures et acquittements se journalisent pour le test.
 
 | Fichier de `tests/ecran/` | Couvre |
 | --- | --- |
 | `test_ecran.py` | chargement de la page avec le bouchon (CSP, région « pièce »), réponses du pont, requête distante et erreur de page qui font échouer le test |
-| `test_etabli.py` | chaque état et marque, les mises en page selon la taille de fenêtre, contraste, texte non fiable posé en texte |
+| `test_etabli.py` | chaque état et marque, les mises en page selon la taille de fenêtre, contraste, texte non fiable posé en texte ; la zone du terminal : états, en-tête, sortie gardée d'une pièce à l'autre, fin, repli, hauteur notée, rattachement, échec du rendu WebGL |
 | `test_vues.py` | caméra de départ, gardée ou remise, « recadrer », repli sans WebGL, « +6 vues », vue en grand |
-| `test_clavier.py` | table focus × touche, ordre de tabulation, régions nommées, Arrêter (run de l'appli et de terminal), chrono, champ de cote, annonces |
+| `test_clavier.py` | table focus × touche, ordre de tabulation, régions nommées, Arrêter (run de l'appli et de terminal), chrono, champ de cote, annonces ; F6, barre au clavier, touches laissées au terminal, bandeau de fermeture de la fenêtre |
 
 Le banc essaie le WebKit de Playwright, le plus proche du WebKitGTK de Tauri, puis Chromium,
 et écrit au résumé de pytest lequel a tourné (`navigateur : …`). Sur Arch, c'est
@@ -164,7 +255,8 @@ attendues sous leur nom Ubuntu, dont ICU 74 (`libicu74`) ; le résumé en donne 
 navigateur qui démarre, le banc est sauté : il ne prouve alors rien.
 
 Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans la vraie appli
-(`gachette`, `vase_torsade`, une pièce en ÉCHEC), faites à la main.
+(`gachette`, `vase_torsade`, une pièce en ÉCHEC, un terminal ouvert puis fermé), faites à la
+main.
 
 ### Non vérifié
 
@@ -172,13 +264,17 @@ Hors du banc : le rendu réel sous le WebKitGTK de Tauri, et les recettes dans l
   la permission qui coupe la surveillance d'un dossier vide aussi l'instantané des sources, et
   n'importe quelle relecture déclenche alors la demande. Les tests prouvent le passage en repli
   (`en_repli`, surveillance incomplète).
+- La croix de la vraie fenêtre (fermeture retenue, puis bandeau) : le banc prouve l'écran et
+  `cargo test` le cœur, pas l'événement du gestionnaire de fenêtres.
+- Un vrai F6 à travers GTK : seule une touche simulée dans la page a été vue.
 
 ## Essai du terminal intégré (2026-12-15)
 
 Verdict : **continuer** (approche B du plan), les trois seuils D3 tenus dans la vraie fenêtre
 (Tauri 2.13, WebKitGTK 2.54.4, build release, poste principal). Code de l'essai, gardé comme base
 du jalon 2 : `ide/src/terminal.rs`, commandes `terminal_ouvrir`, `terminal_ecrire`,
-`terminal_taille`, zone minimale sous la pièce dans `ui/etabli.js`, xterm.js dans `ui/xterm/`.
+`terminal_taille`, zone minimale sous la pièce dans `ui/etabli.js` (devenue `ui/terminal.js`),
+xterm.js dans `ui/xterm/`.
 
 | Seuil D3 | Mesuré | Tenu |
 | --- | --- | --- |
@@ -251,8 +347,8 @@ retouchée par fichier, décrite dans `SOURCES.md`. API relues dans la copie, to
   vérifié : il demande une frappe réelle.
 - Rechargement en release : `location.reload()` recharge la page ; `terminal_ouvrir` rattache le
   terminal vivant et une frappe revient en écho. Rien ne se redessine au rattachement tant que
-  la taille ne change pas (le noyau n'envoie SIGWINCH qu'à un vrai changement) : la vie des
-  terminaux doit forcer ce redessin.
+  la taille ne change pas (le noyau n'envoie SIGWINCH qu'à un vrai changement) : le
+  rattachement pose une taille d'une ligne de moins, puis la vraie, pour forcer ce redessin.
 - Frappe simulée : un `KeyboardEvent` `keydown` posé sur la zone de saisie d'xterm.js atteint
   `onData` dans WebKitGTK ; `input()` n'a pas servi.
 
@@ -281,9 +377,9 @@ release, lancée depuis la racine du dépôt avec `SHELL=/bin/bash`, sans `CLAUD
 
 ## Poste
 
-cargo (via `rustup`) et WebKitGTK 4.1 sont facultatifs : `init.sh` les signale sans
-échouer. `sh ide/ide.sh` construit l'appli, lance `cargo test` et l'ouvre ; `--test` vérifie
+cargo (via `rustup`), WebKitGTK 4.1 et `claude` sont facultatifs : `init.sh` les signale
+sans échouer. `sh ide/ide.sh` construit l'appli, lance `cargo test` et l'ouvre ; `--test` vérifie
 sans l'ouvrir. `sh ide/ouvrir.sh` l'ouvre sans tests, après une recompilation en release si
 le code a changé ; une erreur de compilation s'affiche aussi en notification. `cargo test` lance un vrai `generer` : uv et l'environnement synchronisé sont
-requis. La règle de fenêtre KWin qui range Konsole sous l'appli se décrit dans
-`docs/postes.md`.
+requis. `claude` se cherche dans le `PATH` du shell interactif, et la règle de fenêtre KWin,
+facultative, range une Konsole sous l'appli : `docs/postes.md`.
