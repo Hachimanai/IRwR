@@ -64,9 +64,9 @@
     </section>
   </aside>
   <section id="terminal" class="zone-terminal" aria-label="terminal" hidden>
-    <div id="barre" class="barre" role="separator" aria-orientation="horizontal" aria-label="hauteur du terminal" hidden></div>
+    <div id="barre" class="barre" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="hauteur du terminal" aria-describedby="raison-replier" hidden></div>
     <div class="tete-terminal">
-      <p id="titre-terminal" class="titre-terminal"><span id="nom-terminal"></span><span id="programme" class="programme"></span><span id="message-terminal" class="message-terminal"></span></p>
+      <p id="titre-terminal" class="titre-terminal" aria-live="polite" aria-atomic="true"><span id="nom-terminal"></span><span id="programme" class="programme"></span><span id="message-terminal" class="message-terminal"></span></p>
       <p id="confirmation" class="titre-terminal" hidden><span id="texte-confirmation"></span></p>
       <button id="ouvrir-terminal" class="bouton" type="button" aria-describedby="raison-terminal" hidden></button>
       <span id="raison-terminal" class="raison-terminal"></span>

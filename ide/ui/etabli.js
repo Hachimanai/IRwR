@@ -1,7 +1,13 @@
 // Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
 import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
-import { annulerFermetureTerminal, brancherTerminal, dessinerTerminal } from "./terminal.js";
+import {
+  allerAuTerminal,
+  annulerFermetureTerminal,
+  brancherTerminal,
+  changerHauteur,
+  dessinerTerminal,
+} from "./terminal.js";
 import * as vue3d from "./vue3d.js";
 
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
@@ -841,12 +847,19 @@ function quitter() {
 // Seul gestionnaire clavier de l'écran ; chaque touche agit selon le focus.
 function clavier(evenement) {
   const cible = document.activeElement;
-  // Toutes les touches du terminal sont au programme qui y tourne.
-  if (cible?.closest(".ecran-terminal")) return;
-  const champ = cible?.classList.contains("champ-cote") ? cible : null;
   const { key, ctrlKey } = evenement;
+  // Toutes les touches du terminal sont au programme qui y tourne, sauf F6.
+  if (cible?.closest(".ecran-terminal") && key !== "F6") return;
+  const champ = cible?.classList.contains("champ-cote") ? cible : null;
   if (key === "Escape" && !$("fermeture").hidden) {
     if (!$("annuler-fermeture").disabled) annulerFermeture();
+  } else if (key === "F6") {
+    // F6 passe de la zone du terminal à la pièce affichée de la liste, et de partout ailleurs au terminal.
+    if (!$("fermeture").hidden) return;
+    if (cible?.closest("#terminal")) document.querySelector('.ligne-piece[aria-current="true"]')?.focus();
+    else allerAuTerminal();
+  } else if ((key === "ArrowUp" || key === "ArrowDown") && cible?.id === "barre") {
+    changerHauteur(key === "ArrowUp" ? 1 : -1);
   } else if (key === "Escape" && cible?.closest(".tete-terminal") && annulerFermetureTerminal()) {
     // Confirmation de fermeture du terminal annulée.
   } else if (key === "Enter" && ctrlKey) {

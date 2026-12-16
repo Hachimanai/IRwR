@@ -333,6 +333,10 @@ body {
   touch-action: none;
 }
 
+.barre[aria-disabled="true"] {
+  cursor: default;
+}
+
 .tete-terminal {
   display: flex;
   align-items: center;
@@ -348,6 +352,11 @@ body {
   white-space: nowrap;
 }
 
+/* En-tête sans texte : hors du flux, il garde sa région annoncée. */
+.titre-terminal.vide {
+  position: absolute;
+}
+
 .programme,
 .message-terminal,
 .raison-terminal,
@@ -360,6 +369,12 @@ body {
 .corps-terminal {
   position: relative;
   overflow: hidden;
+}
+
+/* Anneau de focus du terminal : la zone de saisie d'xterm.js est invisible. */
+.corps-terminal:has(:focus-visible) {
+  outline: var(--focus-epaisseur) solid var(--action);
+  outline-offset: var(--focus-decalage);
 }
 
 .zone-terminal.replie .corps-terminal {

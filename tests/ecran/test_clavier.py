@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 import banc
-from banc import AFFICHAGES, ECRITURES, Ecran, atelier, emettre, ligne, piece
+from banc import AFFICHAGES, ECRITURES, TERMINAUX, Ecran, atelier, emettre, ligne, piece
 from playwright.sync_api import Locator, expect
 
 # Le chrono des runs d'exemple part à 16:30:00 ; l'horloge de la page est figée 16 s plus tard.
@@ -17,6 +17,7 @@ LUE = ECRITURES["ecrite"]["demande"]["empreinte"]
 ECHEC = "rgb(239, 122, 114)"  # --echec
 SECONDAIRE = "rgb(163, 167, 173)"  # --secondaire
 TEXTE = "rgb(230, 227, 220)"  # --texte
+ACTION = "rgb(240, 166, 74)"  # --action
 
 
 def ouvrir(ecran: Ecran, *pieces: dict[str, Any], bambu: bool = False) -> None:
@@ -81,8 +82,52 @@ def _champ_modifie(ecran: Ecran) -> None:
     champ(ecran).fill("15,5")
 
 
+def saisie(ecran: Ecran, nom: str = "en_cours") -> Locator:
+    """La zone de saisie de l'xterm de `nom`, celle qui prend le focus du terminal."""
+    return ecran.page.locator(f'.ecran-terminal[data-nom="{nom}"] textarea')
+
+
+def _dans_le_terminal(ecran: Ecran, cas: str = "en_cours") -> None:
+    """Ouvre au clic le terminal de la pièce affichée `en_cours`, montrée comme `cas`, où tourne
+    claude : le focus est à l'xterm."""
+    ecran.page.get_by_role("button", name="Ouvrir le terminal de en_cours").click()
+    emettre(ecran, piece(cas, "en_cours", terminal=TERMINAUX["claude"]))
+    expect(saisie(ecran)).to_be_focused()
+
+
+def _liste_et_terminal_vivant(ecran: Ecran) -> None:
+    _dans_le_terminal(ecran)
+    _sur_la_liste(ecran)
+
+
+def _au_programme(ecran: Ecran, frappes: int) -> None:
+    """La touche est restée au terminal : focus dans l'xterm, et une frappe de plus au programme."""
+    expect(saisie(ecran)).to_be_focused()
+    attendre_appels(ecran, "terminal_ecrire", frappes + 1)
+
+
+def _rien_au_programme(ecran: Ecran, frappes: int) -> None:
+    ecran.page.wait_for_timeout(200)
+    assert len(ecran.appels("terminal_ecrire")) == frappes
+
+
+def _a_la_liste(ecran: Ecran, frappes: int) -> None:
+    expect(ecran.page.locator('.ligne-piece[data-nom="en_cours"]')).to_be_focused()
+    _rien_au_programme(ecran, frappes)
+
+
+def _au_bouton_d_ouverture(ecran: Ecran, _frappes: int) -> None:
+    expect(ecran.page.get_by_role("button", name="Ouvrir le terminal de en_cours")).to_be_focused()
+
+
+def _au_terminal(ecran: Ecran, frappes: int) -> None:
+    expect(saisie(ecran)).to_be_focused()
+    _rien_au_programme(ecran, frappes)
+
+
 # Focus, touche, puis les appels attendus et ce qui doit se voir après : (generer, arreter,
-# ecrire_cote) et valeur du champ PAS.
+# ecrire_cote), valeur du champ PAS, et pour le terminal, où est le focus et ce qu'a reçu le
+# programme (vrai xterm.js, faux terminal du bouchon).
 TABLE = {
     "liste, Ctrl+Entrée : Générer": (_sur_la_liste, "Control+Enter", (1, 0, 0), "14.0"),
     "Générer, Ctrl+Entrée : un seul Générer": (_sur_generer, "Control+Enter", (1, 0, 0), "14.0"),
@@ -109,15 +154,69 @@ TABLE = {
     "ligne d'état, Échap : Arrêter": (_sur_la_ligne_d_etat, "Escape", (0, 1, 0), "14.0"),
     "Arrêter, Échap : Arrêter": (_sur_arreter, "Escape", (0, 1, 0), "14.0"),
     "liste, Échap : rien": (_sur_la_liste, "Escape", (0, 0, 0), "14.0"),
+    "terminal, F6 : la liste, rien au programme": (
+        _dans_le_terminal,
+        "F6",
+        (0, 0, 0),
+        "14.0",
+        _a_la_liste,
+    ),
+    "liste, F6 : le terminal vivant": (
+        _liste_et_terminal_vivant,
+        "F6",
+        (0, 0, 0),
+        "14.0",
+        _au_terminal,
+    ),
+    "liste, F6 sans terminal : son bouton d'ouverture": (
+        _sur_la_liste,
+        "F6",
+        (0, 0, 0),
+        "14.0",
+        _au_bouton_d_ouverture,
+    ),
+    "champ, F6 : le terminal vivant": (
+        lambda ecran: (_dans_le_terminal(ecran), _champ_intact(ecran)),
+        "F6",
+        (0, 0, 0),
+        "14.0",
+        _au_terminal,
+    ),
+    "terminal, Tab : au programme": (_dans_le_terminal, "Tab", (0, 0, 0), "14.0", _au_programme),
+    "terminal, Échap : au programme, pas Arrêter": (
+        _dans_le_terminal,
+        "Escape",
+        (0, 0, 0),
+        "14.0",
+        _au_programme,
+    ),
+    "terminal, ↑ : au programme": (_dans_le_terminal, "ArrowUp", (0, 0, 0), "14.0", _au_programme),
+    "terminal, ↓ : au programme": (
+        _dans_le_terminal,
+        "ArrowDown",
+        (0, 0, 0),
+        "14.0",
+        _au_programme,
+    ),
+    "terminal, Ctrl+Entrée : au programme, pas Générer": (
+        _dans_le_terminal,
+        "Control+Enter",
+        (0, 0, 0),
+        "14.0",
+        _au_programme,
+    ),
 }
 
 
 @pytest.mark.parametrize("cas", TABLE)
 def test_table_focus_touche(ecran: Ecran, cas: str) -> None:
-    placer, touche, (generer, arreter, ecrire), valeur = TABLE[cas]
+    placer, touche, (generer, arreter, ecrire), valeur, *apres = TABLE[cas]
     ouvrir(ecran, piece("en_cours"))
     placer(ecran)
+    frappes = len(ecran.appels("terminal_ecrire"))
     ecran.page.keyboard.press(touche)
+    for verifier in apres:
+        verifier(ecran, frappes)
     expect(champ(ecran)).to_have_value(valeur)
     if ecrire:
         expect(retour(ecran)).to_contain_text("✓")
@@ -1035,6 +1134,152 @@ def test_entree_pendant_l_ecriture_survit_a_une_liste_refaite(ecran: Ecran) -> N
     attendre_appels(ecran, "ecrire_cote", 2)
     appels = ecran.appels("ecrire_cote")
     assert [(a["saisie"], a["ligne"]) for a in appels] == [("15,5", 1), ("16", 2)]
+
+
+# -- Terminal au clavier et au lecteur d'écran --------------------------------------------------
+
+
+def test_la_barre_se_regle_au_clavier_ligne_a_ligne_dans_ses_bornes(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    barre = page.get_by_role("separator", name="hauteur du terminal")
+    expect(barre).to_have_attribute("aria-valuemin", "6")
+    expect(barre).to_have_attribute("aria-valuenow", "15")
+    plafond = int(barre.get_attribute("aria-valuemax") or 0)
+    assert plafond > 16
+    barre.focus()
+    page.keyboard.press("ArrowUp")
+    expect(barre).to_have_attribute("aria-valuenow", "16")
+    attendre_appels(ecran, "terminal_taille", 1)
+    assert ecran.appels("terminal_taille")[-1]["lignes"] == 16
+    for _ in range(15):
+        page.keyboard.press("ArrowDown")
+    expect(barre).to_have_attribute("aria-valuenow", "6")
+    expect(barre).to_be_focused()
+    for _ in range(plafond):
+        page.keyboard.press("ArrowUp")
+    expect(barre).to_have_attribute("aria-valuenow", str(plafond))
+    assert page.locator("#zone-3d").bounding_box()["height"] >= 160
+    page.wait_for_timeout(100)
+    assert ecran.appels("terminal_taille")[-1]["lignes"] == plafond
+    # Les flèches de la barre ne changent pas de pièce et ne vont pas au programme.
+    assert ecran.appels("terminal_ecrire") == []
+
+
+def test_la_barre_est_grisee_avec_sa_raison_quand_le_repli_s_impose(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("echec", "en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran, "echec")
+    barre = page.locator("#barre")
+    expect(barre).to_have_attribute("aria-disabled", "false")
+    # La trace de l'ÉCHEC dépliée d'office ne laisse plus 6 lignes.
+    page.set_viewport_size({"width": 1100, "height": 520})
+    expect(page.get_by_role("button", name="Déplier")).to_be_focused()
+    expect(barre).to_be_attached()
+    expect(barre).to_have_attribute("aria-disabled", "true")
+    expect(barre).to_have_accessible_description("replier la trace pour 6 lignes")
+    avant = barre.get_attribute("aria-valuenow")
+    tailles = len(ecran.appels("terminal_taille"))
+    page.keyboard.press("Shift+Tab")
+    expect(barre).to_be_focused()
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowDown")
+    expect(barre).to_have_attribute("aria-valuenow", avant or "")
+    page.wait_for_timeout(100)
+    assert len(ecran.appels("terminal_taille")) == tailles
+    expect(page.locator("#terminal")).to_have_class(re.compile(r"\breplie\b"))
+
+
+def test_un_repli_choisi_cache_la_barre(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    page.get_by_role("button", name="Replier").click()
+    expect(page.locator("#barre")).to_be_hidden()
+    # Replié, F6 mène à « Déplier », pas à un xterm invisible.
+    _sur_la_liste(ecran)
+    page.keyboard.press("F6")
+    expect(page.get_by_role("button", name="Déplier")).to_be_focused()
+
+
+def test_l_ordre_de_tabulation_passe_par_la_barre_et_le_terminal(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    page.evaluate("document.activeElement.blur()")
+    vus: list[str] = []
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        vus.append(focus(ecran))
+        if vus[-1] == "xterm-helper-textarea":
+            break
+    # Vues et cotes, barre, « Replier », « Fermer », puis le terminal, qui garde Tab.
+    assert vus[-4:] == ["barre", "replier", "fermer-terminal", "xterm-helper-textarea"], vus
+    assert vus.index("colonne") < vus.index("cote-0") < vus.index("barre"), vus
+    # Le terminal vient juste avant l'en-tête.
+    page.get_by_role("button", name="Relancer").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(saisie(ecran)).to_be_focused()
+    # La zone de saisie d'xterm.js est invisible : l'anneau ambre se pose sur la sortie.
+    corps = page.locator(".corps-terminal")
+    expect(corps).to_have_css("outline-style", "solid")
+    expect(corps).to_have_css("outline-color", ACTION)
+    page.keyboard.press("F6")
+    expect(corps).to_have_css("outline-style", "none")
+
+
+def test_une_sortie_finie_ne_prend_ni_tabulation_ni_frappe(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir(ecran, piece("en_cours"))
+    page = ecran.page
+    _dans_le_terminal(ecran)
+    ecran.sortir("en_cours", "")
+    emettre(ecran, piece("en_cours", terminal=TERMINAUX["shell_en_echec"]))
+    ouvrir_terminal = page.get_by_role("button", name="Ouvrir le terminal de en_cours")
+    expect(ouvrir_terminal).to_be_focused()
+    vus = []
+    for _ in range(3):
+        page.keyboard.press("Tab")
+        vus.append(focus(ecran))
+    assert vus == ["replier", "fermer-terminal", "generer"], vus
+    # F6 rejoint le bouton d'ouverture, pas la sortie finie.
+    _sur_la_liste(ecran)
+    page.keyboard.press("F6")
+    expect(ouvrir_terminal).to_be_focused()
+    # Atteinte à la souris, la sortie finie laisse Tab à la page et n'écrit rien.
+    frappes = len(ecran.appels("terminal_ecrire"))
+    page.locator('.ecran-terminal[data-nom="en_cours"] .xterm-screen').click()
+    expect(saisie(ecran)).to_be_focused()
+    page.keyboard.press("a")
+    page.keyboard.press("Tab")
+    expect(saisie(ecran)).not_to_be_focused()
+    _rien_au_programme(ecran, frappes)
+
+
+def test_la_zone_du_terminal_est_nommee_et_son_en_tete_annonce(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("en_cours"), piece("ok"))
+    page = ecran.page
+    titre = page.locator("#titre-terminal")
+    expect(page.get_by_role("region", name="terminal de en_cours")).to_have_count(1)
+    expect(titre).to_have_attribute("aria-live", "polite")
+    expect(titre).to_have_attribute("aria-atomic", "true")
+    # Sans texte, l'en-tête reste dans l'arbre d'accessibilité : ce qui y arrive s'annonce.
+    expect(titre).to_be_attached()
+    assert titre.get_attribute("hidden") is None
+    _dans_le_terminal(ecran)
+    expect(titre).to_have_text("terminal · en_cours claude")
+    ligne_piece = page.locator('.ligne-piece[data-nom="en_cours"] .lecteur')
+    expect(ligne_piece).to_have_text(re.compile(", terminal ouvert$"))
+    terminal = TERMINAUX["claude_introuvable"]
+    emettre(ecran, piece("en_cours", terminal=terminal), piece("ok"))
+    expect(titre).to_have_text(f"terminal · en_cours shell · {terminal['message']}")
+    page.get_by_role("button", name="ok OK").click()
+    expect(page.get_by_role("region", name="terminal de ok")).to_have_count(1)
 
 
 # -- Bandeau de fermeture de la fenêtre ----------------------------------------------------------

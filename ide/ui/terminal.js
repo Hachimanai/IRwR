@@ -157,6 +157,7 @@ function disposer() {
   const actif = document.activeElement;
   const avaitLeFocus = section.contains(actif);
   section.hidden = !p;
+  section.setAttribute("aria-label", p ? `terminal de ${p.nom}` : "terminal");
   const t = p ? zone.instances.get(p.nom) : null;
   const etat = p?.terminal.etat ?? "aucun";
   const monte = Boolean(t?.xterm) && !t.enVol;
@@ -195,7 +196,9 @@ function disposer() {
   const alerte = t?.alerte ?? (p && zone.alerte?.nom === p.nom ? zone.alerte.texte : null);
   const coeur = raison === p?.terminal.message ? null : p?.terminal.message;
   const message = [coeur, alerte].filter(Boolean).join(" · ");
-  $("titre-terminal").hidden = confirme || (!titre && !message);
+  // Vide, l'en-tête sort du flux sans quitter l'arbre d'accessibilité : sa région annonce ce qui y arrive.
+  $("titre-terminal").hidden = confirme;
+  $("titre-terminal").classList.toggle("vide", !titre && !message);
   $("nom-terminal").hidden = !titre;
   if (p) texte($("nom-terminal"), `terminal · ${p.nom}`);
   texte($("programme"), vivant && ["claude", "shell"].includes(etat) ? ` ${etat}` : "");
@@ -211,7 +214,13 @@ function disposer() {
   const pourquoi = trace.open && !trace.hidden ? "replier la trace pour 6 lignes" : "fenêtre trop basse pour 6 lignes";
   texte($("raison-replier"), plie && bloque && monte ? pourquoi : null);
   $("fermer-terminal").hidden = !(monte || orphelin) || confirme;
-  $("barre").hidden = !monte || plie || confirme;
+  // Barre : hauteur en lignes ; grisée, avec la raison de « Déplier », quand le repli s'impose.
+  const barre = $("barre");
+  barre.hidden = !monte || (plie && !bloque) || confirme;
+  barre.setAttribute("aria-disabled", String(plie && bloque));
+  barre.setAttribute("aria-valuemin", String(LIGNES_MIN));
+  barre.setAttribute("aria-valuemax", String(Math.max(LIGNES_MIN, possibles)));
+  barre.setAttribute("aria-valuenow", String(rangs));
 
   $("confirmation").hidden = !confirme;
   for (const bouton of document.querySelectorAll(".confirmation-terminal")) bouton.hidden = !confirme;
@@ -314,8 +323,8 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   t.element.xterm = t.xterm;
   t.fit = new FitAddon();
   t.xterm.loadAddon(t.fit);
-  // F6 reste à l'Établi.
-  t.xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6");
+  // F6 reste à l'Établi ; une sortie finie laisse toutes les touches à la page.
+  t.xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6" && !t.fini);
   t.xterm.open(t.element);
   try {
     rendre(t, WebglAddon);
@@ -380,7 +389,11 @@ function finir(t) {
   const avaitLeFocus = $("terminal").contains(document.activeElement);
   t.fini = true;
   t.enVol = false;
-  if (t.xterm) t.xterm.options.disableStdin = true;
+  if (t.xterm) {
+    t.xterm.options.disableStdin = true;
+    // Lecture seule : la tabulation va d'« Ouvrir » à « Fermer » sans s'y arrêter.
+    t.xterm.textarea.tabIndex = -1;
+  }
   // Fermé à la demande, ou rattachement sans terminal vivant (aucune sortie) : rien à relire.
   if (t.ferme || !t.xterm || (t.rattachement && !t.ecrit)) retirer(t);
   if (zone.confirmation === t.nom) zone.confirmation = null;
@@ -436,24 +449,41 @@ function basculer() {
   disposer();
 }
 
-// Barre glissée : la hauteur suit, en lignes, entre 6 et ce qui laisse 160 px à la vue 3D.
+// F6 hors du terminal : le terminal vivant et déplié de la pièce affichée, sinon le premier
+// bouton visible de son en-tête (Ouvrir, Annuler, Déplier, Fermer).
+export function allerAuTerminal() {
+  const t = zone.instances.get(zone.choisie);
+  const deplie = !$("terminal").hidden && !$("terminal").classList.contains("replie");
+  if (deplie && t?.xterm && !t.enVol && !t.fini && !zone.confirmation) t.xterm.focus();
+  else [$("ouvrir-terminal"), $("annuler-terminal"), $("replier"), $("fermer-terminal")].find(visible)?.focus();
+}
+
+// Hauteur choisie en lignes, entre 6 et `plafond` (ce qui laisse 160 px à la vue 3D).
+function regler(voulu, plafond = Math.max(LIGNES_MIN, lignesPossibles())) {
+  const hauteur = Math.max(LIGNES_MIN, Math.min(plafond, voulu));
+  if (hauteur === zone.hauteur) return;
+  zone.hauteur = hauteur;
+  zone.force = false;
+  disposer();
+}
+
+// ↑↓ sur la barre : une ligne de plus ou de moins que la hauteur affichée.
+export function changerHauteur(pas) {
+  if ($("barre").hidden || $("barre").getAttribute("aria-disabled") === "true") return;
+  regler(Number($("barre").getAttribute("aria-valuenow")) + pas);
+}
+
+// Barre glissée : la hauteur suit, en lignes, dans les bornes de `regler`.
 function glisser(evenement) {
   const barre = $("barre");
   const c = cellule();
-  if (!c || evenement.button !== 0) return;
+  if (!c || evenement.button !== 0 || barre.getAttribute("aria-disabled") === "true") return;
   evenement.preventDefault();
   barre.setPointerCapture(evenement.pointerId);
   const depart = evenement.clientY;
   const corps = document.querySelector(".corps-terminal").offsetHeight;
   const plafond = Math.max(LIGNES_MIN, lignesPossibles());
-  const suivre = (mouvement) => {
-    const voulu = Math.round((corps - (mouvement.clientY - depart)) / c);
-    const hauteur = Math.max(LIGNES_MIN, Math.min(plafond, voulu));
-    if (hauteur === zone.hauteur) return;
-    zone.hauteur = hauteur;
-    zone.force = false;
-    disposer();
-  };
+  const suivre = (mouvement) => regler(Math.round((corps - (mouvement.clientY - depart)) / c), plafond);
   // La capture se perd au lâcher, à l'annulation comme quand la barre se cache.
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
