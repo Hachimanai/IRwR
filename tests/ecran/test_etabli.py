@@ -195,7 +195,7 @@ def test_l_ouverture_reprend_la_derniere_piece_sans_rien_relancer(ecran: Ecran) 
     page.get_by_role("button", name="ok OK").click()
     assert page.locator("#nom-piece").inner_text() == "ok"
     assert ecran.appels("noter_preferences") == [
-        {"preferences": {"derniere_piece": "ok", "vues_depliees": True}}
+        {"preferences": {"derniere_piece": "ok", "vues_depliees": True, "hauteur_terminal": 15, "terminal_replie": False}}
     ]
 
 
@@ -900,6 +900,97 @@ def test_a_1100_par_480_le_terminal_s_ouvre_replie(ecran: Ecran) -> None:
     assert page.locator("#zone-3d").bounding_box()["height"] >= 160
     assert xterm(ecran, "gachette").evaluate("e => e.xterm.rows") >= 6
     assert page.evaluate("document.documentElement.scrollHeight") == 480
+
+
+def ouvrir_avec_reglages(ecran: Ecran, *pieces: dict[str, Any], hauteur: int, replie: bool) -> None:
+    """Ouvre l'Établi sur `pieces`, la première affichée, avec la hauteur et le repli notés."""
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {**atelier(), "pieces": list(pieces)}
+    reponses["preferences"] = {
+        **PREFERENCES["fichier_absent"],
+        "derniere_piece": pieces[0]["nom"],
+        "hauteur_terminal": hauteur,
+        "terminal_replie": replie,
+    }
+    ecran.ouvrir(reponses)
+
+
+def reglages_notes(ecran: Ecran) -> list[tuple[int, bool]]:
+    """Hauteur et repli de chaque `noter_preferences`, dans l'ordre."""
+    return [
+        (n["preferences"]["hauteur_terminal"], n["preferences"]["terminal_replie"])
+        for n in ecran.appels("noter_preferences")
+    ]
+
+
+def test_la_hauteur_et_le_repli_notes_se_relisent_et_se_notent_au_choix(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = {**atelier(), "pieces": [avec_terminal("ok", "ok")]}
+    reponses["preferences"] = PREFERENCES["terminal_note"]
+    ecran.ouvrir(reponses)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de ok").click()
+    emettre(ecran, avec_terminal("ok", "ok", "claude"))
+    # Relus : replié comme noté, ouvert à la hauteur notée.
+    expect(page.get_by_role("button", name="Déplier")).to_be_visible()
+    assert ecran.appels("terminal_ouvrir")[0]["lignes"] == 20
+    assert ecran.appels("noter_preferences") == []
+    page.get_by_role("button", name="Déplier").click()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    assert xterm(ecran, "ok").evaluate("e => e.xterm.rows") == 20
+    assert ecran.appels("noter_preferences") == [
+        {
+            "preferences": {
+                "derniere_piece": "ok",
+                "vues_depliees": True,
+                "hauteur_terminal": 20,
+                "terminal_replie": False,
+            }
+        }
+    ]
+    # Glissée de trois lignes : une seule note, au lâcher.
+    cellule = xterm(ecran, "ok").locator(".xterm-screen").bounding_box()["height"] / 20
+    barre = page.locator("#barre").bounding_box()
+    x, y = barre["x"] + barre["width"] / 2, barre["y"] + barre["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y - 3 * cellule, steps=6)
+    assert len(ecran.appels("noter_preferences")) == 1
+    page.mouse.up()
+    expect(page.locator("#barre")).to_have_attribute("aria-valuenow", "23")
+    assert reglages_notes(ecran) == [(20, False), (23, False)]
+    # Au clavier, la note attend la fin des pas.
+    page.locator("#barre").focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    assert len(ecran.appels("noter_preferences")) == 2
+    page.wait_for_timeout(400)
+    assert reglages_notes(ecran) == [(20, False), (23, False), (21, False)]
+    page.get_by_role("button", name="Replier").click()
+    assert reglages_notes(ecran)[-1] == (21, True)
+
+
+def test_a_1100_par_480_le_repli_impose_ne_reecrit_pas_le_choix(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    pieces = [avec_terminal("ok", "gachette"), avec_terminal("ok", "rafale")]
+    ouvrir_avec_reglages(ecran, *pieces, hauteur=20, replie=False)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    emettre(ecran, avec_terminal("ok", "gachette", "claude"), pieces[1])
+    expect(page.get_by_role("button", name="Déplier")).to_be_visible()
+    expect(page.locator(".corps-terminal")).to_have_css("height", "0px")
+    # Chaque note de la pièce ou des vues garde le choix, pas le repli imposé.
+    page.locator('.ligne-piece[data-nom="rafale"]').click()
+    page.locator('.ligne-piece[data-nom="gachette"]').click()
+    page.get_by_role("button", name="+6 vues").click()
+    expect(page.get_by_role("button", name="Déplier")).to_be_visible()
+    assert reglages_notes(ecran) == [(20, False)] * 3
+    # Agrandie, la fenêtre rend la hauteur choisie.
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    page.wait_for_function("() => document.querySelector('.ecran-terminal').xterm.rows === 20")
+    assert reglages_notes(ecran) == [(20, False)] * 3
 
 
 def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:

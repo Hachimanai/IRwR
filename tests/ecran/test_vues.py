@@ -227,12 +227,12 @@ def test_plus_six_vues_deplie_et_se_memorise(ecran: Ecran) -> None:
     moins = page.get_by_role("button", name="−6 vues")
     expect(moins).to_have_attribute("aria-expanded", "true")
     assert ecran.appels("noter_preferences") == [
-        {"preferences": {"derniere_piece": "ok", "vues_depliees": True}}
+        {"preferences": {"derniere_piece": "ok", "vues_depliees": True, "hauteur_terminal": 15, "terminal_replie": False}}
     ]
     moins.click()
     assert len(vignettes(page)) == 4
     assert ecran.appels("noter_preferences")[-1] == {
-        "preferences": {"derniere_piece": "ok", "vues_depliees": False}
+        "preferences": {"derniere_piece": "ok", "vues_depliees": False, "hauteur_terminal": 15, "terminal_replie": False}
     }
 
 

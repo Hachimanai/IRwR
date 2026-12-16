@@ -403,7 +403,7 @@ pub fn preferences(
     preferences::a_ouvrir(lues, &racine, &inventaire(&racine).pieces)
 }
 
-/// Note la pièce affichée et le dépli des vues ; une pièce hors de l'inventaire est refusée.
+/// Note la pièce affichée, le dépli des vues, la hauteur et le repli du terminal ; une pièce hors de l'inventaire est refusée.
 #[tauri::command]
 pub fn noter_preferences(
     runs: State<'_, Mutex<Runs>>,
@@ -1243,6 +1243,8 @@ mod tests {
         let notees = Preferences {
             derniere_piece: Some("neuve".to_owned()),
             vues_depliees: true,
+            hauteur_terminal: 22,
+            terminal_replie: true,
         };
         noter_preferences(app.state(), app.state(), notees.clone()).unwrap();
         assert_eq!(preferences::lire(&fichier), notees);
@@ -1250,6 +1252,7 @@ mod tests {
         let sans_piece = Preferences {
             derniere_piece: None,
             vues_depliees: false,
+            ..Preferences::default()
         };
         noter_preferences(app.state(), app.state(), sans_piece.clone()).unwrap();
         assert_eq!(preferences::lire(&fichier), sans_piece);
@@ -1272,6 +1275,7 @@ mod tests {
             &Preferences {
                 derniere_piece: Some("supprimee".to_owned()),
                 vues_depliees: true,
+                ..Preferences::default()
             },
         )
         .unwrap();
@@ -1282,6 +1286,7 @@ mod tests {
             Preferences {
                 derniere_piece: Some("neuve".to_owned()),
                 vues_depliees: true,
+                ..Preferences::default()
             }
         );
         fs::write(&fichier, "pas du JSON").unwrap();
@@ -1290,6 +1295,7 @@ mod tests {
             Preferences {
                 derniere_piece: Some("neuve".to_owned()),
                 vues_depliees: false,
+                ..Preferences::default()
             }
         );
         fs::remove_dir_all(racine).unwrap();
@@ -1309,6 +1315,7 @@ mod tests {
             let demande = Preferences {
                 derniere_piece: Some(nom.to_owned()),
                 vues_depliees: true,
+                ..Preferences::default()
             };
             let obtenu = noter_preferences(app.state(), app.state(), demande).unwrap_err();
             assert_eq!(obtenu.to_string(), refus);
@@ -1931,6 +1938,7 @@ mod tests {
         let notee = Preferences {
             derniere_piece: Some("neuve".to_owned()),
             vues_depliees: false,
+            ..Preferences::default()
         };
         assert_eq!(
             noter_preferences(app.state(), app.state(), notee)

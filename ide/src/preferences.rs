@@ -1,5 +1,6 @@
-//! Préférences de l'écran : dernière pièce affichée et dépli « +6 vues », dans le dossier de
-//! configuration de l'appli, hors du dépôt. Absentes ou illisibles, elles valent les défauts.
+//! Préférences de l'écran : dernière pièce affichée, dépli « +6 vues », hauteur et repli du
+//! terminal, dans le dossier de configuration de l'appli, hors du dépôt. Absentes ou illisibles,
+//! elles valent les défauts ; un champ absent vaut le sien.
 
 use crate::inventaire::{FICHIERS, Piece};
 use serde::{Deserialize, Serialize};
@@ -15,11 +16,29 @@ pub const FICHIER: &str = "preferences.json";
 /// Taille au-delà de laquelle le fichier est tenu pour illisible, en octets.
 const TAILLE_MAXIMALE: u64 = 64 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Hauteur du terminal par défaut, en lignes.
+const HAUTEUR_TERMINAL: u16 = 15;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub derniere_piece: Option<String>,
     pub vues_depliees: bool,
+    /// Hauteur choisie du terminal en lignes, commune à toutes les pièces.
+    pub hauteur_terminal: u16,
+    /// Repli choisi du terminal, commun à toutes les pièces ; jamais le repli imposé par la fenêtre.
+    pub terminal_replie: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            derniere_piece: None,
+            vues_depliees: false,
+            hauteur_terminal: HAUTEUR_TERMINAL,
+            terminal_replie: false,
+        }
+    }
 }
 
 /// Les préférences de `fichier` ; absent, les défauts ; illisible (pas un fichier régulier, trop
@@ -162,7 +181,8 @@ mod tests {
             ouvrir(&racine, &fichier),
             Preferences {
                 derniere_piece: Some("recente".to_owned()),
-                vues_depliees: false
+                vues_depliees: false,
+                ..Preferences::default()
             }
         );
         fs::remove_dir_all(racine).unwrap();
@@ -175,6 +195,7 @@ mod tests {
         let defaut = Preferences {
             derniere_piece: Some("recente".to_owned()),
             vues_depliees: false,
+            ..Preferences::default()
         };
         for texte in [
             "",
@@ -204,6 +225,38 @@ mod tests {
     }
 
     #[test]
+    fn un_fichier_sans_hauteur_ni_repli_du_terminal_prend_leurs_defauts() {
+        let racine = dossier_jetable("prefs-ancien");
+        let fichier = racine.join(FICHIER);
+        fs::write(
+            &fichier,
+            "{\"derniere_piece\": \"a\", \"vues_depliees\": true}",
+        )
+        .unwrap();
+        let lues = lire(&fichier);
+        assert_eq!(lues.derniere_piece.as_deref(), Some("a"));
+        assert!(lues.vues_depliees);
+        assert_eq!((lues.hauteur_terminal, lues.terminal_replie), (15, false));
+        fs::write(
+            &fichier,
+            "{\"hauteur_terminal\": 9, \"terminal_replie\": true}",
+        )
+        .unwrap();
+        let lues = lire(&fichier);
+        assert_eq!((lues.hauteur_terminal, lues.terminal_replie), (9, true));
+        assert_eq!(lues.derniere_piece, None);
+        for faux in [
+            "{\"hauteur_terminal\": -1}",
+            "{\"hauteur_terminal\": 1.5}",
+            "{\"terminal_replie\": 1}",
+        ] {
+            fs::write(&fichier, faux).unwrap();
+            assert_eq!(lire(&fichier), Preferences::default(), "{faux}");
+        }
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
     fn un_tube_nomme_a_la_place_du_fichier_ne_fige_pas_la_lecture() {
         let racine = dossier_jetable("prefs-tube");
         let fichier = racine.join(FICHIER);
@@ -224,6 +277,7 @@ mod tests {
                 &Preferences {
                     derniere_piece: Some(citee.to_owned()),
                     vues_depliees: true,
+                    ..Preferences::default()
                 },
             )
             .unwrap();
@@ -231,7 +285,8 @@ mod tests {
                 ouvrir(&racine, &fichier),
                 Preferences {
                     derniere_piece: Some("recente".to_owned()),
-                    vues_depliees: true
+                    vues_depliees: true,
+                    ..Preferences::default()
                 },
                 "{citee}"
             );
@@ -246,6 +301,7 @@ mod tests {
         let ecrites = Preferences {
             derniere_piece: Some("ancienne".to_owned()),
             vues_depliees: true,
+            ..Preferences::default()
         };
         ecrire(&fichier, &ecrites).unwrap();
         assert_eq!(lire(&fichier), ecrites);
@@ -301,6 +357,7 @@ mod tests {
         let ecrites = Preferences {
             derniere_piece: Some("a".to_owned()),
             vues_depliees: true,
+            ..Preferences::default()
         };
         ecrire(&fichier, &ecrites).unwrap();
         assert_eq!(fs::read_to_string(&cible).unwrap(), "intacte");
@@ -339,11 +396,20 @@ mod tests {
         let notee = |nom: &str| Preferences {
             derniere_piece: Some(nom.to_owned()),
             vues_depliees: true,
+            ..Preferences::default()
         };
         let cas = [
             ("fichier_absent", None),
             ("piece_notee", Some(notee("echec"))),
             ("piece_disparue", Some(notee("supprimee"))),
+            (
+                "terminal_note",
+                Some(Preferences {
+                    hauteur_terminal: 20,
+                    terminal_replie: true,
+                    ..notee("ok")
+                }),
+            ),
         ];
         let dossier = fixtures().join("preferences");
         fs::create_dir_all(&dossier).unwrap();

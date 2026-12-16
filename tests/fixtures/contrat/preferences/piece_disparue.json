@@ -1,4 +1,6 @@
 {
   "derniere_piece": "ok",
-  "vues_depliees": true
+  "vues_depliees": true,
+  "hauteur_terminal": 15,
+  "terminal_replie": false
 }

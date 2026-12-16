@@ -7,6 +7,8 @@ import {
   brancherTerminal,
   changerHauteur,
   dessinerTerminal,
+  reglagesTerminal,
+  retenirReglagesTerminal,
 } from "./terminal.js";
 import * as vue3d from "./vue3d.js";
 
@@ -165,12 +167,17 @@ function dessiner() {
 }
 
 
-// Une pièce disparue, hors de l'inventaire, ne se note pas.
-function noterPreferences() {
+// Note les préférences, tout de suite ou, `differee`, après 300 ms sans nouvel appel. Une pièce
+// disparue, hors de l'inventaire, ne se note pas.
+function noterPreferences(differee = false) {
   clearTimeout(ecran.noteDifferee);
+  if (differee) {
+    ecran.noteDifferee = setTimeout(noterPreferences, DELAI_DE_NOTE);
+    return;
+  }
   if (piece()?.disparue) return;
   invoquer("noter_preferences", {
-    preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees },
+    preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees, ...reglagesTerminal() },
   }).catch(refuser("préférences"));
 }
 
@@ -181,12 +188,7 @@ function choisir(nom, differee = false) {
   ecran.grande = null;
   $("refus").hidden = true;
   dessiner();
-  if (!differee) {
-    noterPreferences();
-    return;
-  }
-  clearTimeout(ecran.noteDifferee);
-  ecran.noteDifferee = setTimeout(noterPreferences, DELAI_DE_NOTE);
+  noterPreferences(differee);
 }
 
 function ligneDePiece(nom) {
@@ -941,7 +943,7 @@ function brancher() {
   $("retour-3d").addEventListener("click", fermerEnGrand);
   $("quitter").addEventListener("click", quitter);
   $("annuler-fermeture").addEventListener("click", annulerFermeture);
-  brancherTerminal(refuser);
+  brancherTerminal(refuser, noterPreferences);
   for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
     image.addEventListener("load", () => noterPng(image));
   }
@@ -974,6 +976,7 @@ async function demarrer() {
       return null;
     });
     ecran.depliees = preferences?.vues_depliees ?? false;
+    retenirReglagesTerminal(preferences);
     if (preferences?.derniere_piece) ecran.choisie = preferences.derniere_piece;
     ecran.pret = true;
     invoquer("tracer_ecran", { etape: "ecoute" }).catch(refuser("trace"));

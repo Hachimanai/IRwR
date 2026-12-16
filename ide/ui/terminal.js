@@ -32,7 +32,20 @@ const zone = {
   pieces: [],
   choisie: null,
   refuser: () => () => {},
+  // Note les préférences ; `differee` : une fois les pas au clavier arrêtés.
+  noter: () => {},
 };
+
+// Hauteur et repli choisis, notés dans preferences.json ; jamais le repli imposé par la fenêtre.
+export function reglagesTerminal() {
+  return { hauteur_terminal: zone.hauteur, terminal_replie: zone.replie };
+}
+
+// Reprend la hauteur et le repli notés ; une hauteur sous 6 lignes vaut 6.
+export function retenirReglagesTerminal(preferences) {
+  zone.hauteur = Math.max(LIGNES_MIN, preferences?.hauteur_terminal ?? HAUTEUR);
+  zone.replie = preferences?.terminal_replie ?? false;
+}
 
 function texte(element, valeur) {
   const nouveau = valeur ?? "";
@@ -456,6 +469,7 @@ function basculer() {
   zone.replie = !plie;
   zone.force = plie;
   disposer();
+  zone.noter(false);
 }
 
 // F6 hors du terminal : le terminal vivant et déplié de la pièce affichée, sinon le premier
@@ -483,6 +497,7 @@ export function changerHauteur(pas) {
   const voulu = Number(barre.getAttribute("aria-valuenow")) + pas;
   if (voulu < LIGNES_MIN || voulu > Number(barre.getAttribute("aria-valuemax"))) return;
   regler(voulu);
+  zone.noter(true);
 }
 
 // Barre glissée : la hauteur suit, en lignes, dans les bornes de `regler`.
@@ -495,6 +510,7 @@ function glisser(evenement) {
   const depart = evenement.clientY;
   const corps = document.querySelector(".corps-terminal").offsetHeight;
   const plafond = Math.max(LIGNES_MIN, lignesPossibles());
+  const avant = zone.hauteur;
   const suivre = (mouvement) => {
     if (barre.getAttribute("aria-disabled") === "true") return;
     regler(Math.round((corps - (mouvement.clientY - depart)) / c), plafond);
@@ -503,14 +519,17 @@ function glisser(evenement) {
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
     barre.removeEventListener("lostpointercapture", lacher);
+    if (zone.hauteur !== avant) zone.noter(false);
   };
   barre.addEventListener("pointermove", suivre);
   barre.addEventListener("lostpointercapture", lacher);
 }
 
-// Branche les contrôles de la zone ; `refuser` dit un refus du cœur dans la ligne des refus.
-export function brancherTerminal(refuser) {
+// Branche les contrôles de la zone ; `refuser` dit un refus du cœur dans la ligne des refus,
+// `noter` note les préférences après un choix de hauteur ou de repli.
+export function brancherTerminal(refuser, noter) {
   zone.refuser = refuser;
+  zone.noter = noter;
   $("ouvrir-terminal").addEventListener("click", () => {
     if ($("ouvrir-terminal").getAttribute("aria-disabled") !== "true") ouvrirTerminal();
   });
