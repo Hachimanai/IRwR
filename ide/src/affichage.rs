@@ -504,7 +504,8 @@ mod tests {
             cas("echec_source_disparue", "etats/echec_source_disparue.json", lu("echec_source_disparue.json", &[]), Libre, None, E::Echec, (M::DernierReussi, M::Nette), false, None),
             cas("erreur_usage", "etats/erreur_usage.json", lu("erreur_usage.json", &[]), Libre, None, E::ErreurUsage, (M::DernierReussi, M::Nette), false, None),
             cas("avertissement_perime", "etats/avertissement.json", lu("avertissement.json", &["commun/jeux.py", p]), Libre, None, E::Perime, (M::Perime, M::Perime), false, Some("jeux.py, piece.py")),
-            // Pièce disparue en plein run : Arrêter reste, Générer non.
+            // Pièce disparue, au repos puis en plein run : Arrêter reste, Générer non.
+            Cas { disparue: true, ..cas("disparue_au_repos", "etats/ok.json", lu("ok.json", &[]), Libre, None, E::Ok, nette, false, None) },
             Cas { disparue: true, ..cas("disparue_en_cours", "etats/en_cours.json", lu("en_cours.json", &[]), Tenu, Some(Demande::Lance), E::EnCours, grise, true, None) },
         ]
     }

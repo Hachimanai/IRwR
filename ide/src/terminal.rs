@@ -277,6 +277,8 @@ struct Commun {
     debut: Mutex<Vec<u8>>,
     /// Lectures du maître depuis l'ouverture.
     lectures: AtomicUsize,
+    /// Tailles posées par l'écran depuis l'ouverture.
+    tailles: AtomicUsize,
 }
 
 pub fn ferme() -> io::Error {
@@ -384,6 +386,7 @@ impl Terminal {
             non_acquittes: AtomicUsize::new(0),
             debut: Mutex::new(Vec::new()),
             lectures: AtomicUsize::new(0),
+            tailles: AtomicUsize::new(0),
         });
         let (arret, signal_d_arret) = tube()?;
         let pour_lire = Arc::clone(&commun);
@@ -475,6 +478,7 @@ impl Terminal {
             self.taille(colonnes, lignes - 1)?;
             let commun = Arc::clone(&self.commun);
             let avant = commun.lectures.load(Ordering::Relaxed);
+            let posee = commun.tailles.load(Ordering::Relaxed);
             std::thread::Builder::new()
                 .name("terminal-redessin".to_owned())
                 .spawn(move || {
@@ -489,7 +493,7 @@ impl Terminal {
                     let maitre = verrouiller(&commun.maitre);
                     // Une taille posée entre-temps par l'écran reste.
                     if let Some(maitre) = maitre.as_ref()
-                        && lire_taille(maitre) == Some((colonnes, lignes - 1))
+                        && commun.tailles.load(Ordering::Relaxed) == posee
                     {
                         let _ = poser_taille(maitre, colonnes, lignes);
                     }
@@ -534,13 +538,9 @@ impl Terminal {
 
     /// Nouvelle taille, en cellules ; le programme reçoit SIGWINCH.
     pub fn taille(&self, colonnes: u16, lignes: u16) -> io::Result<()> {
-        poser_taille(
-            verrouiller(&self.commun.maitre)
-                .as_ref()
-                .ok_or_else(ferme)?,
-            colonnes,
-            lignes,
-        )
+        let maitre = verrouiller(&self.commun.maitre);
+        self.commun.tailles.fetch_add(1, Ordering::Relaxed);
+        poser_taille(maitre.as_ref().ok_or_else(ferme)?, colonnes, lignes)
     }
 }
 
@@ -639,14 +639,6 @@ fn attendre_la_place(maitre: &File, echeance: Instant) -> io::Result<()> {
 }
 
 /// Taille du pseudo-terminal, en cellules ; une taille nulle est refusée.
-fn lire_taille(maitre: &File) -> Option<(u16, u16)> {
-    // SAFETY : winsize est une structure C sans invariant ; tout à zéro est une valeur valide.
-    let mut taille: libc::winsize = unsafe { std::mem::zeroed() };
-    // SAFETY : l'ioctl remplit `taille`, une winsize valide, depuis le maître ouvert.
-    let retour = unsafe { libc::ioctl(maitre.as_raw_fd(), libc::TIOCGWINSZ, &raw mut taille) };
-    (retour == 0).then_some((taille.ws_col, taille.ws_row))
-}
-
 fn poser_taille(maitre: &File, colonnes: u16, lignes: u16) -> io::Result<()> {
     if colonnes == 0 || lignes == 0 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "taille nulle"));

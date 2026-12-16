@@ -1008,6 +1008,25 @@ fn le_rattachement_fait_redessiner_un_programme_qui_ecrit_deja() {
 }
 
 #[test]
+fn une_taille_posee_pendant_le_rattachement_reste() {
+    let script = r#"d=; while :; do s=$(stty size); [ "$s" != "$d" ] && echo "taille $s" && d=$s; sleep 0.01; done"#;
+    let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
+    attendre(&ancienne, "taille 24 80");
+    let (envoi, nouvelle) = sortie();
+    terminal.rattacher(envoi, (80, 24)).unwrap();
+    // L'écran pose aussitôt une taille, même identique à la ligne de moins du rattachement.
+    terminal.taille(80, 23).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    let lu: Vec<u8> = nouvelle.try_iter().flatten().collect();
+    let lu = String::from_utf8_lossy(&lu);
+    assert!(
+        lu.contains("taille 23 80") && !lu.contains("taille 24 80"),
+        "{lu:?}"
+    );
+    terminal.fermer();
+}
+
+#[test]
 fn un_second_verrou_des_terminaux_est_refuse() {
     let dossier = dossier_jetable("instance");
     let chemin = dossier.join("config/terminaux.lock");
