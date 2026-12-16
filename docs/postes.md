@@ -31,11 +31,13 @@ L'appli de `ide/` demande cargo et WebKitGTK 4.1, et son terminal de pièce lanc
   tests. À relancer si le dépôt change de dossier.
 - **Claude Code** (`claude`) : le terminal de chaque pièce le lance, sur la session de la
   pièce ; documentation et installation : https://code.claude.com/docs. Au démarrage, l'appli
-  interroge une fois le shell interactif de l'utilisateur (`$SHELL -i`, sinon le shell de
-  `passwd`) et cherche `claude` dans **son** `PATH` : il doit y être, même quand l'appli part de
-  l'entrée de menu (sur le poste principal, fnm l'y pose depuis la configuration de fish). Sinon
-  le terminal ouvre ce shell seul et dit « claude introuvable via <shell> : voir
-  docs/postes.md ». Le `PATH` capté ne change plus jusqu'au redémarrage de l'appli. `init.sh`
+  interroge le shell interactif de l'utilisateur (`$SHELL -i`, sinon le shell de `passwd`,
+  5 s au plus) et en retient le `PATH` ; chaque ouverture de terminal y cherche `claude`, qui
+  doit y être, même quand l'appli part de l'entrée de menu (sur le poste principal, fnm l'y
+  pose depuis la configuration de fish). Sinon le terminal ouvre ce shell seul et dit
+  « claude introuvable via <shell> : voir docs/postes.md ». Une capture en échec se refait à
+  l'ouverture suivante ; réussie, le `PATH` capté ne change plus jusqu'au redémarrage de
+  l'appli. `init.sh`
   ne regarde que son propre `PATH` : son « claude trouvé » ou « introuvable » peut différer de
   ce que voit le terminal.
 - **`cargo test` lance un vrai `generer`** (`ide/tests/generer.rs`) : uv et l'environnement du

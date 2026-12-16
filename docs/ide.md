@@ -51,7 +51,7 @@ Terminal d'une pièce (`terminal`, `ui/terminal.js`) :
 
 Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli écrivent dans
 la source de la pièce, `generer` seul écrit l'état, l'appli relit. L'écran ne choisit rien de
-ce que lance le terminal : il donne le nom, la taille et les frappes.
+ce que lance le terminal : il donne le nom, la taille, les frappes et les octets affichés.
 
 ## Modules Rust
 
@@ -157,8 +157,9 @@ arrête aussi, sans confirmation.
   arrête le run du terminal. Si la garde refuse ce dernier, le premier clic n'affiche rien,
   puisque le retrait a réussi ; un second clic affiche le refus.
 - **Risque accepté** : ce groupe est celui de la commande du terminal. Un `generer` lancé
-  sans contrôle de tâches (`sh init.sh`, `make`, outil Bash d'un agent) partage le groupe de
-  son lanceur, qui est coupé avec lui.
+  sans contrôle de tâches (`sh init.sh`, `make`) partage le groupe de son lanceur, qui est
+  coupé avec lui. L'outil Bash de Claude Code lance chaque commande dans sa propre session :
+  Arrêter coupe cette commande, jamais `claude`, dont la garde refuse de toute façon le groupe.
 
 ## Terminal de la pièce
 
@@ -196,7 +197,7 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
   | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |
   | autre fenêtre | bouton grisé, focalisable, « terminaux ouverts dans une autre fenêtre » (ou « verrou des terminaux impossible : … ») | — | — |
-  | pièce disparue | xterm gardé | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● ; seul « Fermer » |
+  | pièce disparue | xterm gardé, ni Générer ni « Ouvrir » : seul « Fermer » l'arrête | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● |
 
 - **Fermer un terminal** : toujours confirmé dans l'en-tête, « Fermer le terminal de <nom> ?
   claude s'arrête » (« le shell » s'il tourne seul), [Fermer] [Annuler] ; le focus va sur
@@ -205,8 +206,9 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
 - **Hauteur et repli** : une hauteur en lignes (15 par défaut, 6 au moins) et un repli, communs
   à toutes les pièces, notés dans `preferences.json`. La barre se glisse, ou se règle par ↑↓
   une fois focalisée (`role="separator"`, valeurs en lignes). Le terminal s'affiche replié tant
-  que sa hauteur ne laisse pas 160 px à la vue 3D (fenêtre de 1100 × 480) ; « Déplier » prend
-  alors la plus grande hauteur qui tient, au moins 6 lignes, sinon il est grisé avec sa raison.
+  que sa hauteur ne laisse pas 160 px à la vue 3D (fenêtre de 1100 × 480), sauf s'il a le
+  focus : il rétrécit alors à la plus grande hauteur qui tient, tant que 6 lignes tiennent.
+  Replié ainsi, « Déplier » prend cette même hauteur, sinon il est grisé avec sa raison.
   Ce repli imposé ne se note pas. Replié, le terminal se réduit à son en-tête et garde sa taille.
 - **Sortie retenue** : l'écran acquitte ce qu'il a affiché par `terminal_lu` ; au-delà de
   1 Mio non acquitté, le cœur cesse de lire le terminal et reprend sous 256 Kio (`yes`, gros
@@ -215,9 +217,10 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   configuration, tenu toute la vie de l'appli ; une seconde instance n'ouvre aucun terminal.
 - **Clavier** : ordre de tabulation vues et cotes, barre, boutons de l'en-tête du terminal,
   terminal, puis l'en-tête de l'Établi. Dans un terminal vivant, toutes les touches vont au
-  programme (Tab, Échap, flèches, Ctrl+Entrée), sauf F6, qui revient à la pièce affichée de
-  la liste ; ailleurs, F6 va au terminal de la pièce affichée, sinon au premier bouton de son
-  en-tête. Une sortie finie, ou le bandeau de fermeture ouvert, rend les touches à l'Établi.
+  programme (Tab, Échap, flèches, Ctrl+Entrée), sauf F6. Dans la zone du terminal (xterm,
+  barre, boutons de son en-tête), F6 revient à la pièce affichée de la liste ; hors de la
+  zone, F6 va au terminal vivant et déplié de la pièce affichée, sinon au premier bouton
+  visible de son en-tête. Une sortie finie, ou le bandeau de fermeture ouvert, rend les touches à l'Établi.
 
 ## Fermeture de la fenêtre
 
@@ -238,8 +241,9 @@ Le focus va sur Annuler, Échap annule ; une seconde demande pendant le bandeau 
 `uv run pytest tests/ecran` sert `ide/ui/` en statique, avec la CSP de `tauri.conf.json`, à
 Playwright Python 1.64.0. Un bouchon remplace `window.__TAURI__` et rend les sorties de
 référence que `cargo test` écrit dans `tests/fixtures/contrat/` : aucun état recalculé en JS.
-Il porte un faux terminal : `terminal_ouvrir` rend un faux `Channel` à la sortie scriptée, et
-les frappes, tailles, fermetures et acquittements se journalisent pour le test.
+Il porte un faux terminal : il garde le canal que chaque `terminal_ouvrir` lui passe, le test y
+écrit la sortie (`bouchon.sortir`), et chaque appel (frappes, tailles, fermetures,
+acquittements) se journalise pour le test.
 
 | Fichier de `tests/ecran/` | Couvre |
 | --- | --- |

@@ -111,9 +111,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 - **Clavier** : un seul gestionnaire `keydown` (`clavier` d'`etabli.js`),
   qui agit selon le focus. Le bandeau de fermeture de la fenêtre passe avant tout : Échap
   l'annule, F6 y ramène. Sinon, dans un terminal vivant, toutes les touches vont au programme
-  sauf F6 (laissée par `attachCustomKeyEventHandler` de `terminal.js`), qui revient à la pièce
-  affichée de la liste ; ailleurs, F6 va au terminal de la pièce affichée, sinon au premier
-  bouton de son en-tête. Échap sur l'en-tête du terminal annule sa confirmation de fermeture ;
+  sauf F6 (laissée par `attachCustomKeyEventHandler` de `terminal.js`). Dans la zone du
+  terminal (xterm, barre, boutons de son en-tête), F6 revient à la pièce affichée de la
+  liste ; hors de la zone, F6 va au terminal de la pièce affichée, sinon au premier bouton de
+  son en-tête. Échap sur l'en-tête du terminal annule sa confirmation de fermeture ;
   ↑↓ sur la barre change la hauteur d'une ligne. Ctrl+Entrée valide un champ de cote modifié,
   Générer ailleurs ; Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
   d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
@@ -246,8 +247,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   bouchon `tests/ecran/bouchon.js` remplace `window.__TAURI__` et rend telles quelles les réponses
   bâties en Python depuis `tests/fixtures/contrat/affichage/`, `preferences/`, `ecrire_cote/`,
   `terminal/`, `atelier.json` et `fermeture.json` : aucun état recalculé en JS. Son faux
-  terminal rend un faux `Channel` à la sortie scriptée et journalise frappes, tailles,
-  fermetures et acquittements. Un test peut retenir la réponse d'une commande
+  terminal garde le canal que chaque `terminal_ouvrir` lui passe, le test y écrit la sortie
+  (`bouchon.sortir`), et chaque appel se journalise (`bouchon.appels`). Un test peut retenir la réponse d'une commande
   (`Ecran.retenir`, puis `relacher`) pour voir une demande en vol. Son `convertFileSrc` rend la forme
   `http://asset.localhost/` (Chromium ne charge pas le schéma `asset:`), que la route du banc
   sert comme `out/`. Toute autre requête hors du serveur local est arrêtée et fait échouer le
