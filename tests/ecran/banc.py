@@ -40,6 +40,8 @@ AFFICHAGES = {cas: reference["affichage"] for cas, reference in _lire("affichage
 PREFERENCES = _lire("preferences")
 ECRITURES = _lire("ecrire_cote")
 ENVELOPPE = json.loads((CONTRAT / "atelier.json").read_text(encoding="utf-8"))
+# Champ `terminal` d'une ligne de pièce, par cas d'`affichage::terminal` (états de la zone).
+TERMINAUX = {cas: reference["terminal"] for cas, reference in _lire("terminal").items()}
 # Demandes de bandeau de fermeture (événement « fermeture ») pour 2, 1 et 0 terminaux vivants.
 FERMETURES = json.loads((CONTRAT / "fermeture.json").read_text(encoding="utf-8"))
 SORTIE = ENVELOPPE["sortie"]
@@ -219,6 +221,28 @@ class Ecran:
     def relacher(self) -> None:
         """Rend la plus ancienne réponse retenue, telle que préparée à cet instant."""
         self.page.evaluate("window.__BOUCHON__.relacher()")
+
+    def sortir(self, nom: str, texte: str, rang: int = -1) -> None:
+        """Envoie `texte` au canal `rang` (le dernier par défaut) du faux terminal de `nom` ; un
+        texte vide est le lot de fin."""
+        self.page.evaluate("([n, t, r]) => window.__BOUCHON__.sortir(n, t, r)", [nom, texte, rang])
+
+    def ecrit(self, nom: str) -> str:
+        """Le texte du tampon de l'xterm de `nom` (lignes jointes, espaces de fin ôtés), "" sans
+        xterm : le rendu WebGL n'en met aucun dans le DOM."""
+        return self.page.evaluate(
+            """(nom) => {
+          const xterm = document.querySelector(`.ecran-terminal[data-nom="${nom}"]`)?.xterm;
+          if (!xterm) return "";
+          const tampon = xterm.buffer.active;
+          const lignes = [];
+          for (let i = 0; i < tampon.length; i++) {
+            lignes.push(tampon.getLine(i).translateToString(true));
+          }
+          return lignes.join("\\n").trimEnd();
+        }""",
+            nom,
+        )
 
     def emettre(self, payload: Any) -> None:
         """Pousse l'événement `affichage`, comme le cœur."""

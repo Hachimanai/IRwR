@@ -105,6 +105,30 @@ Rien sous 12 px.
 - Le grisé ne vise que les vues (3D, PNG). Le bandeau « en cours » posé dessus reste opaque,
   pour garder son contraste.
 
+## Terminal
+
+Thème d'xterm.js (`ui/terminal.js`), lu dans les variables de `ui/styles.css` à la création de
+chaque terminal, sans aucune couleur littérale. `tests/jetons.rs` vérifie que `ui/terminal.js`
+pose chaque option de ce tableau depuis son jeton.
+
+| Option d'xterm.js | Jeton |
+| --- | --- |
+| `background` | `--panneau` |
+| `foreground` | `--texte` |
+| `cursor` | `--action` |
+| `selectionBackground` | `--selection` |
+| `red` | `--echec` |
+| `green` | `--ok` |
+| `yellow` | `--avert` |
+
+- Les treize autres couleurs ANSI restent celles d'xterm.js, relevées par
+  `minimumContrastRatio: 6` (le seuil de ce fichier).
+- Police `--police-mono` à `--taille-texte`.
+- Curseur sans clignotement (`cursorBlink: false`) : le grisé reste le seul mouvement.
+- `screenReaderMode` coupé : la sortie ne se lit pas au lecteur d'écran.
+- L'en-tête du terminal dit ce qui tourne en `--secondaire` ; la pastille ● d'une ligne de la
+  liste, en `--texte`, a son mot « terminal ouvert » pour le lecteur d'écran.
+
 ## Fenêtre
 
 Taille minimale 1100 × 480 (`tauri.conf.json`).

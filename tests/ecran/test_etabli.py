@@ -626,3 +626,426 @@ def test_survol_et_appui_changent_le_fond_des_controles_disponibles(ecran: Ecran
     expect(bambu).to_have_attribute("aria-disabled", "true")
     bambu.hover()
     assert bambu.evaluate(fond) == "rgba(0, 0, 0, 0)"
+
+
+# -- Terminal de la pièce, avec le vrai xterm.js et le faux terminal du bouchon -------------------
+
+TERMINAUX = banc.TERMINAUX
+
+
+def avec_terminal(cas: str, nom: str, terminal: str = "aucun", **champs: Any) -> dict[str, Any]:
+    """La pièce `nom`, affichée comme `cas`, dont le terminal est dans l'état de référence
+    `terminal` (`tests/fixtures/contrat/terminal/`)."""
+    return piece(cas, nom, terminal=TERMINAUX[terminal], **champs)
+
+
+def xterm(ecran: Ecran, nom: str) -> Any:
+    """L'élément de l'xterm de `nom`."""
+    return ecran.page.locator(f'.ecran-terminal[data-nom="{nom}"]')
+
+
+def attendre_appels(ecran: Ecran, commande: str, n: int) -> list[dict[str, Any]]:
+    """Attend `n` appels de `commande` au moins et les rend."""
+    ecran.page.wait_for_function(
+        "([c, n]) => window.__BOUCHON__.appels.filter((a) => a.commande === c).length >= n",
+        arg=[commande, n],
+    )
+    return ecran.appels(commande)
+
+
+def attendre_sortie(ecran: Ecran, nom: str, attendu: str) -> None:
+    """Attend que le tampon de l'xterm de `nom` contienne `attendu`."""
+    fin = 50
+    while attendu not in ecran.ecrit(nom):
+        fin -= 1
+        assert fin, ecran.ecrit(nom)
+        ecran.page.wait_for_timeout(20)
+
+
+def ouvrir_le_terminal(ecran: Ecran, *pieces: dict[str, Any], nom: str) -> None:
+    """Ouvre le terminal de `nom` au clic, puis pousse l'affichage où il tourne claude."""
+    page = ecran.page
+    page.get_by_role("button", name=f"Ouvrir le terminal de {nom}").click()
+    expect(xterm(ecran, nom)).not_to_have_class(re.compile(r"\bcache\b"))
+    emettre(ecran, *[p if p["nom"] != nom else {**p, "terminal": TERMINAUX["claude"]} for p in pieces])
+
+
+def test_aucun_terminal_ne_s_ouvre_a_la_selection_ni_au_demarrage(ecran: Ecran) -> None:
+    demandes: list[str] = []
+    ecran.page.on("request", lambda r: demandes.append(r.url))
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette"), avec_terminal("echec", "rafale"))
+    page = ecran.page
+    bouton = page.locator("#ouvrir-terminal")
+    expect(bouton).to_have_text("Ouvrir le terminal de gachette")
+    page.locator('.ligne-piece[data-nom="rafale"]').click()
+    expect(bouton).to_have_text("Ouvrir le terminal de rafale")
+    page.keyboard.press("ArrowUp")
+    expect(bouton).to_have_text("Ouvrir le terminal de gachette")
+    page.wait_for_timeout(400)
+    assert ecran.appels("terminal_ouvrir") == []
+    assert page.locator(".ecran-terminal").count() == 0
+    # xterm.js ne se charge qu'à la première ouverture.
+    assert not [d for d in demandes if "/xterm/" in d and d.endswith(".mjs")]
+
+
+def test_ouvrir_montre_la_sortie_l_acquitte_et_pose_la_pastille(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette"), avec_terminal("ok", "rafale")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    [appel] = ecran.appels("terminal_ouvrir")
+    assert appel["nom"] == "gachette" and appel["colonnes"] > 0 and appel["lignes"] == 15
+    ecran.sortir("gachette", "bonjour\r\n")
+    attendre_sortie(ecran, "gachette", "bonjour")
+    assert attendre_appels(ecran, "terminal_lu", 1) == [{"nom": "gachette", "octets": 9}]
+    ligne_gachette = page.locator('.ligne-piece[data-nom="gachette"]')
+    expect(ligne_gachette.locator(".pastille")).to_be_visible()
+    expect(ligne_gachette.locator(".lecteur")).to_have_text(re.compile("terminal ouvert$"))
+    expect(page.locator('.ligne-piece[data-nom="rafale"] .pastille')).to_be_hidden()
+    expect(page.locator("#titre-terminal")).to_have_text("terminal · gachette claude")
+    expect(xterm(ecran, "gachette").locator("textarea")).to_be_focused()
+    # Les frappes partent au programme, dans l'ordre.
+    page.keyboard.type("ls")
+    assert [a["texte"] for a in attendre_appels(ecran, "terminal_ecrire", 2)] == ["l", "s"]
+
+
+def test_changer_de_piece_garde_la_sortie_de_l_autre_terminal(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette"), avec_terminal("ok", "rafale")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    ecran.sortir("gachette", "avant\r\n")
+    attendre_sortie(ecran, "gachette", "avant")
+    page.locator('.ligne-piece[data-nom="rafale"]').click()
+    expect(xterm(ecran, "gachette")).to_have_class(re.compile(r"\bcache\b"))
+    expect(page.locator("#ouvrir-terminal")).to_have_text("Ouvrir le terminal de rafale")
+    # Caché, il reçoit toujours sa sortie, sans renvoyer de taille.
+    ecran.sortir("gachette", "pendant\r\n")
+    attendre_sortie(ecran, "gachette", "pendant")
+    page.locator('.ligne-piece[data-nom="gachette"]').click()
+    expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+    assert ecran.ecrit("gachette").split("\n")[:2] == ["avant", "pendant"]
+    assert ecran.appels("terminal_taille") == []
+
+
+def test_une_page_neuve_rattache_ses_terminaux_vivants_a_la_taille_de_la_zone(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    banc.ouvrir(
+        ecran,
+        avec_terminal("ok", "gachette", "claude"),
+        avec_terminal("ok", "rafale", "shell"),
+        avec_terminal("ok", "vase", "aucun"),
+    )
+    appels = attendre_appels(ecran, "terminal_ouvrir", 2)
+    assert sorted(a["nom"] for a in appels) == ["gachette", "rafale"]
+    assert {(a["colonnes"], a["lignes"]) for a in appels} == {(appels[0]["colonnes"], 15)}
+    assert appels[0]["colonnes"] > 80
+    expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+    expect(xterm(ecran, "rafale")).to_have_class(re.compile(r"\bcache\b"))
+    # Rattaché sans demande : le focus ne quitte pas la liste.
+    expect(ecran.page.locator("#ouvrir-terminal")).to_be_hidden()
+    assert not xterm(ecran, "gachette").locator("textarea").evaluate("t => t === document.activeElement")
+
+
+def test_une_double_entree_n_ouvre_qu_un_terminal(ecran: Ecran) -> None:
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette"))
+    page = ecran.page
+    ecran.retenir("terminal_ouvrir")
+    page.locator("#ouvrir-terminal").focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    expect(page.locator("#ouvrir-terminal")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#raison-terminal")).to_have_text("ouverture…")
+    page.wait_for_timeout(200)
+    ecran.relacher()
+    expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+
+
+def test_la_fin_garde_la_sortie_lisible_jusqu_a_fermer(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    ecran.sortir("gachette", "dernier mot\r\n")
+    attendre_sortie(ecran, "gachette", "dernier mot")
+    ecran.sortir("gachette", "")
+    emettre(ecran, avec_terminal("ok", "gachette", "shell_en_echec"))
+    ouvrir = page.get_by_role("button", name="Ouvrir le terminal de gachette")
+    expect(ouvrir).to_be_focused()
+    expect(xterm(ecran, "gachette")).to_be_visible()
+    assert "dernier mot" in ecran.ecrit("gachette")
+    message = TERMINAUX["shell_en_echec"]["message"]
+    expect(page.locator("#titre-terminal")).to_have_text(f"terminal · gachette · {message}")
+    expect(page.locator("#replier")).to_be_hidden()
+    # La sortie finie ne prend plus de frappes ; « Fermer » la retire sans confirmation.
+    assert xterm(ecran, "gachette").evaluate("e => e.xterm.options.disableStdin")
+    page.get_by_role("button", name="Fermer").click()
+    expect(page.locator(".ecran-terminal")).to_have_count(0)
+    expect(ouvrir).to_be_focused()
+    assert ecran.appels("terminal_fermer") == []
+
+
+def test_une_sortie_tardive_de_l_ancienne_ouverture_n_atteint_pas_la_nouvelle(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    ecran.sortir("gachette", "")
+    emettre(ecran, *pieces)
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    attendre_appels(ecran, "terminal_ouvrir", 2)
+    expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+    ecran.sortir("gachette", "neuf\r\n")
+    ecran.sortir("gachette", "tardif\r\n", rang=0)
+    attendre_sortie(ecran, "gachette", "neuf")
+    # La sortie tardive est acquittée sans être écrite.
+    lus = attendre_appels(ecran, "terminal_lu", 2)
+    assert {"nom": "gachette", "octets": len("tardif\r\n")} in lus
+    assert "tardif" not in ecran.ecrit("gachette")
+
+
+def test_un_lien_osc_8_clique_n_ouvre_rien(ecran: Ecran) -> None:
+    ecran.page.add_init_script(
+        "window.__ouverts = []; window.open = (...a) => { window.__ouverts.push(a); return null; };"
+        " window.confirm = () => true;"
+    )
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    ecran.sortir("gachette", "\x1b]8;;https://exemple.invalid/\x07lien-osc-huit\x1b]8;;\x07\r\n")
+    attendre_sortie(ecran, "gachette", "lien-osc-huit")
+    ecran_xterm = xterm(ecran, "gachette").locator(".xterm-screen")
+    boite = ecran_xterm.bounding_box()
+    assert boite
+    cellule = boite["height"] / 15
+    page.mouse.move(boite["x"] + 2 * cellule, boite["y"] + cellule / 2)
+    page.mouse.move(boite["x"] + 3 * cellule, boite["y"] + cellule / 2)
+    page.mouse.click(boite["x"] + 3 * cellule, boite["y"] + cellule / 2)
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.__ouverts") == []
+    assert page.url.endswith("/index.html")
+
+
+def test_glisser_la_barre_envoie_une_taille_replier_n_en_envoie_pas(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    [ouverture] = ecran.appels("terminal_ouvrir")
+    cellule = xterm(ecran, "gachette").locator(".xterm-screen").bounding_box()["height"] / 15
+    barre = page.locator("#barre").bounding_box()
+    assert barre
+    x, y = barre["x"] + barre["width"] / 2, barre["y"] + barre["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y - 3 * cellule, steps=4)
+    page.mouse.up()
+    tailles = attendre_appels(ecran, "terminal_taille", 1)
+    assert tailles[-1] == {"nom": "gachette", "colonnes": ouverture["colonnes"], "lignes": 18}
+    # Replié, même la fenêtre changée puis remise, le PTY garde sa taille.
+    page.get_by_role("button", name="Replier").click()
+    expect(page.locator(".corps-terminal")).to_have_css("height", "0px")
+    page.set_viewport_size({"width": 1300, "height": 900})
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.get_by_role("button", name="Déplier").click()
+    page.wait_for_timeout(200)
+    assert ecran.appels("terminal_taille") == tailles
+    # Glissée au plus bas, la barre s'arrête à 6 lignes ; au plus haut, à 160 px de vue 3D.
+    barre = page.locator("#barre").bounding_box()
+    page.mouse.move(x, barre["y"] + 4)
+    page.mouse.down()
+    page.mouse.move(x, 899, steps=4)
+    page.mouse.up()
+    assert attendre_appels(ecran, "terminal_taille", 2)[-1]["lignes"] == 6
+    barre = page.locator("#barre").bounding_box()
+    page.mouse.move(x, barre["y"] + 4)
+    page.mouse.down()
+    page.mouse.move(x, 1, steps=4)
+    page.mouse.up()
+    attendre_appels(ecran, "terminal_taille", 3)
+    assert page.locator("#zone-3d").bounding_box()["height"] >= 160
+
+
+def test_a_1100_par_480_le_terminal_s_ouvre_replie(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    deplier = page.get_by_role("button", name="Déplier")
+    expect(deplier).to_be_visible()
+    expect(page.locator(".corps-terminal")).to_have_css("height", "0px")
+    [ouverture] = ecran.appels("terminal_ouvrir")
+    assert ouverture["lignes"] >= 6
+    assert page.evaluate("document.documentElement.scrollHeight") == 480
+    deplier.click()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    assert page.locator("#zone-3d").bounding_box()["height"] >= 160
+    assert xterm(ecran, "gachette").evaluate("e => e.xterm.rows") >= 6
+    assert page.evaluate("document.documentElement.scrollHeight") == 480
+
+
+def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    page.locator("#fermer-terminal").click()
+    expect(page.locator("#confirmation")).to_have_text("Fermer le terminal de gachette ? claude s'arrête")
+    expect(page.locator("#annuler-terminal")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#confirmation")).to_be_hidden()
+    expect(page.locator("#fermer-terminal")).to_be_focused()
+    assert ecran.appels("terminal_fermer") == []
+    emettre(ecran, avec_terminal("ok", "gachette", "shell"))
+    page.locator("#fermer-terminal").click()
+    expect(page.locator("#confirmation")).to_have_text("Fermer le terminal de gachette ? le shell s'arrête")
+    page.locator("#confirmer-terminal").click()
+    assert attendre_appels(ecran, "terminal_fermer", 1) == [{"nom": "gachette"}]
+    # Fermé à la demande : la fin retire la sortie, le bouton revient ; un affichage en retard qui
+    # le dit encore vivant ne rouvre rien.
+    ecran.sortir("gachette", "")
+    emettre(ecran, avec_terminal("ok", "gachette", "shell"))
+    page.wait_for_timeout(200)
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+    emettre(ecran, *pieces)
+    expect(page.locator(".ecran-terminal")).to_have_count(0)
+    expect(page.get_by_role("button", name="Ouvrir le terminal de gachette")).to_be_visible()
+
+
+# État de référence → ce que montre la zone : bouton (absent, ouvrable, grisé avec sa raison),
+# programme, message de l'en-tête.
+ZONES = {
+    "aucun": ("ouvrable", "", None),
+    "ouverture": ("grisé", "", None),
+    "claude": (None, "claude", None),
+    "shell": (None, "shell", None),
+    "claude_introuvable": (None, "shell", "message"),
+    "session_introuvable": (None, "shell", "message"),
+    "shell_sorti": ("ouvrable", "", None),
+    "shell_en_echec": ("ouvrable", "", "message"),
+    "autre_fenetre": ("grisé", "", None),
+    "verrou_impossible": ("grisé", "", None),
+    "piece_disparue": (None, "claude", "message"),
+}
+
+
+@pytest.mark.parametrize("cas", sorted(TERMINAUX))
+def test_chaque_etat_du_terminal_se_dessine_tel_que_le_coeur_le_dit(ecran: Ecran, cas: str) -> None:
+    assert sorted(ZONES) == sorted(TERMINAUX)
+    terminal = TERMINAUX[cas]
+    disparue = cas == "piece_disparue"
+    champs = {"filiere": None, "cotes": None, "export": None, "disparue": True} if disparue else {}
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette", cas, **champs))
+    page = ecran.page
+    bouton, programme, message = ZONES[cas]
+    texte_message = page.locator("#message-terminal")
+    if message:
+        expect(texte_message).to_be_visible()
+        expect(texte_message).to_contain_text(terminal["message"])
+    else:
+        expect(texte_message).to_be_hidden()
+    ouvrir = page.locator("#ouvrir-terminal")
+    if bouton is None:
+        expect(ouvrir).to_be_hidden()
+        expect(xterm(ecran, "gachette")).not_to_have_class(re.compile(r"\bcache\b"))
+        expect(page.locator("#programme")).to_have_text(f" {programme}")
+        expect(page.locator(".ligne-piece .pastille")).to_be_visible()
+    else:
+        expect(ouvrir).to_have_text("Ouvrir le terminal de gachette")
+        grise = bouton == "grisé"
+        expect(ouvrir).to_have_attribute("aria-disabled", str(grise).lower())
+        raison = (terminal["message"] or "ouverture…") if grise else ""
+        expect(page.locator("#raison-terminal")).to_have_text(raison)
+        expect(page.locator(".ligne-piece .pastille")).to_be_hidden()
+        ouvrir.dispatch_event("click")
+        page.wait_for_timeout(100)
+        assert len(ecran.appels("terminal_ouvrir")) == (0 if grise else 1)
+    if disparue:
+        expect(page.locator(".ligne-piece .disparue")).to_have_text(terminal["message"])
+        expect(page.locator("#generer")).to_be_disabled()
+        expect(page.locator("#titre-terminal")).to_have_text(
+            f"terminal · gachette claude · {terminal['message']}"
+        )
+        expect(page.locator("#fermer-terminal")).to_be_visible()
+
+
+def test_le_message_du_terminal_est_pose_en_texte(ecran: Ecran) -> None:
+    injecte = "<img src=x id=injecte> claude introuvable"
+    terminal = {**TERMINAUX["claude_introuvable"], "message": injecte}
+    banc.ouvrir(ecran, piece("ok", "gachette", terminal=terminal))
+    page = ecran.page
+    expect(page.locator("#message-terminal")).to_have_text(f" · {injecte}")
+    assert page.locator("#injecte").count() == 0
+
+
+def test_un_echec_du_chargement_d_xterm_se_dit_dans_la_zone(ecran: Ecran) -> None:
+    ecran.page.route("**/xterm/xterm.mjs", lambda route: route.fulfill(status=404, body=""))
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette"), avec_terminal("ok", "rafale"))
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    expect(page.locator("#message-terminal")).to_contain_text("terminal indisponible")
+    assert ecran.appels("terminal_ouvrir") == []
+    # L'Établi continue.
+    page.locator('.ligne-piece[data-nom="rafale"]').click()
+    expect(page.locator("#nom-piece")).to_have_text("rafale")
+    ecran.erreurs.clear()
+
+
+def test_sans_webgl_le_terminal_ne_s_ouvre_pas_et_le_dit(ecran: Ecran) -> None:
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette"))
+    page = ecran.page
+    page.evaluate(
+        """() => {
+      const avant = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...reste) {
+        return type === "webgl2" ? null : avant.call(this, type, ...reste);
+      };
+    }"""
+    )
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    expect(page.locator("#message-terminal")).to_have_text("terminal indisponible : rendu WebGL impossible")
+    expect(page.locator(".ecran-terminal")).to_have_count(0)
+    assert ecran.appels("terminal_ouvrir") == []
+
+
+@pytest.mark.parametrize("reprise", [True, False])
+def test_un_contexte_webgl_perdu_reprend_sinon_le_dit(ecran: Ecran, reprise: bool) -> None:
+    pieces = [avec_terminal("ok", "gachette")]
+    banc.ouvrir(ecran, *pieces)
+    page = ecran.page
+    ouvrir_le_terminal(ecran, *pieces, nom="gachette")
+    toiles = xterm(ecran, "gachette").locator("canvas").count()
+    page.evaluate(
+        """(reprise) => {
+      const contexte = [...document.querySelectorAll(".ecran-terminal canvas")]
+        .map((c) => c.getContext("webgl2"))
+        .find(Boolean);
+      if (!reprise) {
+        const avant = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...reste) {
+          return type === "webgl2" ? null : avant.call(this, type, ...reste);
+        };
+      }
+      contexte.getExtension("WEBGL_lose_context").loseContext();
+    }""",
+        reprise,
+    )
+    # L'addon attend 3 s une restauration avant de déclarer le contexte perdu.
+    if reprise:
+        page.wait_for_timeout(3500)
+        expect(page.locator("#message-terminal")).to_be_hidden()
+        expect(xterm(ecran, "gachette")).not_to_have_class(re.compile("sans-rendu"))
+        assert xterm(ecran, "gachette").locator("canvas").count() == toiles
+    else:
+        expect(page.locator("#message-terminal")).to_have_text(
+            " · rendu WebGL perdu : sortie invisible", timeout=6000
+        )
+        expect(xterm(ecran, "gachette")).to_have_class(re.compile("sans-rendu"))
+        expect(page.locator("#fermer-terminal")).to_be_visible()
+        assert ecran.appels("terminal_fermer") == []

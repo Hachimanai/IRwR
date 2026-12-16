@@ -28,10 +28,38 @@
     }
   };
 
+  // Faux Channel de Tauri : le rappel vit dans un champ privé, l'appel noté ne garde que `id`.
+  class Channel {
+    #rappel = () => {};
+    constructor() {
+      this.id = suivant++;
+    }
+    set onmessage(rappel) {
+      this.#rappel = rappel;
+    }
+    get onmessage() {
+      return this.#rappel;
+    }
+  }
+
+  // Faux terminal : chaque `terminal_ouvrir` garde son canal, par pièce et dans l'ordre ; le test
+  // en écrit la sortie par `bouchon.sortir`.
+  bouchon.canaux = {};
+  // Envoie `texte` au canal `rang` (le dernier par défaut) de la pièce `nom`, en tableau d'octets
+  // comme un petit lot de Tauri ; un texte vide est le lot de fin.
+  bouchon.sortir = (nom, texte, rang = -1) => {
+    bouchon.canaux[nom].at(rang).onmessage(Array.from(new TextEncoder().encode(texte)));
+  };
+  function ouvrirTerminal({ nom, canal }) {
+    (bouchon.canaux[nom] ??= []).push(canal);
+  }
+
   window.__TAURI__ = {
     core: {
+      Channel,
       invoke(commande, arguments_ = {}) {
         bouchon.appels.push({ commande, arguments: structuredClone(arguments_) });
+        if (commande === "terminal_ouvrir") ouvrirTerminal(arguments_);
         if (!(bouchon.retenir ?? []).includes(commande)) return repondre(commande);
         return new Promise((fin) => retenues.push(() => fin(repondre(commande))));
       },

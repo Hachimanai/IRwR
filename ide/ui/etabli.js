@@ -1,10 +1,8 @@
 // Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
-import { adresseDeSortie, canal, ecouter, invoquer } from "./pont.js";
+import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
+import { annulerFermetureTerminal, brancherTerminal, dessinerTerminal } from "./terminal.js";
 import * as vue3d from "./vue3d.js";
-import { Terminal } from "./xterm/xterm.mjs";
-import { FitAddon } from "./xterm/addon-fit.mjs";
-import { WebglAddon } from "./xterm/addon-webgl.mjs";
 
 // Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
 const COPIE = "/nouvelle-piece";
@@ -53,10 +51,6 @@ const ecran = {
   fileEcritures: Promise.resolve(),
   // Demandes d'écriture qui attendent leur tour dans la file.
   demandesEnFile: new Set(),
-  // Par pièce : son xterm, son ajustement à la zone, son élément, gardé caché hors de sa pièce,
-  // `lance` dès que le cœur a lancé son programme, la dernière taille envoyée et la file de ses
-  // frappes.
-  terminaux: new Map(),
   // Élément qui avait le focus avant le bandeau de fermeture : Annuler le lui rend.
   focusAvantFermeture: null,
 };
@@ -161,126 +155,9 @@ function dessinerAge() {
 function dessiner() {
   dessinerListe();
   dessinerPiece();
-  dessinerTerminal();
+  dessinerTerminal(ecran.atelier?.pieces ?? [], ecran.choisie);
 }
 
-// Couleur ou police de la feuille de style, pour xterm qui ne lit pas les variables CSS.
-function variable(nom) {
-  return getComputedStyle(document.documentElement).getPropertyValue(nom).trim();
-}
-
-// Taille de la zone en cellules, envoyée au programme du terminal une fois lancé, à chaque changement.
-function ajuster(nom, t) {
-  t.fit.fit();
-  const taille = `${t.xterm.cols}×${t.xterm.rows}`;
-  if (!t.lance || taille === t.taille) return;
-  t.taille = taille;
-  invoquer("terminal_taille", { nom, colonnes: t.xterm.cols, lignes: t.xterm.rows })
-    .catch(refuser("terminal"));
-}
-
-// Le terminal de la pièce affichée, sinon le bouton qui l'ouvre ; les autres restent cachés.
-function dessinerTerminal() {
-  const nom = ecran.choisie;
-  const bouton = $("ouvrir-terminal");
-  $("terminal").hidden = !nom;
-  for (const [autre, t] of ecran.terminaux) t.element.hidden = autre !== nom;
-  const t = ecran.terminaux.get(nom);
-  bouton.hidden = !nom || Boolean(t);
-  if (nom) texte(bouton, `Ouvrir le terminal de ${nom}`);
-  if (t) ajuster(nom, t);
-}
-
-// Ouvre le terminal de la pièce : le cœur choisit et lance le programme, l'écran affiche sa sortie.
-function ouvrirTerminal(nom = ecran.choisie) {
-  if (!nom || ecran.terminaux.has(nom)) return;
-  const element = document.createElement("div");
-  element.className = "ecran-terminal";
-  $("terminal").append(element);
-  const xterm = new Terminal({
-    cursorBlink: false,
-    minimumContrastRatio: 6,
-    scrollback: 5000,
-    fontFamily: variable("--police-mono"),
-    fontSize: parseFloat(variable("--taille-texte")),
-    theme: {
-      background: variable("--panneau"),
-      foreground: variable("--texte"),
-      cursor: variable("--action"),
-    },
-    // Un lien OSC 8 ne s'ouvre pas : la fenêtre ne quitte pas l'écran.
-    linkHandler: { activate() {} },
-  });
-  const fit = new FitAddon();
-  xterm.loadAddon(fit);
-  // F6 reste à l'Établi.
-  xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6");
-  xterm.open(element);
-  // Rendu WebGL : sans lui, le rendu DOM pose des attributs style que la CSP refuse.
-  try {
-    const rendu = new WebglAddon();
-    rendu.onContextLoss(() => {
-      rendu.dispose();
-      refuser("rendu WebGL du terminal")("contexte perdu");
-    });
-    xterm.loadAddon(rendu);
-  } catch (erreur) {
-    refuser("rendu WebGL du terminal")(erreur);
-  }
-  const t = { xterm, fit, element, lance: false, taille: "" };
-  const ouvert = () => ecran.terminaux.get(nom) === t;
-  ecran.terminaux.set(nom, t);
-  dessinerTerminal();
-  fit.fit();
-  t.taille = `${xterm.cols}×${xterm.rows}`;
-  const ouverture = Promise.resolve().then(() =>
-    invoquer("terminal_ouvrir", {
-      nom,
-      canal: canal((octets) => {
-        if (!octets.length) fermerTerminal(nom, t);
-        else if (ouvert()) xterm.write(octets, () => acquitter(nom, octets.length));
-        else acquitter(nom, octets.length);
-      }),
-      colonnes: xterm.cols,
-      lignes: xterm.rows,
-    }),
-  );
-  // Les frappes partent une à une, dans l'ordre, une fois le terminal ouvert.
-  t.file = ouverture.catch(() => {});
-  xterm.onData((saisie) => {
-    t.file = t.file
-      .then(() => ouvert() && invoquer("terminal_ecrire", { nom, texte: saisie }))
-      .catch(refuser("terminal"));
-  });
-  ouverture.then(
-    () => {
-      if (!ouvert()) return;
-      t.lance = true;
-      ajuster(nom, t);
-      if (ecran.choisie === nom && $("fermeture").hidden) xterm.focus();
-    },
-    (erreur) => {
-      fermerTerminal(nom, t);
-      refuser("terminal")(erreur);
-    },
-  );
-}
-
-// Acquitte la sortie affichée : le cœur cesse de lire au-delà de 1 Mio non acquitté.
-function acquitter(nom, octets) {
-  invoquer("terminal_lu", { nom, octets }).catch(() => {});
-}
-
-// Retire l'xterm d'un terminal fini ou qui n'a pas pu s'ouvrir : le bouton d'ouverture revient.
-function fermerTerminal(nom, t) {
-  if (ecran.terminaux.get(nom) !== t) return;
-  const avaitLeFocus = t.element.contains(document.activeElement);
-  ecran.terminaux.delete(nom);
-  t.xterm.dispose();
-  t.element.remove();
-  dessinerTerminal();
-  if (avaitLeFocus && !$("ouvrir-terminal").hidden) $("ouvrir-terminal").focus();
-}
 
 // Une pièce disparue, hors de l'inventaire, ne se note pas.
 function noterPreferences() {
@@ -318,7 +195,13 @@ function ligneDePiece(nom) {
   libelle.className = "nom";
   const mot = document.createElement("span");
   mot.className = "lecteur";
-  bouton.append(symbole, libelle, mot);
+  const disparue = document.createElement("span");
+  disparue.className = "disparue";
+  const pastille = document.createElement("span");
+  pastille.className = "pastille";
+  pastille.setAttribute("aria-hidden", "true");
+  pastille.textContent = "●";
+  bouton.append(symbole, libelle, disparue, pastille, mot);
   bouton.addEventListener("click", () => choisir(bouton.dataset.nom));
   const ligne = document.createElement("li");
   ligne.append(bouton);
@@ -343,7 +226,13 @@ function dessinerListe() {
     bouton.tabIndex = p.nom === ecran.choisie ? 0 : -1;
     texte(bouton.querySelector(".symbole"), p.affichage.symbole);
     texte(bouton.querySelector(".nom"), p.nom);
-    texte(bouton.querySelector(".lecteur"), ` ${p.affichage.mot}`);
+    // Pièce disparue : le message du cœur, en clair ; terminal vivant : ● et son mot.
+    texte(bouton.querySelector(".disparue"), p.disparue ? p.terminal.message : "");
+    bouton.querySelector(".pastille").hidden = !p.terminal.pastille;
+    texte(
+      bouton.querySelector(".lecteur"),
+      ` ${p.affichage.mot}${p.terminal.pastille ? ", terminal ouvert" : ""}`,
+    );
   }
   const ecartes = ecran.atelier?.ecartes ?? [];
   $("ecartes").hidden = ecartes.length === 0;
@@ -370,7 +259,8 @@ function dessinerPiece() {
   // Arrêter caché sous le focus : le focus passe à la ligne d'état.
   if (!a?.arreter && document.activeElement === $("arreter")) ligne.focus();
   $("arreter").hidden = !a?.arreter;
-  $("generer").disabled = !p;
+  // Une pièce disparue ne propose que la fermeture de son terminal.
+  $("generer").disabled = !p || p.disparue;
   texte($("generer"), a?.relancer ? "Relancer" : "Générer");
   // Grisé mais focalisable : sa raison se lit au clavier par aria-describedby.
   const raison = !ecran.atelier?.bambu
@@ -890,7 +780,7 @@ function fermerEnGrand() {
 
 // Lance le rendu de la pièce `nom`, par défaut celle affichée.
 function generer(nom = piece()?.nom) {
-  if (!nom) return;
+  if (!nom || piece()?.disparue) return;
   $("refus").hidden = true;
   invoquer("generer", { nom }).catch(refuser("Générer"));
 }
@@ -957,6 +847,8 @@ function clavier(evenement) {
   const { key, ctrlKey } = evenement;
   if (key === "Escape" && !$("fermeture").hidden) {
     if (!$("annuler-fermeture").disabled) annulerFermeture();
+  } else if (key === "Escape" && cible?.closest(".tete-terminal") && annulerFermetureTerminal()) {
+    // Confirmation de fermeture du terminal annulée.
   } else if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
@@ -1029,8 +921,7 @@ function brancher() {
   $("retour-3d").addEventListener("click", fermerEnGrand);
   $("quitter").addEventListener("click", quitter);
   $("annuler-fermeture").addEventListener("click", annulerFermeture);
-  $("ouvrir-terminal").addEventListener("click", () => ouvrirTerminal());
-  new ResizeObserver(() => dessinerTerminal()).observe($("terminal"));
+  brancherTerminal(refuser);
   for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
     image.addEventListener("load", () => noterPng(image));
   }

@@ -205,3 +205,45 @@ fn le_garde_fou_voit_les_litteraux() {
     assert!(porte_un_jeton("font"));
     assert!(!porte_un_jeton("font-weight"));
 }
+
+const TERMINAL: &str = include_str!("../ui/terminal.js");
+
+/// Lignes `| `option` | `--jeton` |` de la section « Terminal » de `DESIGN.md`.
+fn theme_du_terminal() -> Vec<(String, String)> {
+    let section = &DESIGN[DESIGN
+        .find("## Terminal")
+        .expect("section Terminal manquante")..];
+    let section = &section[..section[3..]
+        .find("\n## ")
+        .map_or(section.len(), |fin| fin + 3)];
+    section
+        .lines()
+        .filter_map(|ligne| {
+            let cellules: Vec<&str> = ligne.split('|').map(str::trim).collect();
+            let option = cellules.get(1)?.strip_prefix('`')?.strip_suffix('`')?;
+            let jeton = cellules.get(2)?.strip_prefix("`--")?.strip_suffix('`')?;
+            Some((option.to_owned(), format!("--{jeton}")))
+        })
+        .collect()
+}
+
+#[test]
+fn le_theme_du_terminal_vient_des_jetons() {
+    let css = variables_css();
+    let theme = theme_du_terminal();
+    assert_eq!(theme.len(), 7, "{theme:?}");
+    for (option, jeton) in theme {
+        assert!(css.contains_key(&jeton), "{jeton} absent de :root");
+        let pose = format!("{option}: couleur(\"{jeton}\")");
+        assert!(
+            TERMINAL.contains(&pose),
+            "ui/terminal.js ne pose pas {pose}"
+        );
+    }
+    for litteral in ["#", "rgb(", "rgba(", "hsl("] {
+        assert!(
+            !TERMINAL.contains(litteral),
+            "couleur littérale « {litteral} » dans ui/terminal.js"
+        );
+    }
+}

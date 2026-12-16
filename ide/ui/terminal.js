@@ -1,0 +1,426 @@
+// Zone du terminal de la pièce affichée : une instance xterm.js par terminal vivant, cachée hors de
+// sa pièce ; en-tête, barre, repli et fermeture. L'état vient du champ `terminal` de l'affichage.
+import { canal, invoquer } from "./pont.js";
+
+// Historique gardé par terminal, en lignes.
+const HISTORIQUE = 5000;
+// Hauteur du terminal par défaut, en lignes, et la plus petite qu'il prend.
+const HAUTEUR = 15;
+const LIGNES_MIN = 6;
+// Hauteur laissée au moins à la vue 3D, en px.
+const VUE_3D_MIN = 160;
+
+const $ = (id) => document.getElementById(id);
+
+const zone = {
+  // Par pièce : xterm, ajustement, élément, `enVol` jusqu'à la réponse de `terminal_ouvrir`,
+  // `fini` après le lot de fin, `ferme` après une fermeture confirmée, dernière taille envoyée.
+  instances: new Map(),
+  // Pièces dont l'écran a vu la fin ou l'échec : pas de rattachement d'office tant que le cœur les
+  // dit vivantes, un affichage en retard ne relance pas de programme.
+  eteints: new Set(),
+  // Hauteur choisie en lignes et repli choisi, communs à toutes les pièces.
+  hauteur: HAUTEUR,
+  replie: false,
+  // Déplié malgré une hauteur choisie trop grande : il prend la plus grande qui tient.
+  force: false,
+  // Pièce dont la fermeture attend sa confirmation.
+  confirmation: null,
+  // Échec local (chargement d'xterm.js, rendu WebGL) et sa pièce, dit dans sa zone.
+  alerte: null,
+  modules: null,
+  pieces: [],
+  choisie: null,
+  refuser: () => () => {},
+};
+
+function texte(element, valeur) {
+  const nouveau = valeur ?? "";
+  if (element.textContent !== nouveau) element.textContent = nouveau;
+}
+
+function piece() {
+  return zone.pieces.find((p) => p.nom === zone.choisie) ?? null;
+}
+
+// Couleur d'un jeton de styles.css, calculée par le navigateur dans la forme à virgules qu'xterm.js lit.
+function couleur(jeton) {
+  const sonde = $("sonde-terminal");
+  sonde.style.color = `var(${jeton})`;
+  return getComputedStyle(sonde).color;
+}
+
+function variable(jeton) {
+  return getComputedStyle(document.documentElement).getPropertyValue(jeton).trim();
+}
+
+// Thème tiré des jetons : fond, texte, curseur, sélection, et les trois couleurs d'état.
+function theme() {
+  return {
+    background: couleur("--panneau"),
+    foreground: couleur("--texte"),
+    cursor: couleur("--action"),
+    selectionBackground: couleur("--selection"),
+    red: couleur("--echec"),
+    green: couleur("--ok"),
+    yellow: couleur("--avert"),
+  };
+}
+
+// xterm.js et ses greffons, chargés à la première ouverture, police mono comprise ; un échec se
+// retente à l'ouverture suivante.
+function charger() {
+  zone.modules ??= Promise.all([
+    import("./xterm/xterm.mjs"),
+    import("./xterm/addon-fit.mjs"),
+    import("./xterm/addon-webgl.mjs"),
+    document.fonts.load(`${variable("--taille-texte")} ${variable("--police-mono")}`),
+  ]).catch((erreur) => {
+    zone.modules = null;
+    throw erreur;
+  });
+  return zone.modules;
+}
+
+// Hauteur d'une ligne en px, lue sur un terminal monté.
+function cellule() {
+  for (const t of zone.instances.values()) {
+    if (t.xterm?.rows) return t.element.querySelector(".xterm-screen").offsetHeight / t.xterm.rows;
+  }
+  return 0;
+}
+
+// Lignes qui tiennent en laissant 160 px à la vue 3D, mesurées sur la disposition actuelle.
+function lignesPossibles() {
+  const c = cellule();
+  if (!c) return zone.hauteur;
+  const corps = document.querySelector(".corps-terminal").offsetHeight;
+  return Math.floor(($("zone-3d").offsetHeight + corps - VUE_3D_MIN) / c);
+}
+
+// Repli à l'écran : choisi, ou imposé quand la hauteur choisie ne tient pas.
+function replie(possibles) {
+  if (possibles < LIGNES_MIN) return true;
+  return zone.replie || (!zone.force && zone.hauteur > possibles);
+}
+
+function lignes(possibles) {
+  return Math.max(LIGNES_MIN, Math.min(zone.hauteur, possibles));
+}
+
+// Taille d'un terminal monté : colonnes de la zone, lignes de la hauteur commune ; envoyée au
+// programme s'il tourne et s'affiche, à chaque changement.
+function ajuster(t, rangs, envoyer) {
+  const colonnes = t.fit.proposeDimensions()?.cols;
+  if (!colonnes) return;
+  if (colonnes !== t.xterm.cols || rangs !== t.xterm.rows) t.xterm.resize(colonnes, rangs);
+  const taille = `${colonnes}×${rangs}`;
+  if (!envoyer || !t.lance || t.fini || taille === t.taille) return;
+  t.taille = taille;
+  invoquer("terminal_taille", { nom: t.nom, colonnes, lignes: rangs }).catch(zone.refuser("terminal"));
+}
+
+// Une instance vivante pour chaque terminal vivant : une page neuve rattache les siens.
+function rattacher() {
+  for (const p of zone.pieces) {
+    if (!["claude", "shell"].includes(p.terminal.etat)) zone.eteints.delete(p.nom);
+    else if (!zone.instances.has(p.nom) && !zone.eteints.has(p.nom)) ouvrirTerminal(p.nom, false);
+  }
+  // Une sortie finie dont la pièce a quitté la liste n'a plus de place.
+  for (const t of zone.instances.values()) {
+    if (t.fini && !zone.pieces.some((p) => p.nom === t.nom)) retirer(t);
+  }
+}
+
+// Dessine la zone de la pièce `choisie` d'après l'atelier reçu.
+export function dessinerTerminal(pieces, choisie) {
+  zone.pieces = pieces;
+  if (zone.confirmation !== choisie) zone.confirmation = null;
+  zone.choisie = choisie;
+  rattacher();
+  disposer();
+}
+
+function disposer() {
+  const p = piece();
+  const section = $("terminal");
+  section.hidden = !p;
+  const t = p ? zone.instances.get(p.nom) : null;
+  const etat = p?.terminal.etat ?? "aucun";
+  const monte = Boolean(t?.xterm) && !t.enVol;
+  const vivant = monte && !t.fini;
+  const possibles = lignesPossibles();
+  const plie = replie(possibles);
+  const rangs = lignes(possibles);
+  section.classList.toggle("replie", plie);
+  for (const autre of zone.instances.values()) {
+    autre.element?.classList.toggle("cache", !(autre === t && monte));
+  }
+  // Un terminal caché ou replié garde sa dernière taille.
+  if (monte && !plie) ajuster(t, rangs, true);
+
+  const confirme = Boolean(t) && zone.confirmation === p.nom;
+  const ouvrir = $("ouvrir-terminal");
+  const montrerOuvrir = Boolean(p) && !p.disparue && !vivant && !confirme;
+  ouvrir.hidden = !montrerOuvrir;
+  if (p) texte(ouvrir, `Ouvrir le terminal de ${p.nom}`);
+  let raison = null;
+  if (t?.enVol || (!t && etat === "ouverture")) raison = "ouverture…";
+  else if (!t && etat === "autre fenêtre") raison = p.terminal.message;
+  ouvrir.setAttribute("aria-disabled", String(Boolean(raison)));
+  texte($("raison-terminal"), montrerOuvrir ? raison : null);
+
+  // En-tête : « terminal · <nom> », ce qui tourne et le message du cœur, sauf s'il est la raison.
+  const titre = monte || Boolean(p?.disparue);
+  const alerte = t?.alerte ?? (p && zone.alerte?.nom === p.nom ? zone.alerte.texte : null);
+  const message = (raison === p?.terminal.message ? null : p?.terminal.message) || alerte;
+  $("titre-terminal").hidden = confirme || (!titre && !message);
+  $("nom-terminal").hidden = !titre;
+  if (p) texte($("nom-terminal"), `terminal · ${p.nom}`);
+  texte($("programme"), vivant && ["claude", "shell"].includes(etat) ? ` ${etat}` : "");
+  texte($("message-terminal"), message ? `${titre ? " · " : ""}${message}` : "");
+  $("message-terminal").hidden = !message;
+
+  $("replier").hidden = !vivant || confirme;
+  texte($("replier"), plie ? "Déplier" : "Replier");
+  const bloque = possibles < LIGNES_MIN;
+  $("replier").setAttribute("aria-disabled", String(plie && bloque));
+  texte($("raison-replier"), plie && bloque && vivant ? "fenêtre trop basse pour 6 lignes" : null);
+  $("fermer-terminal").hidden = !monte || confirme;
+  $("barre").hidden = !vivant || plie || confirme;
+
+  $("confirmation").hidden = !confirme;
+  for (const bouton of document.querySelectorAll(".confirmation-terminal")) bouton.hidden = !confirme;
+  if (confirme) {
+    const qui = etat === "shell" ? "le shell" : "claude";
+    texte($("texte-confirmation"), `Fermer le terminal de ${p.nom} ? ${qui} s'arrête`);
+  }
+}
+
+// Ouvre le terminal de la pièce `nom`, ou rattache celui qui vit ; `demande` : à la demande de
+// l'utilisateur, qui reçoit le focus.
+export function ouvrirTerminal(nom = zone.choisie, demande = true) {
+  const avant = zone.instances.get(nom);
+  if (!nom || (avant && !avant.fini)) return;
+  const p = zone.pieces.find((x) => x.nom === nom);
+  if (demande && (p?.disparue || ["ouverture", "autre fenêtre"].includes(p?.terminal.etat))) return;
+  if (avant) retirer(avant);
+  zone.eteints.delete(nom);
+  const t = { nom, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
+  zone.instances.set(nom, t);
+  zone.alerte = null;
+  disposer();
+  charger().then(
+    (modules) => monter(t, modules, demande),
+    (erreur) => {
+      abandonner(t, `terminal indisponible : ${String(erreur)}`);
+    },
+  );
+}
+
+// Retire l'instance `t`, montée ou non, et dit `alerte` dans la zone.
+function abandonner(t, alerte) {
+  if (zone.instances.get(t.nom) !== t) return;
+  retirer(t);
+  zone.alerte = alerte ? { nom: t.nom, texte: alerte } : null;
+  disposer();
+}
+
+function retirer(t) {
+  if (zone.instances.get(t.nom) === t) {
+    zone.instances.delete(t.nom);
+    zone.eteints.add(t.nom);
+  }
+  t.xterm?.dispose();
+  t.element?.remove();
+}
+
+// Rendu WebGL, seul admis par la CSP ; un contexte perdu reprend sur un greffon neuf, sinon
+// l'xterm se cache et la zone le dit, le programme continue.
+function rendre(t, WebglAddon) {
+  const rendu = new WebglAddon();
+  rendu.onContextLoss(() => {
+    rendu.dispose();
+    try {
+      rendre(t, WebglAddon);
+    } catch {
+      t.element.classList.add("sans-rendu");
+      t.alerte = "rendu WebGL perdu : sortie invisible";
+      disposer();
+    }
+  });
+  t.xterm.loadAddon(rendu);
+}
+
+function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
+  if (zone.instances.get(t.nom) !== t) return;
+  const { nom } = t;
+  t.element = document.createElement("div");
+  t.element.className = "ecran-terminal cache";
+  t.element.dataset.nom = nom;
+  document.querySelector(".corps-terminal").append(t.element);
+  t.xterm = new Terminal({
+    cursorBlink: false,
+    minimumContrastRatio: 6,
+    scrollback: HISTORIQUE,
+    screenReaderMode: false,
+    fontFamily: variable("--police-mono"),
+    fontSize: parseFloat(variable("--taille-texte")),
+    theme: theme(),
+    // Un lien OSC 8 ne s'ouvre pas : la fenêtre ne quitte pas l'écran.
+    linkHandler: { activate() {} },
+  });
+  // Lu par le banc d'écran : le rendu WebGL ne met aucun texte dans le DOM.
+  t.element.xterm = t.xterm;
+  t.fit = new FitAddon();
+  t.xterm.loadAddon(t.fit);
+  // F6 reste à l'Établi.
+  t.xterm.attachCustomKeyEventHandler((evenement) => evenement.key !== "F6");
+  t.xterm.open(t.element);
+  try {
+    rendre(t, WebglAddon);
+  } catch {
+    abandonner(t, "terminal indisponible : rendu WebGL impossible");
+    return;
+  }
+  const possibles = lignesPossibles();
+  ajuster(t, lignes(possibles), false);
+  t.taille = `${t.xterm.cols}×${t.xterm.rows}`;
+  const ouvert = () => zone.instances.get(nom) === t;
+  const ouverture = invoquer("terminal_ouvrir", {
+    nom,
+    canal: canal((octets) => {
+      if (!octets.length) finir(t);
+      else if (ouvert() && !t.fini) t.xterm.write(octets, () => acquitter(nom, octets.length));
+      else acquitter(nom, octets.length);
+    }),
+    colonnes: t.xterm.cols,
+    lignes: t.xterm.rows,
+  });
+  // Les frappes partent une à une, dans l'ordre, une fois le terminal ouvert.
+  t.file = ouverture.catch(() => {});
+  t.xterm.onData((saisie) => {
+    t.file = t.file
+      .then(() => ouvert() && !t.fini && invoquer("terminal_ecrire", { nom, texte: saisie }))
+      .catch(zone.refuser("terminal"));
+  });
+  ouverture.then(
+    () => {
+      if (!ouvert() || t.fini) return;
+      t.enVol = false;
+      t.lance = true;
+      disposer();
+      if (demande && zone.choisie === nom && $("fermeture").hidden) t.xterm.focus();
+    },
+    (erreur) => {
+      abandonner(t, "");
+      zone.refuser("terminal")(erreur);
+    },
+  );
+}
+
+// Acquitte la sortie affichée : le cœur cesse de lire au-delà de 1 Mio non acquitté.
+function acquitter(nom, octets) {
+  invoquer("terminal_lu", { nom, octets }).catch(() => {});
+}
+
+// Fin du programme : la dernière sortie reste lisible jusqu'à « Fermer », sauf après une fermeture
+// demandée ; le focus passe à l'en-tête.
+function finir(t) {
+  if (zone.instances.get(t.nom) !== t || t.fini) return;
+  const avaitLeFocus = t.element?.contains(document.activeElement);
+  t.fini = true;
+  t.enVol = false;
+  if (t.xterm) t.xterm.options.disableStdin = true;
+  if (t.ferme || !t.xterm) retirer(t);
+  if (zone.confirmation === t.nom) zone.confirmation = null;
+  disposer();
+  if (!avaitLeFocus) return;
+  const suivant = [$("ouvrir-terminal"), $("fermer-terminal")].find((b) => !b.hidden);
+  suivant?.focus();
+}
+
+// « Fermer » : retire une sortie finie ; demande confirmation pour un programme qui tourne.
+function fermer() {
+  const t = zone.instances.get(zone.choisie);
+  if (!t) return;
+  if (t.fini) {
+    retirer(t);
+    disposer();
+    $("ouvrir-terminal").focus();
+    return;
+  }
+  zone.confirmation = t.nom;
+  disposer();
+  $("annuler-terminal").focus();
+}
+
+function confirmer() {
+  const t = zone.instances.get(zone.confirmation);
+  zone.confirmation = null;
+  disposer();
+  if (!t) return;
+  t.ferme = true;
+  $("fermer-terminal").focus();
+  invoquer("terminal_fermer", { nom: t.nom }).catch(zone.refuser("terminal"));
+}
+
+// Annule la confirmation de fermeture ; vrai si elle était posée (Échap).
+export function annulerFermetureTerminal() {
+  if (!zone.confirmation) return false;
+  zone.confirmation = null;
+  disposer();
+  $("fermer-terminal").focus();
+  return true;
+}
+
+function basculer() {
+  if ($("replier").getAttribute("aria-disabled") === "true") return;
+  const plie = $("terminal").classList.contains("replie");
+  zone.replie = !plie;
+  zone.force = plie;
+  disposer();
+}
+
+// Barre glissée : la hauteur suit, en lignes, entre 6 et ce qui laisse 160 px à la vue 3D.
+function glisser(evenement) {
+  const barre = $("barre");
+  const c = cellule();
+  if (!c || evenement.button !== 0) return;
+  evenement.preventDefault();
+  barre.setPointerCapture(evenement.pointerId);
+  const depart = evenement.clientY;
+  const corps = document.querySelector(".corps-terminal").offsetHeight;
+  const plafond = Math.max(LIGNES_MIN, lignesPossibles());
+  const suivre = (mouvement) => {
+    const voulu = Math.round((corps - (mouvement.clientY - depart)) / c);
+    const hauteur = Math.max(LIGNES_MIN, Math.min(plafond, voulu));
+    if (hauteur === zone.hauteur) return;
+    zone.hauteur = hauteur;
+    zone.force = false;
+    disposer();
+  };
+  const lacher = () => {
+    barre.removeEventListener("pointermove", suivre);
+    barre.removeEventListener("pointerup", lacher);
+    barre.removeEventListener("pointercancel", lacher);
+  };
+  barre.addEventListener("pointermove", suivre);
+  barre.addEventListener("pointerup", lacher);
+  barre.addEventListener("pointercancel", lacher);
+}
+
+// Branche les contrôles de la zone ; `refuser` dit un refus du cœur dans la ligne des refus.
+export function brancherTerminal(refuser) {
+  zone.refuser = refuser;
+  $("ouvrir-terminal").addEventListener("click", () => {
+    if ($("ouvrir-terminal").getAttribute("aria-disabled") !== "true") ouvrirTerminal();
+  });
+  $("fermer-terminal").addEventListener("click", fermer);
+  $("confirmer-terminal").addEventListener("click", confirmer);
+  $("annuler-terminal").addEventListener("click", annulerFermetureTerminal);
+  $("replier").addEventListener("click", basculer);
+  $("barre").addEventListener("pointerdown", glisser);
+  new ResizeObserver(disposer).observe($("zone-3d"));
+  window.addEventListener("resize", disposer);
+}
