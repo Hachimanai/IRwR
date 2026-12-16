@@ -993,6 +993,72 @@ def test_a_1100_par_480_le_repli_impose_ne_reecrit_pas_le_choix(ecran: Ecran) ->
     assert reglages_notes(ecran) == [(20, False)] * 3
 
 
+def test_une_hauteur_notee_sous_6_lignes_vaut_6(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), hauteur=3, replie=False)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    assert attendre_appels(ecran, "terminal_ouvrir", 1)[0]["lignes"] == 6
+    expect(page.locator("#barre")).to_have_attribute("aria-valuenow", "6")
+    assert ecran.appels("noter_preferences") == []
+
+
+def test_le_reglage_sur_une_piece_disparue_se_note_avec_la_derniere_piece(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    disparue = avec_terminal("ok", "vieille", "claude", filiere=None, cotes=None, disparue=True)
+    ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), disparue, hauteur=15, replie=False)
+    page = ecran.page
+    # ↑ sur la barre, puis la pièce disparue avant 300 ms : la hauteur se note quand même.
+    page.locator('.ligne-piece[data-nom="vieille"]').click()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    page.locator("#barre").focus()
+    page.keyboard.press("ArrowUp")
+    page.locator('.ligne-piece[data-nom="gachette"]').click()
+    page.locator('.ligne-piece[data-nom="vieille"]').click()
+    page.locator("#barre").focus()
+    page.keyboard.press("ArrowUp")
+    page.locator('.ligne-piece[data-nom="vieille"]').click()
+    page.wait_for_timeout(400)
+    page.get_by_role("button", name="Replier").click()
+    notes = [n["preferences"] for n in ecran.appels("noter_preferences")]
+    assert [(n["derniere_piece"], n["hauteur_terminal"], n["terminal_replie"]) for n in notes] == [
+        ("gachette", 16, False),
+        ("gachette", 17, False),
+        ("gachette", 17, True),
+    ]
+
+
+def test_une_barre_lachee_sans_changer_de_ligne_garde_la_hauteur_choisie(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1440, "height": 900})
+    ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), hauteur=200, replie=False)
+    page = ecran.page
+    page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
+    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    # Déplié de force : rogné à la fenêtre, la hauteur choisie reste 200.
+    page.get_by_role("button", name="Déplier").click()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    rangs = xterm(ecran, "gachette").evaluate("e => e.xterm.rows")
+    assert 6 <= rangs < 200
+    barre = page.locator("#barre").bounding_box()
+    x, y = barre["x"] + barre["width"] / 2, barre["y"] + barre["height"] / 2
+    for fin in (y - 1, y - 400):
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x, fin, steps=3)
+        page.mouse.up()
+    expect(page.get_by_role("button", name="Replier")).to_be_visible()
+    assert xterm(ecran, "gachette").evaluate("e => e.xterm.rows") == rangs
+    assert reglages_notes(ecran) == [(200, False)]
+    # Un vrai pas d'une ligne se note.
+    cellule = xterm(ecran, "gachette").locator(".xterm-screen").bounding_box()["height"] / rangs
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + cellule, steps=3)
+    page.mouse.up()
+    assert reglages_notes(ecran) == [(200, False), (rangs - 1, False)]
+
+
 def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
     pieces = [avec_terminal("ok", "gachette")]
     banc.ouvrir(ecran, *pieces)

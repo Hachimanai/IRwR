@@ -510,16 +510,24 @@ function glisser(evenement) {
   const depart = evenement.clientY;
   const corps = document.querySelector(".corps-terminal").offsetHeight;
   const plafond = Math.max(LIGNES_MIN, lignesPossibles());
-  const avant = zone.hauteur;
+  const borner = (lignes) => Math.max(LIGNES_MIN, Math.min(plafond, lignes));
+  const avant = { hauteur: zone.hauteur, force: zone.force };
+  const depuis = borner(Math.round(corps / c));
+  let voulu = depuis;
   const suivre = (mouvement) => {
     if (barre.getAttribute("aria-disabled") === "true") return;
-    regler(Math.round((corps - (mouvement.clientY - depart)) / c), plafond);
+    voulu = borner(Math.round((corps - (mouvement.clientY - depart)) / c));
+    regler(voulu, plafond);
   };
-  // La capture se perd au lâcher, à l'annulation comme quand la barre se cache.
+  // La capture se perd au lâcher, à l'annulation comme quand la barre se cache. Lâchée aux lignes
+  // de départ, la barre n'a rien choisi : la hauteur choisie reste, même rognée par la fenêtre.
   const lacher = () => {
     barre.removeEventListener("pointermove", suivre);
     barre.removeEventListener("lostpointercapture", lacher);
-    if (zone.hauteur !== avant) zone.noter(false);
+    if (voulu === depuis) {
+      Object.assign(zone, avant);
+      disposer();
+    } else if (zone.hauteur !== avant.hauteur) zone.noter(false);
   };
   barre.addEventListener("pointermove", suivre);
   barre.addEventListener("lostpointercapture", lacher);

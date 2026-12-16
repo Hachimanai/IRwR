@@ -33,6 +33,8 @@ const $ = (id) => document.getElementById(id);
 const ecran = {
   atelier: null,
   choisie: null,
+  // Dernière pièce notée, gardée quand la pièce affichée a disparu de l'inventaire.
+  notee: null,
   depliees: false,
   // Vue PNG ouverte en grand à la place de la 3D, par son nom.
   grande: null,
@@ -167,28 +169,34 @@ function dessiner() {
 }
 
 
-// Note les préférences, tout de suite ou, `differee`, après 300 ms sans nouvel appel. Une pièce
-// disparue, hors de l'inventaire, ne se note pas.
+// Pièce à noter : l'affichée ; disparue, hors de l'inventaire, la dernière notée si elle y est encore.
+function pieceANoter() {
+  if (!piece()?.disparue) return ecran.choisie;
+  const presente = ecran.atelier?.pieces.some((p) => p.nom === ecran.notee && !p.disparue);
+  return presente ? ecran.notee : null;
+}
+
+// Note les préférences, tout de suite ou, `differee`, après 300 ms sans nouvel appel.
 function noterPreferences(differee = false) {
   clearTimeout(ecran.noteDifferee);
   if (differee) {
     ecran.noteDifferee = setTimeout(noterPreferences, DELAI_DE_NOTE);
     return;
   }
-  if (piece()?.disparue) return;
+  ecran.notee = pieceANoter();
   invoquer("noter_preferences", {
-    preferences: { derniere_piece: ecran.choisie, vues_depliees: ecran.depliees, ...reglagesTerminal() },
+    preferences: { derniere_piece: ecran.notee, vues_depliees: ecran.depliees, ...reglagesTerminal() },
   }).catch(refuser("préférences"));
 }
 
 // Affiche la pièce `nom` et la note, tout de suite ou, en parcourant la liste, une fois le
-// parcours arrêté.
+// parcours arrêté. Une pièce disparue ne se note pas.
 function choisir(nom, differee = false) {
   ecran.choisie = nom;
   ecran.grande = null;
   $("refus").hidden = true;
   dessiner();
-  noterPreferences(differee);
+  if (!piece()?.disparue) noterPreferences(differee);
 }
 
 function ligneDePiece(nom) {
@@ -977,7 +985,8 @@ async function demarrer() {
     });
     ecran.depliees = preferences?.vues_depliees ?? false;
     retenirReglagesTerminal(preferences);
-    if (preferences?.derniere_piece) ecran.choisie = preferences.derniere_piece;
+    ecran.notee = preferences?.derniere_piece ?? null;
+    if (ecran.notee) ecran.choisie = ecran.notee;
     ecran.pret = true;
     invoquer("tracer_ecran", { etape: "ecoute" }).catch(refuser("trace"));
     const atelier = await invoquer("atelier");
