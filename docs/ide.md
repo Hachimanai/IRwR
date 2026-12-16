@@ -194,6 +194,8 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   | claude | xterm | claude | ● |
   | shell (claude sorti) | xterm, sortie de claude gardée au-dessus | shell | ● |
   | claude introuvable | xterm (shell) | shell · claude introuvable via <shell> : voir docs/postes.md | ● |
+  | PATH du shell non lu (5 s, ou sortie sans marques) | xterm (shell) | shell · claude introuvable : PATH de <shell> non lu en 5 s : voir docs/postes.md | ● |
+  | claude (ou sa reprise) qui ne démarre pas | xterm (shell) | shell · claude non lancé : <erreur> | ● |
   | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
   | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |
   | autre fenêtre | bouton grisé, focalisable, « terminaux ouverts dans une autre fenêtre » (ou « verrou des terminaux impossible : … ») | — | — |
@@ -327,9 +329,13 @@ retouchée par fichier, décrite dans `SOURCES.md`. API relues dans la copie, to
   - bash (sans fnm dans ses fichiers de démarrage) : `/usr/local/bin:/usr/bin:/bin`, `claude`
     introuvable ;
   - le dossier fnm est propre à chaque shell (lien vers `fnm/aliases/default`) et fnm efface
-    les anciens : chaque dossier du `PATH` est rendu à son chemin réel
+    les anciens : chaque dossier absolu du `PATH` est rendu à son chemin réel
     (`fnm/node-versions/v24.22.1/installation/bin`), qui survit au shell. Un changement de
-    version par défaut de fnm ne se voit qu'au redémarrage de l'appli.
+    version par défaut de fnm ne se voit qu'au redémarrage de l'appli ;
+  - une entrée relative (`.`, vide, `node_modules/.bin`) reste telle quelle et `claude` ne s'y
+    cherche jamais : seuls les dossiers absolus comptent ;
+  - la lecture s'arrête au délai, même si un démon lancé par les fichiers de démarrage garde
+    la sortie du shell ouverte.
 - Lancée depuis l'entrée de menu (`irwr-atelier.desktop`, environnement de la session), l'appli
   ouvre un terminal où `claude` démarre. L'environnement de la session porte
   `CLAUDE_CODE_TMPDIR`, que le filtre `CLAUDE_CODE_*` retire au `claude` du terminal.

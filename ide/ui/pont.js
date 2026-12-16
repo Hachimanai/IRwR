@@ -17,11 +17,10 @@ export function adresseDeSortie(sortie, relatif) {
   return tauri.core.convertFileSrc(`${sortie}/${relatif}`);
 }
 
-// Canal de sortie d'un terminal : chaque lot d'octets arrive à `rappel` en Uint8Array (tableau
-// sous 1 Kio, ArrayBuffer au-delà).
+// Canal de sortie d'un terminal : chaque lot d'octets, reçu en ArrayBuffer, arrive à `rappel` en
+// Uint8Array.
 export function canal(rappel) {
   const sortie = new tauri.core.Channel();
-  sortie.onmessage = (octets) =>
-    rappel(octets instanceof ArrayBuffer ? new Uint8Array(octets) : Uint8Array.from(octets));
+  sortie.onmessage = (octets) => rappel(new Uint8Array(octets));
   return sortie;
 }

@@ -45,10 +45,10 @@
   // Faux terminal : chaque `terminal_ouvrir` garde son canal, par pièce et dans l'ordre ; le test
   // en écrit la sortie par `bouchon.sortir`.
   bouchon.canaux = {};
-  // Envoie `texte` au canal `rang` (le dernier par défaut) de la pièce `nom`, en tableau d'octets
-  // comme un petit lot de Tauri ; un texte vide est le lot de fin.
+  // Envoie `texte` au canal `rang` (le dernier par défaut) de la pièce `nom`, en ArrayBuffer comme
+  // un lot de Tauri ; un texte vide est le lot de fin.
   bouchon.sortir = (nom, texte, rang = -1) => {
-    bouchon.canaux[nom].at(rang).onmessage(Array.from(new TextEncoder().encode(texte)));
+    bouchon.canaux[nom].at(rang).onmessage(new TextEncoder().encode(texte).buffer);
   };
   function ouvrirTerminal({ nom, canal }) {
     (bouchon.canaux[nom] ??= []).push(canal);

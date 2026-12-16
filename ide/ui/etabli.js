@@ -236,7 +236,7 @@ function dessinerListe() {
   for (const [i, bouton] of [...liste.querySelectorAll(".ligne-piece")].entries()) {
     const p = pieces[i];
     bouton.dataset.etat = p.affichage.etat;
-    bouton.title = `${p.nom} · ${p.affichage.mot}`;
+    bouton.title = [p.nom, p.disparue && p.terminal.message, p.affichage.mot].filter(Boolean).join(" · ");
     bouton.setAttribute("aria-current", String(p.nom === ecran.choisie));
     // Un seul arrêt de tabulation pour la liste : la pièce affichée ; ↑↓ passent aux autres.
     bouton.tabIndex = p.nom === ecran.choisie ? 0 : -1;
@@ -876,8 +876,8 @@ function clavier(evenement) {
     else allerAuTerminal();
   } else if ((key === "ArrowUp" || key === "ArrowDown") && cible?.id === "barre") {
     changerHauteur(key === "ArrowUp" ? 1 : -1);
-  } else if (key === "Escape" && cible?.closest(".tete-terminal") && annulerFermetureTerminal()) {
-    // Confirmation de fermeture du terminal annulée.
+  } else if (key === "Escape" && cible?.closest(".tete-terminal") && !$("confirmation").hidden) {
+    annulerFermetureTerminal();
   } else if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.

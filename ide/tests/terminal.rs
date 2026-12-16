@@ -3,7 +3,7 @@
 
 use ide::terminal::{
     Indisponible, Lancement, PAUSE, Programmes, Raison, Terminal, Vie, arguments_de_claude,
-    capter_path, environnement, extraire_path, prendre_l_instance, shell_de_passwd,
+    capter_path, environnement, extraire_path, nom_de, prendre_l_instance, shell_de_passwd,
     signaler_le_groupe, uuid_de_session,
 };
 use ide::trouver;
@@ -45,11 +45,13 @@ fn sortie() -> (ide::terminal::Sortie, Receiver<Vec<u8>>) {
 fn programmes(premier: &Lancement, ensuite: Option<Lancement>) -> Programmes {
     match ensuite {
         Some(shell) => Programmes {
-            claude: Some(premier.clone()),
+            claude: Ok(premier.clone()),
             shell,
         },
         None => Programmes {
-            claude: None,
+            claude: Err(Raison::ClaudeIntrouvable {
+                shell: nom_de(&premier.programme),
+            }),
             shell: premier.clone(),
         },
     }
@@ -248,7 +250,8 @@ fn un_autre_enfant_n_herite_pas_du_pseudo_terminal() {
 #[test]
 fn l_uuid_de_session_est_un_v8_stable_par_nom() {
     let uuid = uuid_de_session("gachette");
-    assert_eq!(uuid, uuid_de_session("gachette"));
+    // Valeur figée : changer la dérivation orphelinerait les sessions déjà ouvertes.
+    assert_eq!(uuid, "00256e7d-bead-8e6c-959c-e7beb82ee67f");
     assert_ne!(uuid, uuid_de_session("vase_torsade"));
     let groupes: Vec<&str> = uuid.split('-').collect();
     assert_eq!(
@@ -380,6 +383,34 @@ fn un_claude_d_une_entree_relative_du_path_n_est_jamais_trouve() {
         None,
         "PATH capté : {path:?}"
     );
+    fs::remove_dir_all(dossier).unwrap();
+}
+
+#[test]
+fn un_demon_qui_garde_le_tube_ne_retient_pas_la_capture() {
+    let dossier = dossier_jetable("demon");
+    let pid = dossier.join("pid");
+    let shell = faux_shell(
+        &dossier,
+        &format!(
+            "setsid sleep 30 & echo $! > '{}'; echo sans marques",
+            pid.display()
+        ),
+    );
+    assert_eq!(capter_path(&shell, Duration::from_millis(300)), None);
+    let demon = fs::read_to_string(&pid).unwrap();
+    let tube = fs::read_link(format!("/proc/{}/fd/1", demon.trim())).unwrap();
+    // Le délai passé, l'appli ne tient plus le bout de lecture du tube.
+    attendre_que(
+        || {
+            fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .filter_map(|fd| fs::read_link(fd.unwrap().path()).ok())
+                .all(|cible| cible != tube)
+        },
+        "tube relâché",
+    );
+    Command::new("kill").arg(demon.trim()).status().unwrap();
     fs::remove_dir_all(dossier).unwrap();
 }
 
@@ -649,6 +680,32 @@ fn une_ecriture_en_cours_s_arrete_quand_le_programme_sort() {
 }
 
 #[test]
+fn une_ecriture_que_le_programme_ne_lit_pas_expire_en_une_seconde() {
+    let (terminal, sortie) = ouvrir(
+        &lancement("/bin/sh", &["-c", "echo lance; exec sleep 30"]),
+        None,
+    );
+    attendre(&sortie, "lance");
+    let debut = Instant::now();
+    let ecrit = terminal
+        .ecrivain()
+        .ecrire("x\n".repeat(400_000).into_bytes());
+    let duree = debut.elapsed();
+    assert_eq!(
+        ecrit.map_err(|erreur| erreur.kind()),
+        Err(std::io::ErrorKind::TimedOut)
+    );
+    assert!(
+        (Duration::from_millis(900)..Duration::from_millis(2500)).contains(&duree),
+        "écriture rendue en {duree:?}"
+    );
+    // Le programme vit toujours.
+    assert!(!terminal.fini());
+    terminal.fermer();
+    jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
+}
+
+#[test]
 fn une_tache_d_une_autre_session_ne_garde_ni_le_pty_ni_la_lecture() {
     let dossier = dossier_jetable("pty-ferme");
     let temoin = dossier.join("pid");
@@ -733,6 +790,21 @@ fn la_table_de_relance_de_claude() {
             Vie::Shell(None),
         ),
         (
+            "reprise sortie sans refus",
+            format!("case \"$1\" in --session-id) {prise};; *) exit 0;; esac"),
+            "--session-id\n--resume\n",
+            Vie::Shell(None),
+        ),
+        (
+            "reprise qui ne part pas",
+            format!("chmod -x \"$0\"; {prise}"),
+            "--session-id\n",
+            Vie::Shell(Some(Raison::LancementEnEchec {
+                programme: "claude".to_owned(),
+                erreur: "Permission denied (os error 13)".to_owned(),
+            })),
+        ),
+        (
             "texte du refus sans le code",
             r#"echo "Session ID $2 is already in use."; exit 0"#.to_owned(),
             "--session-id\n",
@@ -757,6 +829,25 @@ fn la_table_de_relance_de_claude() {
         attendre_que(|| terminal.fini(), nom);
         fs::remove_dir_all(dossier).unwrap();
     }
+}
+
+#[test]
+fn un_claude_qui_ne_part_pas_laisse_le_shell_et_son_erreur() {
+    let dossier = dossier_jetable("claude-non-executable");
+    let claude = faux_claude(&dossier, "exit 0");
+    fs::set_permissions(&claude.programme, fs::Permissions::from_mode(0o644)).unwrap();
+    let shell = lancement("/bin/sh", &["-c", "exec sleep 30"]);
+    let (terminal, _sortie) = ouvrir(&claude, Some(shell));
+    assert_eq!(
+        terminal.vie(),
+        Vie::Shell(Some(Raison::LancementEnEchec {
+            programme: "claude".to_owned(),
+            erreur: "Permission denied (os error 13)".to_owned(),
+        }))
+    );
+    terminal.fermer();
+    attendre_que(|| terminal.fini(), "fin");
+    fs::remove_dir_all(dossier).unwrap();
 }
 
 #[test]

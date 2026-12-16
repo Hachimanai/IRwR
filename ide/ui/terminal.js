@@ -41,7 +41,7 @@ export function reglagesTerminal() {
   return { hauteur_terminal: zone.hauteur, terminal_replie: zone.replie };
 }
 
-// Reprend la hauteur et le repli notés ; une hauteur sous 6 lignes vaut 6.
+// Reprend la hauteur et le repli notés ; une hauteur sous LIGNES_MIN vaut LIGNES_MIN.
 export function retenirReglagesTerminal(preferences) {
   zone.hauteur = Math.max(LIGNES_MIN, preferences?.hauteur_terminal ?? HAUTEUR);
   zone.replie = preferences?.terminal_replie ?? false;
@@ -208,15 +208,17 @@ function disposer() {
   const titre = monte || Boolean(p?.disparue);
   const alerte = t?.alerte ?? (p && zone.alerte?.nom === p.nom ? zone.alerte.texte : null);
   const coeur = raison === p?.terminal.message ? null : p?.terminal.message;
-  const message = [coeur, alerte].filter(Boolean).join(" · ");
   // Vide, l'en-tête sort du flux sans quitter l'arbre d'accessibilité : sa région annonce ce qui y arrive.
   $("titre-terminal").hidden = confirme;
-  $("titre-terminal").classList.toggle("vide", !titre && !message);
+  $("titre-terminal").classList.toggle("vide", !titre && !coeur && !alerte);
   $("nom-terminal").hidden = !titre;
   if (p) texte($("nom-terminal"), `terminal · ${p.nom}`);
   texte($("programme"), vivant && ["claude", "shell"].includes(etat) ? ` ${etat}` : "");
-  texte($("message-terminal"), message ? `${titre ? " · " : ""}${message}` : "");
-  $("message-terminal").hidden = !message;
+  texte($("message-terminal"), coeur ? `${titre ? " · " : ""}${coeur}` : "");
+  $("message-terminal").hidden = !coeur;
+  // Échec local : symbole, mot et couleur d'échec.
+  texte($("alerte-terminal"), alerte ? `${titre || coeur ? " · " : ""}✗ ${alerte}` : "");
+  $("alerte-terminal").hidden = !alerte;
   $("titre-terminal").title = $("titre-terminal").textContent.trim();
 
   $("replier").hidden = !monte || confirme;
@@ -224,7 +226,7 @@ function disposer() {
   const bloque = possibles < LIGNES_MIN;
   $("replier").setAttribute("aria-disabled", String(plie && bloque));
   const trace = $("trace");
-  const pourquoi = trace.open && !trace.hidden ? "replier la trace pour 6 lignes" : "fenêtre trop basse pour 6 lignes";
+  const pourquoi = trace.open && !trace.hidden ? `replier la trace pour ${LIGNES_MIN} lignes` : `fenêtre trop basse pour ${LIGNES_MIN} lignes`;
   texte($("raison-replier"), plie && bloque && monte ? pourquoi : null);
   $("fermer-terminal").hidden = !(monte || orphelin) || confirme;
   // Barre : hauteur en lignes ; grisée, avec la raison de « Déplier », quand le repli s'impose.
@@ -362,11 +364,12 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   const ouverture = invoquer("terminal_ouvrir", {
     nom,
     canal: canal((octets) => {
-      // La sortie d'une ouverture remplacée ne s'acquitte pas : elle compterait contre la suivante.
+      // La sortie d'une ouverture remplacée ou finie ne s'acquitte pas : elle compterait contre la
+      // suivante, qui porte le même nom.
       if (!octets.length) finir(t);
       else if (ouvert() && !t.fini) {
         t.ecrit = true;
-        t.xterm.write(octets, () => acquitter(nom, octets.length));
+        t.xterm.write(octets, () => ouvert() && !t.fini && acquitter(nom, octets.length));
       }
     }),
     colonnes: t.xterm.cols,
@@ -459,11 +462,10 @@ function confirmer() {
 
 // Annule la confirmation de fermeture ; vrai si elle était posée (Échap).
 export function annulerFermetureTerminal() {
-  if (!zone.confirmation) return false;
+  if (!zone.confirmation) return;
   zone.confirmation = null;
   disposer();
   $("fermer-terminal").focus();
-  return true;
 }
 
 function basculer() {

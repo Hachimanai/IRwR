@@ -11,7 +11,7 @@ use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
 use ide::terminal::{
-    self, EtatDesTerminaux, Indisponible, Lancement, Programmes, Terminal, Terminaux,
+    self, EtatDesTerminaux, Indisponible, Lancement, Programmes, Raison, Terminal, Terminaux,
 };
 use ide::verrouiller;
 use serde::{Deserialize, Serialize, Serializer};
@@ -31,6 +31,9 @@ const RELECTURE: Duration = Duration::from_secs(2);
 
 /// À la fermeture de l'appli, attente maximale de la fin des terminaux.
 const FIN_DES_TERMINAUX: Duration = Duration::from_secs(3);
+
+/// Pas de cette attente.
+const PAS_DE_LA_FIN: Duration = Duration::from_millis(20);
 
 /// Événement qui porte l'`Atelier` entier à l'écran.
 pub const EVENEMENT: &str = "affichage";
@@ -596,9 +599,17 @@ fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programm
         dossier: racine.to_path_buf(),
         environnement: environnement.clone(),
     };
+    let nom_du_shell = terminal::nom_de(&shell.programme);
+    let claude = match &path {
+        None => Err(Raison::PathNonLu {
+            shell: nom_du_shell,
+        }),
+        Some(path) => ide::trouver(Some(path), "claude").ok_or(Raison::ClaudeIntrouvable {
+            shell: nom_du_shell,
+        }),
+    };
     Programmes {
-        claude: ide::trouver(path.as_deref(), "claude")
-            .map(|claude| lancement(claude, terminal::arguments_de_claude(nom))),
+        claude: claude.map(|claude| lancement(claude, terminal::arguments_de_claude(nom))),
         shell: lancement(shell.programme.clone(), vec!["-i".into()]),
     }
 }
@@ -741,7 +752,7 @@ pub fn fermer<R: Runtime>(app: &AppHandle<R>) {
     if let Some(terminaux) = &terminaux {
         let fin = Instant::now() + FIN_DES_TERMINAUX;
         while !verrouiller(terminaux).tous_finis() && Instant::now() < fin {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(PAS_DE_LA_FIN);
         }
     }
 }
@@ -2237,6 +2248,32 @@ mod tests {
     }
 
     #[test]
+    fn quitter_pendant_la_capture_du_path_ne_lance_pas_claude() {
+        let racine = depot("terminal-quitter-en-vol");
+        let app = tauri::test::mock_app();
+        let reglage = reglage(&racine);
+        // Capture du PATH lente : Quitter arrive pendant l'ouverture.
+        let corps = fs::read_to_string(racine.join("faux-shell")).unwrap();
+        let corps = corps.trim_start_matches("#!/bin/sh\n");
+        script(
+            &racine.join("faux-shell"),
+            &format!("[ \"$2\" = -c ] && sleep 0.5\n{corps}"),
+        );
+        preparer(app.handle(), &racine, reglage).unwrap();
+        let pour_ouvrir = app.handle().clone();
+        let ouverture =
+            std::thread::spawn(move || ouvrir_terminal(&pour_ouvrir, "exemple", (80, 24)).0);
+        std::thread::sleep(Duration::from_millis(150));
+        fermer(app.handle());
+        assert_eq!(
+            ouverture.join().unwrap(),
+            Err(ErreurDeCommande::TerminalFerme)
+        );
+        assert_eq!(lances(&racine), 0);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
     fn la_capture_du_path_ratee_se_retente_et_rend_claude_introuvable() {
         let racine = depot("terminal-capture");
         faux_programmes(&racine, "exec cat");
@@ -2255,7 +2292,13 @@ mod tests {
             path: Mutex::new(None),
         };
         let sans = programmes(&racine, "exemple", &shell);
-        assert_eq!(sans.claude, None, "claude trouvé sans PATH capté");
+        assert_eq!(
+            sans.claude,
+            Err(Raison::PathNonLu {
+                shell: "shell-muet".to_owned()
+            }),
+            "claude trouvé sans PATH capté"
+        );
         assert_eq!(sans.shell.programme, racine.join("shell-muet"));
         let avec = programmes(&racine, "exemple", &shell);
         let claude = avec.claude.expect("PATH non recapté");

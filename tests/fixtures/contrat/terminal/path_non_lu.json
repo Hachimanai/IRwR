@@ -1,0 +1,13 @@
+{
+  "cas": "path_non_lu",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Shell(Some(PathNonLu { shell: \"fish\" }))"
+  },
+  "terminal": {
+    "etat": "shell",
+    "message": "claude introuvable : PATH de fish non lu en 5 s : voir docs/postes.md",
+    "pastille": true
+  }
+}

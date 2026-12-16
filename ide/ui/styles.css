@@ -337,6 +337,11 @@ body {
   cursor: default;
 }
 
+/* Survolée, la barre se marque : elle se tire. */
+.barre:not([aria-disabled="true"]):hover {
+  background-color: var(--bordure);
+}
+
 /* La barre touche les bords de la fenêtre : focalisée, elle s'en écarte de son anneau. */
 .barre:focus-visible {
   left: calc(var(--focus-epaisseur) + var(--focus-decalage));
@@ -370,6 +375,10 @@ body {
   color: var(--secondaire);
 }
 
+.alerte-terminal {
+  color: var(--echec);
+}
+
 /* Sortie : seul le terminal de la pièce affichée se voit ; les autres restent posés, invisibles,
    pour garder leur largeur. */
 .corps-terminal {
@@ -388,10 +397,11 @@ body {
   visibility: hidden;
 }
 
+/* Mesuré à sa place mais hors de la vue : xterm.js y met son rendu en pause. */
 .ecran-terminal.cache {
   position: absolute;
   top: 0;
-  left: 0;
+  left: -200vw;
   width: 100%;
   visibility: hidden;
 }
@@ -409,14 +419,18 @@ body {
   color: var(--texte);
 }
 
-/* Le nom de la pièce garde la place : « pièce disparue » se coupe d'abord. */
+/* « pièce disparue » passe entière sous le nom, qui garde sa place. */
+.ligne-piece:has(.disparue:not(:empty)) {
+  flex-wrap: wrap;
+}
+
 .disparue {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--taille-meta);
+  order: 1;
+  flex-basis: 100%;
+}
+
+.disparue:empty {
+  display: none;
 }
 
 .pieces {

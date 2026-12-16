@@ -68,10 +68,10 @@ pub struct Lancement {
 }
 
 /// Les programmes d'un terminal : `claude`, repris s'il refuse sa session, puis le shell ; le
-/// shell seul sans `claude`.
+/// shell seul, avec la raison, sans `claude`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Programmes {
-    pub claude: Option<Lancement>,
+    pub claude: Result<Lancement, Raison>,
     pub shell: Lancement,
 }
 
@@ -99,6 +99,10 @@ pub enum Raison {
     ClaudeIntrouvable {
         shell: String,
     },
+    /// Le shell n'a pas rendu son `PATH` en `DELAI_DU_SHELL`.
+    PathNonLu {
+        shell: String,
+    },
     /// `--session-id` puis `--resume` refusés.
     SessionIntrouvable,
     LancementEnEchec {
@@ -121,6 +125,10 @@ impl Raison {
             Raison::ClaudeIntrouvable { shell } => {
                 format!("claude introuvable via {shell} : voir docs/postes.md")
             }
+            Raison::PathNonLu { shell } => format!(
+                "claude introuvable : PATH de {shell} non lu en {} s : voir docs/postes.md",
+                DELAI_DU_SHELL.as_secs()
+            ),
             Raison::SessionIntrouvable => {
                 format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
             }
@@ -391,24 +399,18 @@ impl Terminal {
                 }
             })?;
         let shell = programmes.shell;
-        let introuvable = || {
-            Vie::Shell(Some(Raison::ClaudeIntrouvable {
-                shell: nom_de(&shell.programme),
-            }))
-        };
-        let (chef, etape, vie) = match programmes.claude {
-            Some(claude) => match commun.lancer(&claude, &esclave) {
-                Ok(chef) => (chef, Etape::Claude(reprise(&claude)), Vie::Claude),
-                Err(_) => (
-                    commun.lancer(&shell, &esclave)?,
-                    Etape::Shell,
-                    introuvable(),
-                ),
-            },
-            None => (
+        let claude = programmes.claude.and_then(|claude| {
+            commun
+                .lancer(&claude, &esclave)
+                .map(|chef| (chef, reprise(&claude)))
+                .map_err(|erreur| en_echec(&claude, &erreur))
+        });
+        let (chef, etape, vie) = match claude {
+            Ok((chef, reprise)) => (chef, Etape::Claude(reprise), Vie::Claude),
+            Err(raison) => (
                 commun.lancer(&shell, &esclave)?,
                 Etape::Shell,
-                introuvable(),
+                Vie::Shell(Some(raison)),
             ),
         };
         *verrouiller(&commun.vie) = vie;
@@ -546,7 +548,15 @@ fn reprise(claude: &Lancement) -> Option<Lancement> {
 }
 
 /// Nom de fichier d'un programme, pour les messages.
-fn nom_de(programme: &Path) -> String {
+fn en_echec(lancement: &Lancement, erreur: &io::Error) -> Raison {
+    Raison::LancementEnEchec {
+        programme: nom_de(&lancement.programme),
+        erreur: erreur.to_string(),
+    }
+}
+
+/// Le nom de fichier du programme, sinon son chemin.
+pub fn nom_de(programme: &Path) -> String {
     programme.file_name().map_or_else(
         || programme.display().to_string(),
         |nom| nom.to_string_lossy().into_owned(),
@@ -764,19 +774,29 @@ fn veiller(
             if commun.fermeture.load(Ordering::Relaxed) {
                 return None;
             }
-            match commun.lancer(&suivant, esclave) {
-                Ok(nouveau) => {
+            // Une reprise qui ne part pas laisse le shell, comme un claude qui ne part pas.
+            let repli = !matches!(apres, Etape::Shell);
+            let lance = commun
+                .lancer(&suivant, esclave)
+                .map(|nouveau| (nouveau, apres, vie))
+                .or_else(|erreur| match repli {
+                    false => Err(en_echec(&suivant, &erreur)),
+                    true => commun
+                        .lancer(shell, esclave)
+                        .map(|nouveau| {
+                            let raison = en_echec(&suivant, &erreur);
+                            (nouveau, Etape::Shell, Vie::Shell(Some(raison)))
+                        })
+                        .map_err(|erreur| en_echec(shell, &erreur)),
+                });
+            match lance {
+                Ok((nouveau, apres, vie)) => {
                     chef = nouveau;
                     etape = apres;
                     *verrouiller(&commun.vie) = vie;
                     changement();
                 }
-                Err(erreur) => {
-                    return Some(Raison::LancementEnEchec {
-                        programme: nom_de(&suivant.programme),
-                        erreur: erreur.to_string(),
-                    });
-                }
+                Err(raison) => return Some(raison),
             }
             continue;
         }
@@ -1016,10 +1036,26 @@ pub fn capter_path(shell: &Path, delai: Duration) -> Option<OsString> {
     let mut enfant = commande.spawn().ok()?;
     let mut lecture = enfant.stdout.take()?;
     let (envoi, reception) = mpsc::channel();
+    let fin = Instant::now() + delai;
+    // Lecture bornée au délai : un démon lancé par les fichiers rc peut garder le tube ouvert.
     std::thread::spawn(move || {
         let mut lu = Vec::new();
         let mut bloc = [0u8; 4096];
-        while let Ok(n @ 1..) = lecture.read(&mut bloc) {
+        let fd = lecture.as_raw_fd();
+        let lisible = || {
+            let reste = fin.saturating_duration_since(Instant::now());
+            let mut attendu = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ms = i32::try_from(reste.as_millis()).unwrap_or(i32::MAX);
+            // SAFETY : `attendu` est un pollfd valide sur le tube ouvert.
+            unsafe { libc::poll(&raw mut attendu, 1, ms) > 0 }
+        };
+        while lisible()
+            && let Ok(n @ 1..) = lecture.read(&mut bloc)
+        {
             lu.extend_from_slice(&bloc[..n]);
             if let Some(path) = extraire_path(&lu) {
                 let _ = envoi.send(path);

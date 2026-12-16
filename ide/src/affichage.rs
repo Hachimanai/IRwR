@@ -693,7 +693,8 @@ mod tests {
         Option<&'static str>,
     );
 
-    /// Les neuf états de la zone du terminal (D2), le verrou impossible et l'échec du shell.
+    /// Les neuf états de la zone du terminal (D2), le verrou impossible, l'échec du shell et les
+    /// raisons d'un shell sans claude.
     fn table_du_terminal() -> Vec<CasDuTerminal> {
         use EtatDuTerminal as T;
         let introuvable = Raison::ClaudeIntrouvable {
@@ -722,6 +723,27 @@ mod tests {
                 false,
                 T::Shell,
                 Some("claude introuvable via fish : voir docs/postes.md"),
+            ),
+            (
+                "path_non_lu",
+                Some(Vie::Shell(Some(Raison::PathNonLu {
+                    shell: "fish".to_owned(),
+                }))),
+                None,
+                false,
+                T::Shell,
+                Some("claude introuvable : PATH de fish non lu en 5 s : voir docs/postes.md"),
+            ),
+            (
+                "claude_non_lance",
+                Some(Vie::Shell(Some(Raison::LancementEnEchec {
+                    programme: "claude".to_owned(),
+                    erreur: "Permission denied (os error 13)".to_owned(),
+                }))),
+                None,
+                false,
+                T::Shell,
+                Some("claude non lancé : Permission denied (os error 13)"),
             ),
             (
                 "session_introuvable",
