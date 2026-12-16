@@ -50,6 +50,13 @@ else
     echo "init : WebKitGTK 4.1 introuvable (facultatif) : à installer pour l'IDE de l'atelier (ide/),"
     echo "  sudo pacman -S webkit2gtk-4.1    (voir docs/postes.md)"
 fi
+# Présence seulement : l'IDE cherche claude dans le PATH du shell interactif, pas dans celui-ci.
+if command -v claude >/dev/null 2>&1; then
+    echo "init : claude trouvé"
+else
+    echo "init : claude introuvable (facultatif) : à installer pour le terminal des pièces de l'IDE (ide/),"
+    echo "  voir docs/postes.md"
+fi
 
 if [ "$manque" -ne 0 ]; then
     echo "init : ÉCHEC, outil manquant (voir ci-dessus). Installer puis relancer sh init.sh" >&2
