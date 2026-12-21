@@ -668,11 +668,11 @@ def attendre_sortie(ecran: Ecran, nom: str, attendu: str) -> None:
 
 
 def ouvrir_le_terminal(ecran: Ecran, *pieces: dict[str, Any], nom: str) -> None:
-    """Ouvre le terminal de `nom` au clic, puis pousse l'affichage où il tourne claude."""
+    """Ouvre le terminal de `nom` au clic, puis pousse l'affichage où il tourne agy."""
     page = ecran.page
     page.get_by_role("button", name=f"Ouvrir le terminal de {nom}").click()
     expect(xterm(ecran, nom)).not_to_have_class(re.compile(r"\bcache\b"))
-    emettre(ecran, *[p if p["nom"] != nom else {**p, "terminal": TERMINAUX["claude"]} for p in pieces])
+    emettre(ecran, *[p if p["nom"] != nom else {**p, "terminal": TERMINAUX["agy"]} for p in pieces])
 
 
 def test_aucun_terminal_ne_s_ouvre_a_la_selection_ni_au_demarrage(ecran: Ecran) -> None:
@@ -711,7 +711,7 @@ def test_ouvrir_montre_la_sortie_l_acquitte_et_pose_la_pastille(ecran: Ecran) ->
     expect(ligne_gachette.locator(".pastille")).to_be_visible()
     expect(ligne_gachette.locator(".lecteur")).to_have_text(re.compile("terminal ouvert$"))
     expect(page.locator('.ligne-piece[data-nom="rafale"] .pastille')).to_be_hidden()
-    expect(page.locator("#titre-terminal")).to_have_text("terminal · gachette claude")
+    expect(page.locator("#titre-terminal")).to_have_text("terminal · gachette agy")
     expect(xterm(ecran, "gachette").locator("textarea")).to_be_focused()
     # Les frappes partent au programme, dans l'ordre.
     page.keyboard.type("ls")
@@ -787,7 +787,7 @@ def test_une_page_neuve_rattache_ses_terminaux_vivants_a_la_taille_de_la_zone(ec
     ecran.page.set_viewport_size({"width": 1440, "height": 900})
     banc.ouvrir(
         ecran,
-        avec_terminal("ok", "gachette", "claude"),
+        avec_terminal("ok", "gachette", "agy"),
         avec_terminal("ok", "rafale", "shell"),
         avec_terminal("ok", "vase", "aucun"),
     )
@@ -939,7 +939,7 @@ def test_a_1100_par_480_le_terminal_s_ouvre_replie(ecran: Ecran) -> None:
     banc.ouvrir(ecran, *pieces)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
-    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    emettre(ecran, avec_terminal("ok", "gachette", "agy"))
     deplier = page.get_by_role("button", name="Déplier")
     expect(deplier).to_be_visible()
     expect(page.locator(".corps-terminal")).to_have_css("height", "0px")
@@ -982,7 +982,7 @@ def test_la_hauteur_et_le_repli_notes_se_relisent_et_se_notent_au_choix(ecran: E
     ecran.ouvrir(reponses)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de ok").click()
-    emettre(ecran, avec_terminal("ok", "ok", "claude"))
+    emettre(ecran, avec_terminal("ok", "ok", "agy"))
     # Relus : replié comme noté, ouvert à la hauteur notée.
     expect(page.get_by_role("button", name="Déplier")).to_be_visible()
     assert ecran.appels("terminal_ouvrir")[0]["lignes"] == 20
@@ -1028,7 +1028,7 @@ def test_a_1100_par_480_le_repli_impose_ne_reecrit_pas_le_choix(ecran: Ecran) ->
     ouvrir_avec_reglages(ecran, *pieces, hauteur=20, replie=False)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
-    emettre(ecran, avec_terminal("ok", "gachette", "claude"), pieces[1])
+    emettre(ecran, avec_terminal("ok", "gachette", "agy"), pieces[1])
     expect(page.get_by_role("button", name="Déplier")).to_be_visible()
     expect(page.locator(".corps-terminal")).to_have_css("height", "0px")
     # Chaque note de la pièce ou des vues garde le choix, pas le repli imposé.
@@ -1049,7 +1049,7 @@ def test_une_hauteur_notee_sous_6_lignes_vaut_6(ecran: Ecran) -> None:
     ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), hauteur=3, replie=False)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
-    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    emettre(ecran, avec_terminal("ok", "gachette", "agy"))
     assert attendre_appels(ecran, "terminal_ouvrir", 1)[0]["lignes"] == 6
     expect(page.locator("#barre")).to_have_attribute("aria-valuenow", "6")
     assert ecran.appels("noter_preferences") == []
@@ -1057,7 +1057,7 @@ def test_une_hauteur_notee_sous_6_lignes_vaut_6(ecran: Ecran) -> None:
 
 def test_le_reglage_sur_une_piece_disparue_se_note_avec_la_derniere_piece(ecran: Ecran) -> None:
     ecran.page.set_viewport_size({"width": 1440, "height": 900})
-    disparue = avec_terminal("disparue_en_cours", "vieille", "claude", filiere=None, cotes=None, disparue=True)
+    disparue = avec_terminal("disparue_en_cours", "vieille", "agy", filiere=None, cotes=None, disparue=True)
     ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), disparue, hauteur=15, replie=False)
     page = ecran.page
     # ↑ sur la barre, puis la pièce disparue avant 300 ms : la hauteur se note quand même.
@@ -1085,7 +1085,7 @@ def test_une_barre_lachee_sans_changer_de_ligne_garde_la_hauteur_choisie(ecran: 
     ouvrir_avec_reglages(ecran, avec_terminal("ok", "gachette"), hauteur=200, replie=False)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
-    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    emettre(ecran, avec_terminal("ok", "gachette", "agy"))
     # Déplié de force : rogné à la fenêtre, la hauteur choisie reste 200.
     page.get_by_role("button", name="Déplier").click()
     expect(page.get_by_role("button", name="Replier")).to_be_visible()
@@ -1116,7 +1116,7 @@ def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
     page = ecran.page
     ouvrir_le_terminal(ecran, *pieces, nom="gachette")
     page.locator("#fermer-terminal").click()
-    question = "Fermer le terminal de gachette ? claude s'arrête"
+    question = "Fermer le terminal de gachette ? agy s'arrête"
     expect(page.locator("#confirmation")).to_have_text(question)
     expect(page.locator("#annuler-terminal")).to_be_focused()
     # Le lecteur d'écran entend la question, puis la retrouve sur chaque bouton.
@@ -1151,17 +1151,16 @@ def test_fermer_un_terminal_se_confirme_et_echap_annule(ecran: Ecran) -> None:
 ZONES = {
     "aucun": ("ouvrable", "", None),
     "ouverture": ("grisé", "", None),
-    "claude": (None, "claude", None),
+    "agy": (None, "agy", None),
     "shell": (None, "shell", None),
-    "claude_introuvable": (None, "shell", "message"),
+    "agy_introuvable": (None, "shell", "message"),
     "path_non_lu": (None, "shell", "message"),
-    "claude_non_lance": (None, "shell", "message"),
-    "session_introuvable": (None, "shell", "message"),
+    "agy_non_lance": (None, "shell", "message"),
     "shell_sorti": ("ouvrable", "", None),
     "shell_en_echec": ("ouvrable", "", "message"),
     "autre_fenetre": ("grisé", "", None),
     "verrou_impossible": ("grisé", "", None),
-    "piece_disparue": (None, "claude", "message"),
+    "piece_disparue": (None, "agy", "message"),
 }
 
 
@@ -1206,14 +1205,14 @@ def test_chaque_etat_du_terminal_se_dessine_tel_que_le_coeur_le_dit(ecran: Ecran
         expect(page.locator("#generer")).to_be_disabled()
         expect(page.locator("#arreter")).to_be_visible()
         expect(page.locator("#titre-terminal")).to_have_text(
-            f"terminal · gachette claude · {terminal['message']}"
+            f"terminal · gachette agy · {terminal['message']}"
         )
         expect(page.locator("#fermer-terminal")).to_be_visible()
 
 
 def test_le_message_du_terminal_est_pose_en_texte(ecran: Ecran) -> None:
-    injecte = "<img src=x id=injecte> claude introuvable"
-    terminal = {**TERMINAUX["claude_introuvable"], "message": injecte}
+    injecte = "<img src=x id=injecte> agy introuvable"
+    terminal = {**TERMINAUX["agy_introuvable"], "message": injecte}
     banc.ouvrir(ecran, piece("ok", "gachette", terminal=terminal))
     page = ecran.page
     expect(page.locator("#message-terminal")).to_have_text(f" · {injecte}")
@@ -1323,7 +1322,7 @@ def test_une_sortie_finie_repliee_se_deplie(ecran: Ecran) -> None:
     banc.ouvrir(ecran, *pieces)
     page = ecran.page
     page.get_by_role("button", name="Ouvrir le terminal de gachette").click()
-    emettre(ecran, avec_terminal("ok", "gachette", "claude"))
+    emettre(ecran, avec_terminal("ok", "gachette", "agy"))
     # Replié d'office : le focus va sur « Déplier », pas sur un xterm invisible.
     expect(page.get_by_role("button", name="Déplier")).to_be_focused()
     ecran.sortir("gachette", "dernier mot\r\n")
@@ -1361,10 +1360,10 @@ def test_un_rattachement_en_echec_se_dit_et_se_ferme_quand_meme(ecran: Ecran) ->
       };
     }"""
     )
-    banc.ouvrir(ecran, avec_terminal("ok", "gachette", "claude_introuvable"))
+    banc.ouvrir(ecran, avec_terminal("ok", "gachette", "agy_introuvable"))
     page = ecran.page
     # Le message du cœur et l'échec local se lisent tous deux.
-    expect(page.locator("#message-terminal")).to_have_text("claude introuvable via fish : voir docs/postes.md")
+    expect(page.locator("#message-terminal")).to_have_text("agy introuvable via fish : voir docs/postes.md")
     expect(page.locator("#alerte-terminal")).to_have_text(" · ✗ terminal indisponible : rendu WebGL impossible")
     assert ecran.appels("terminal_ouvrir") == []
     page.locator("#fermer-terminal").click()

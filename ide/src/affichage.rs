@@ -339,8 +339,8 @@ pub enum EtatDuTerminal {
     /// Le même bouton, grisé, « ouverture… ».
     #[serde(rename = "ouverture")]
     Ouverture,
-    #[serde(rename = "claude")]
-    Claude,
+    #[serde(rename = "agy")]
+    Agy,
     #[serde(rename = "shell")]
     Shell,
     /// Bouton grisé et focalisable, sa raison dans `message`.
@@ -357,24 +357,23 @@ pub struct ZoneDuTerminal {
     pub pastille: bool,
 }
 
-/// La zone du terminal de `nom`. Pure : `vie` vient des terminaux, `indisponible` du verrou des
+/// La zone du terminal d'une pièce. Pure : `vie` vient des terminaux, `indisponible` du verrou des
 /// terminaux ; `disparue` : la pièce a quitté l'inventaire.
 pub fn terminal(
-    nom: &str,
     vie: Option<&Vie>,
     indisponible: Option<&Indisponible>,
     disparue: bool,
 ) -> ZoneDuTerminal {
-    let message = |raison: &Option<Raison>| raison.as_ref().map(|r| r.message(nom));
+    let message = |raison: &Option<Raison>| raison.as_ref().map(Raison::message);
     let (etat, texte) = match (indisponible, vie) {
         (Some(raison), _) => (EtatDuTerminal::AutreFenetre, Some(raison.to_string())),
         (None, None) => (EtatDuTerminal::Aucun, None),
         (None, Some(Vie::Ouverture)) => (EtatDuTerminal::Ouverture, None),
-        (None, Some(Vie::Claude)) => (EtatDuTerminal::Claude, None),
+        (None, Some(Vie::Agy)) => (EtatDuTerminal::Agy, None),
         (None, Some(Vie::Shell(raison))) => (EtatDuTerminal::Shell, message(raison)),
         (None, Some(Vie::Fini(raison))) => (EtatDuTerminal::Aucun, message(raison)),
     };
-    let pastille = matches!(etat, EtatDuTerminal::Claude | EtatDuTerminal::Shell);
+    let pastille = matches!(etat, EtatDuTerminal::Agy | EtatDuTerminal::Shell);
     ZoneDuTerminal {
         etat,
         message: if disparue && pastille {
@@ -694,11 +693,11 @@ mod tests {
         Option<&'static str>,
     );
 
-    /// Les neuf états de la zone du terminal (D2), le verrou impossible, l'échec du shell et les
-    /// raisons d'un shell sans claude.
+    /// Les états de la zone du terminal, le verrou impossible, l'échec du shell et les raisons
+    /// d'un shell sans agy.
     fn table_du_terminal() -> Vec<CasDuTerminal> {
         use EtatDuTerminal as T;
-        let introuvable = Raison::ClaudeIntrouvable {
+        let introuvable = Raison::AgyIntrouvable {
             shell: "fish".to_owned(),
         };
         let echec = Raison::LancementEnEchec {
@@ -715,15 +714,15 @@ mod tests {
                 T::Ouverture,
                 None,
             ),
-            ("claude", Some(Vie::Claude), None, false, T::Claude, None),
+            ("agy", Some(Vie::Agy), None, false, T::Agy, None),
             ("shell", Some(Vie::Shell(None)), None, false, T::Shell, None),
             (
-                "claude_introuvable",
+                "agy_introuvable",
                 Some(Vie::Shell(Some(introuvable))),
                 None,
                 false,
                 T::Shell,
-                Some("claude introuvable via fish : voir docs/postes.md"),
+                Some("agy introuvable via fish : voir docs/postes.md"),
             ),
             (
                 "path_non_lu",
@@ -733,28 +732,18 @@ mod tests {
                 None,
                 false,
                 T::Shell,
-                Some("claude introuvable : PATH de fish non lu : voir docs/postes.md"),
+                Some("agy introuvable : PATH de fish non lu : voir docs/postes.md"),
             ),
             (
-                "claude_non_lance",
+                "agy_non_lance",
                 Some(Vie::Shell(Some(Raison::LancementEnEchec {
-                    programme: "claude".to_owned(),
+                    programme: "agy".to_owned(),
                     erreur: "Permission denied (os error 13)".to_owned(),
                 }))),
                 None,
                 false,
                 T::Shell,
-                Some("claude non lancé : Permission denied (os error 13)"),
-            ),
-            (
-                "session_introuvable",
-                Some(Vie::Shell(Some(Raison::SessionIntrouvable))),
-                None,
-                false,
-                T::Shell,
-                Some(
-                    "session Claude de exemple introuvable : claude --resume exemple pour choisir",
-                ),
+                Some("agy non lancé : Permission denied (os error 13)"),
             ),
             (
                 "shell_sorti",
@@ -774,10 +763,10 @@ mod tests {
             ),
             (
                 "piece_disparue",
-                Some(Vie::Claude),
+                Some(Vie::Agy),
                 None,
                 true,
-                T::Claude,
+                T::Agy,
                 Some("pièce disparue"),
             ),
             (
@@ -804,12 +793,12 @@ mod tests {
     #[test]
     fn la_table_du_terminal() {
         for (cas, vie, indisponible, disparue, etat, message) in table_du_terminal() {
-            let zone = terminal("exemple", vie.as_ref(), indisponible.as_ref(), disparue);
+            let zone = terminal(vie.as_ref(), indisponible.as_ref(), disparue);
             assert_eq!(zone.etat, etat, "{cas}");
             assert_eq!(zone.message.as_deref(), message, "{cas}");
             assert_eq!(
                 zone.pastille,
-                matches!(etat, EtatDuTerminal::Claude | EtatDuTerminal::Shell),
+                matches!(etat, EtatDuTerminal::Agy | EtatDuTerminal::Shell),
                 "{cas}"
             );
         }
@@ -823,7 +812,7 @@ mod tests {
         fs::create_dir_all(&dossier).unwrap();
         let table = table_du_terminal();
         for (cas, vie, indisponible, disparue, ..) in &table {
-            let zone = terminal("exemple", vie.as_ref(), indisponible.as_ref(), *disparue);
+            let zone = terminal(vie.as_ref(), indisponible.as_ref(), *disparue);
             let reference = serde_json::json!({
                 "cas": cas,
                 "entree": {

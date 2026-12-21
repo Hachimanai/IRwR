@@ -124,6 +124,11 @@ fn main() {
                     ide::bambu::trouver(std::env::var_os("PATH").as_deref())
                 }),
                 shell: ide::terminal::shell(),
+                sessions: app
+                    .path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|dossier| dossier.join(ide::terminal::SESSIONS)),
                 verrou: app
                     .path()
                     .app_config_dir()

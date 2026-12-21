@@ -6,7 +6,7 @@
 
 **What:** Garder le dernier rendu réussi de chaque pièce hors du dépôt, et le montrer en fantôme dans la vue 3D, avec l'écart de dimensions et de volume.
 
-**Why:** Vérifier d'un coup d'œil ce qu'une passe de Claude a changé dans la forme, et rien d'autre.
+**Why:** Vérifier d'un coup d'œil ce qu'une passe de l'agent a changé dans la forme, et rien d'autre.
 
 **Context:** Reporté à la revue CEO du 2026-12-08 (question D6). `generer` vide `out/<nom>/` à chaque run : l'appli doit tenir sa propre copie (STL et dimensions lues dans `out/<nom>.json`), sans toucher à `generer`. Il n'y a pas de fantôme après un ÉCHEC, faute de STL. S'appuie sur la vue 3D du jalon 1 (E2). Plan : `~/.gstack/projects/Hachimanai-IRwR/ceo-plans/2026-12-08-ide-atelier-plan.md`.
 
@@ -30,7 +30,7 @@
 
 **What:** Un clic sur la pièce dans la vue 3D colle dans le prompt du terminal de la pièce le point touché et l'orientation de la surface (« face +X, point (12.0, 4.5, 12.0) mm »), sans Entrée.
 
-**Why:** Montrer une face à Claude au lieu de la décrire en mots.
+**Why:** Montrer une face à l'agent au lieu de la décrire en mots.
 
 **Pros:** Le geste le plus neuf du terminal par pièce ; son contrat est déjà écrit et relu.
 

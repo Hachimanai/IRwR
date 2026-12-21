@@ -1,12 +1,12 @@
 {
-  "cas": "claude",
+  "cas": "agy",
   "entree": {
     "disparue": false,
     "indisponible": null,
-    "vie": "Claude"
+    "vie": "Agy"
   },
   "terminal": {
-    "etat": "claude",
+    "etat": "agy",
     "message": null,
     "pastille": true
   }

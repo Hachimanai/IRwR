@@ -28,7 +28,7 @@ sh init.sh                           # contrôle les outils, synchronise, génè
 sh ide/ouvrir.sh --menu              # entrée « Atelier IRwR » du menu du bureau
 ```
 
-Le terminal de chaque pièce lance Claude Code (`claude`), facultatif lui aussi : `docs/postes.md`.
+Le terminal de chaque pièce lance Antigravity CLI (`agy`), facultatif lui aussi : `docs/postes.md`.
 
 Bambu Studio, mise à jour d'un poste et détail de chaque outil : `docs/postes.md`.
 

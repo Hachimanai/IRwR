@@ -7,7 +7,7 @@
   },
   "terminal": {
     "etat": "shell",
-    "message": "claude introuvable : PATH de fish non lu : voir docs/postes.md",
+    "message": "agy introuvable : PATH de fish non lu : voir docs/postes.md",
     "pastille": true
   }
 }

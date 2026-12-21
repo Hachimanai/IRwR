@@ -89,9 +89,9 @@ def saisie(ecran: Ecran, nom: str = "en_cours") -> Locator:
 
 def _dans_le_terminal(ecran: Ecran, cas: str = "en_cours") -> None:
     """Ouvre au clic le terminal de la pièce affichée `en_cours`, montrée comme `cas`, où tourne
-    claude : le focus est à l'xterm."""
+    agy : le focus est à l'xterm."""
     ecran.page.get_by_role("button", name="Ouvrir le terminal de en_cours").click()
-    emettre(ecran, piece(cas, "en_cours", terminal=TERMINAUX["claude"]))
+    emettre(ecran, piece(cas, "en_cours", terminal=TERMINAUX["agy"]))
     expect(saisie(ecran)).to_be_focused()
 
 
@@ -525,7 +525,7 @@ def test_modifie_ailleurs_relit_le_champ(ecran: Ecran) -> None:
     expect(retour(ecran)).to_have_text(ECRITURES["modifie_ailleurs"]["refus"])
     expect(champ(ecran)).to_have_value("14.0")
     expect(champ(ecran)).not_to_have_attribute("aria-invalid", "true")
-    # Le fichier réécrit par Claude arrive avec l'événement : le champ suit.
+    # Le fichier réécrit par agy arrive avec l'événement : le champ suit.
     relue = {**piece("ok")["cotes"], "empreinte": "f" * 64}
     relue["cotes"] = [{**relue["cotes"][0], "texte": "16.0"}, relue["cotes"][1]]
     emettre(ecran, piece("ok", "exemple", cotes=relue))
@@ -1281,11 +1281,11 @@ def test_la_zone_du_terminal_est_nommee_et_son_en_tete_annonce(ecran: Ecran) -> 
     expect(titre).to_be_attached()
     assert titre.get_attribute("hidden") is None
     _dans_le_terminal(ecran)
-    expect(titre).to_have_text("terminal · en_cours claude")
+    expect(titre).to_have_text("terminal · en_cours agy")
     expect(page.get_by_role("textbox", name="saisie du terminal de en_cours")).to_be_focused()
     ligne_piece = page.locator('.ligne-piece[data-nom="en_cours"] .lecteur')
     expect(ligne_piece).to_have_text(re.compile(", terminal ouvert$"))
-    terminal = TERMINAUX["claude_introuvable"]
+    terminal = TERMINAUX["agy_introuvable"]
     emettre(ecran, piece("en_cours", terminal=terminal), piece("ok"))
     expect(titre).to_have_text(f"terminal · en_cours shell · {terminal['message']}")
     page.get_by_role("button", name="ok OK").click()

@@ -3,10 +3,10 @@
   "entree": {
     "disparue": true,
     "indisponible": null,
-    "vie": "Claude"
+    "vie": "Agy"
   },
   "terminal": {
-    "etat": "claude",
+    "etat": "agy",
     "message": "pièce disparue",
     "pastille": true
   }

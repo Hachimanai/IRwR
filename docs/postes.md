@@ -14,8 +14,8 @@ changement de dépendance, `uv lock` puis committer les deux fichiers ensemble.
 
 ## IDE de l'atelier (facultatif)
 
-L'appli de `ide/` demande cargo et WebKitGTK 4.1, et son terminal de pièce lance Claude Code
-(`claude`) ; `init.sh` les signale sans échouer, et le travail de pièce s'en passe.
+L'appli de `ide/` demande cargo et WebKitGTK 4.1, et son terminal de pièce lance Antigravity CLI
+(`agy`) ; `init.sh` les signale sans échouer, et le travail de pièce s'en passe.
 
 - **Rust** : `sudo pacman -S rustup`, puis `rustup default stable`. La version exacte est
   fixée par `ide/rust-toolchain.toml` (avec rustfmt et clippy) : rustup la télécharge au
@@ -29,17 +29,15 @@ L'appli de `ide/` demande cargo et WebKitGTK 4.1, et son terminal de pièce lanc
   « Atelier IRwR » (`~/.local/share/applications/irwr-atelier.desktop`) avec le chemin du
   clone. Elle lance `ide/ouvrir.sh` : recompilation en release si le code a changé, sans
   tests. À relancer si le dépôt change de dossier.
-- **Claude Code** (`claude`) : le terminal de chaque pièce le lance, sur la session de la
-  pièce ; documentation et installation : https://code.claude.com/docs. Au démarrage, l'appli
-  interroge le shell interactif de l'utilisateur (`$SHELL -i`, sinon le shell de `passwd`,
-  5 s au plus) et en retient le `PATH` ; chaque ouverture de terminal y cherche `claude`, qui
-  doit y être, même quand l'appli part de l'entrée de menu (sur le poste principal, fnm l'y
-  pose depuis la configuration de fish). Sinon le terminal ouvre ce shell seul et dit
-  « claude introuvable via <shell> : voir docs/postes.md ». Une capture en échec se refait à
-  l'ouverture suivante ; réussie, le `PATH` capté ne change plus jusqu'au redémarrage de
-  l'appli. `init.sh`
-  ne regarde que son propre `PATH` : son « claude trouvé » ou « introuvable » peut différer de
-  ce que voit le terminal.
+- **Antigravity CLI** (`agy`) : le terminal de chaque pièce le lance, sur la conversation de la
+  pièce ; documentation et installation : https://antigravity.google/docs/install. Au démarrage,
+  l'appli interroge le shell interactif de l'utilisateur (`$SHELL -i`, sinon le shell de
+  `passwd`, 5 s au plus) et en retient le `PATH` ; chaque ouverture de terminal y cherche `agy`,
+  qui doit y être, même quand l'appli part de l'entrée de menu. Sinon le terminal ouvre ce shell
+  seul et dit « agy introuvable via <shell> : voir docs/postes.md ». Une capture en échec se
+  refait à l'ouverture suivante ; réussie, le `PATH` capté ne change plus jusqu'au redémarrage de
+  l'appli. `init.sh` ne regarde que son propre `PATH` : son « agy trouvé » ou « introuvable »
+  peut différer de ce que voit le terminal.
 - **`cargo test` lance un vrai `generer`** (`ide/tests/generer.rs`) : uv et l'environnement du
   dépôt synchronisé (`sh init.sh`) sont requis. Sans Blender, le test qui arrête un vrai run
   Blender (`ide/tests/runs.rs`) rend la main sans rien vérifier et compte comme passé : il
@@ -53,7 +51,7 @@ L'appli de `ide/` demande cargo et WebKitGTK 4.1, et son terminal de pièce lanc
 
 ### Konsole sous l'appli (KWin, facultatif)
 
-La conversation avec Claude a lieu dans le terminal de chaque pièce, dans la fenêtre de
+La conversation avec l'agent a lieu dans le terminal de chaque pièce, dans la fenêtre de
 l'appli. Cette règle de fenêtre KWin ne sert plus qu'à garder une Konsole rangée sous l'appli,
 pour qui en veut une ; elle se pose une fois par poste :
 

@@ -1,0 +1,11 @@
+{
+  "irwr-piece-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'if [ -f hooks/session_start.py ]; then exec python3 hooks/session_start.py; else exec python3 .agents/hooks/session_start.py; fi'",
+        "timeout": 5
+      }
+    ]
+  }
+}

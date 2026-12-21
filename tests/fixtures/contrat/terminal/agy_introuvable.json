@@ -1,0 +1,13 @@
+{
+  "cas": "agy_introuvable",
+  "entree": {
+    "disparue": false,
+    "indisponible": null,
+    "vie": "Shell(Some(AgyIntrouvable { shell: \"fish\" }))"
+  },
+  "terminal": {
+    "etat": "shell",
+    "message": "agy introuvable via fish : voir docs/postes.md",
+    "pastille": true
+  }
+}

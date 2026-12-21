@@ -1,15 +1,15 @@
-//! Terminal d'une pièce : un pseudo-terminal tenu par l'appli, `claude` sur la session de la
-//! pièce (reprise si elle existe), puis le shell ; sortie par lots, retenue sans acquittement.
+//! Terminal d'une pièce : un pseudo-terminal tenu par l'appli, `agy` sur la conversation de la
+//! pièce (reprise si connue), puis le shell ; sortie par lots, retenue sans acquittement.
 
 use crate::runs::{chef_sorti, signaler};
 use crate::verrouiller;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{CStr, OsStr, OsString};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -26,15 +26,10 @@ const LOT_MAXIMAL: usize = 1 << 20;
 pub const PAUSE: usize = 1 << 20;
 /// Sous ce reste non acquitté, la lecture reprend.
 pub const REPRISE: usize = 256 << 10;
-/// Début de la sortie d'un programme où se cherche le refus de sa session.
-const DEBUT: usize = 4096;
-/// Attente du texte du refus, une fois `claude` sorti en erreur : sa dernière sortie peut être
-/// encore à lire.
-const DELAI_DU_REFUS: Duration = Duration::from_millis(300);
-/// Refus de `--session-id` : la session existe déjà.
-const SESSION_PRISE: &str = "is already in use";
-/// Refus de `--resume` : aucune session sous cet identifiant.
-const SESSION_ABSENTE: &str = "No conversation found";
+/// Registre des conversations `agy` par pièce, dans le dossier de configuration de l'appli.
+pub const SESSIONS: &str = "sessions.json";
+/// Taille maximale lue pour le registre des sessions, en octets.
+const TAILLE_SESSIONS: u64 = 64 * 1024;
 /// Délai maximal de l'interrogation du shell.
 pub const DELAI_DU_SHELL: Duration = Duration::from_secs(5);
 /// Fermeture : chaque signal au groupe du programme, à son délai depuis la demande.
@@ -69,11 +64,10 @@ pub struct Lancement {
     pub environnement: Vec<(OsString, OsString)>,
 }
 
-/// Les programmes d'un terminal : `claude`, repris s'il refuse sa session, puis le shell ; le
-/// shell seul, avec la raison, sans `claude`.
+/// Les programmes d'un terminal : `agy`, puis le shell ; le shell seul, avec la raison, sans `agy`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Programmes {
-    pub claude: Result<Lancement, Raison>,
+    pub agy: Result<Lancement, Raison>,
     pub shell: Lancement,
 }
 
@@ -82,7 +76,7 @@ pub struct Programmes {
 pub enum Vie {
     /// Demandé, en attente du `PATH` du shell.
     Ouverture,
-    Claude,
+    Agy,
     Shell(Option<Raison>),
     /// Le dernier programme est sorti.
     Fini(Option<Raison>),
@@ -91,22 +85,20 @@ pub enum Vie {
 impl Vie {
     /// Vrai si un programme tourne.
     pub fn vivante(&self) -> bool {
-        matches!(self, Vie::Claude | Vie::Shell(_))
+        matches!(self, Vie::Agy | Vie::Shell(_))
     }
 }
 
 /// Pourquoi le terminal ne tourne pas comme prévu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Raison {
-    ClaudeIntrouvable {
+    AgyIntrouvable {
         shell: String,
     },
     /// Le shell n'a pas rendu son `PATH` : lancement raté, sortie sans marques ou délai dépassé.
     PathNonLu {
         shell: String,
     },
-    /// `--session-id` puis `--resume` refusés.
-    SessionIntrouvable,
     LancementEnEchec {
         programme: String,
         erreur: String,
@@ -121,17 +113,14 @@ pub enum Indisponible {
 }
 
 impl Raison {
-    /// Le texte de la zone du terminal de la pièce `nom`.
-    pub fn message(&self, nom: &str) -> String {
+    /// Le texte de la zone du terminal.
+    pub fn message(&self) -> String {
         match self {
-            Raison::ClaudeIntrouvable { shell } => {
-                format!("claude introuvable via {shell} : voir docs/postes.md")
+            Raison::AgyIntrouvable { shell } => {
+                format!("agy introuvable via {shell} : voir docs/postes.md")
             }
             Raison::PathNonLu { shell } => {
-                format!("claude introuvable : PATH de {shell} non lu : voir docs/postes.md")
-            }
-            Raison::SessionIntrouvable => {
-                format!("session Claude de {nom} introuvable : claude --resume {nom} pour choisir")
+                format!("agy introuvable : PATH de {shell} non lu : voir docs/postes.md")
             }
             Raison::LancementEnEchec { programme, erreur } => {
                 format!("{programme} non lancé : {erreur}")
@@ -273,8 +262,6 @@ struct Commun {
     chef: AtomicI32,
     /// Octets envoyés à l'écran et pas encore acquittés.
     non_acquittes: AtomicUsize,
-    /// Début de la sortie du programme qui tourne.
-    debut: Mutex<Vec<u8>>,
     /// Lectures du maître depuis l'ouverture.
     lectures: AtomicUsize,
     /// Tailles posées par l'écran depuis l'ouverture.
@@ -286,30 +273,12 @@ pub fn ferme() -> io::Error {
 }
 
 impl Commun {
-    /// Lance un programme sur l'esclave, chef du terminal, son début de sortie remis à vide.
+    /// Lance un programme sur l'esclave, chef du terminal.
     fn lancer(&self, lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
-        verrouiller(&self.debut).clear();
         let chef = lancer(lancement, esclave)?;
         self.chef
             .store(i32::try_from(chef.id()).unwrap_or(0), Ordering::Relaxed);
         Ok(chef)
-    }
-
-    /// Vrai si le début de la sortie contient `texte`, attendu jusqu'à `delai`.
-    fn debut_contient(&self, texte: &str, delai: Duration) -> bool {
-        let fin = Instant::now() + delai;
-        loop {
-            if verrouiller(&self.debut)
-                .windows(texte.len())
-                .any(|morceau| morceau == texte.as_bytes())
-            {
-                return true;
-            }
-            if Instant::now() >= fin {
-                return false;
-            }
-            std::thread::sleep(PAS);
-        }
     }
 
     /// Écrit les frappes au maître ; refusées si le programme ne les lit pas en 1 s.
@@ -351,12 +320,9 @@ impl Ecrivain {
     }
 }
 
-/// Étape de la relance de `claude`.
+/// Étape de l'enchaînement `agy` puis shell.
 enum Etape {
-    /// `claude --session-id`, avec sa reprise si la session existe.
-    Claude(Option<Lancement>),
-    /// `claude --resume`.
-    Reprise,
+    Agy,
     Shell,
 }
 
@@ -366,7 +332,7 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Ouvre le pseudo-terminal à cette taille et y lance `claude`, sinon le shell ; `changement`
+    /// Ouvre le pseudo-terminal à cette taille et y lance `agy`, sinon le shell ; `changement`
     /// est appelé à chaque programme suivant et à la fin.
     pub fn ouvrir(
         programmes: Programmes,
@@ -384,7 +350,6 @@ impl Terminal {
             fermeture: AtomicBool::new(false),
             chef: AtomicI32::new(0),
             non_acquittes: AtomicUsize::new(0),
-            debut: Mutex::new(Vec::new()),
             lectures: AtomicUsize::new(0),
             tailles: AtomicUsize::new(0),
         });
@@ -403,14 +368,13 @@ impl Terminal {
                 }
             })?;
         let shell = programmes.shell;
-        let claude = programmes.claude.and_then(|claude| {
+        let agy = programmes.agy.and_then(|agy| {
             commun
-                .lancer(&claude, &esclave)
-                .map(|chef| (chef, reprise(&claude)))
-                .map_err(|erreur| en_echec(&claude, &erreur))
+                .lancer(&agy, &esclave)
+                .map_err(|erreur| en_echec(&agy, &erreur))
         });
-        let (chef, etape, vie) = match claude {
-            Ok((chef, reprise)) => (chef, Etape::Claude(reprise), Vie::Claude),
+        let (chef, etape, vie) = match agy {
+            Ok(chef) => (chef, Etape::Agy, Vie::Agy),
             Err(raison) => (
                 commun.lancer(&shell, &esclave)?,
                 Etape::Shell,
@@ -542,14 +506,6 @@ impl Terminal {
         self.commun.tailles.fetch_add(1, Ordering::Relaxed);
         poser_taille(maitre.as_ref().ok_or_else(ferme)?, colonnes, lignes)
     }
-}
-
-/// `claude` repris sur sa session : `--session-id` devient `--resume`, le reste ne change pas.
-fn reprise(claude: &Lancement) -> Option<Lancement> {
-    let position = claude.arguments.iter().position(|a| a == "--session-id")?;
-    let mut reprise = claude.clone();
-    reprise.arguments[position] = "--resume".into();
-    Some(reprise)
 }
 
 /// Un programme qui n'a pas démarré, avec l'erreur du système.
@@ -748,52 +704,19 @@ fn veiller(
         if chef_sorti(&chef) {
             // Le groupe se vide avant que son numéro se libère.
             signaler(groupe(&chef), libc::SIGKILL);
-            let code = chef.wait().ok().and_then(|statut| statut.code());
+            let _ = chef.wait();
             commun.chef.store(0, Ordering::Relaxed);
-            if commun.fermeture.load(Ordering::Relaxed) {
+            if commun.fermeture.load(Ordering::Relaxed) || matches!(etape, Etape::Shell) {
                 return None;
             }
-            let refus = |texte| code == Some(1) && commun.debut_contient(texte, DELAI_DU_REFUS);
-            let (suivant, apres, vie) = match etape {
-                Etape::Shell => return None,
-                Etape::Claude(Some(reprise)) if refus(SESSION_PRISE) => {
-                    (reprise, Etape::Reprise, Vie::Claude)
-                }
-                Etape::Reprise if refus(SESSION_ABSENTE) => (
-                    shell.clone(),
-                    Etape::Shell,
-                    Vie::Shell(Some(Raison::SessionIntrouvable)),
-                ),
-                Etape::Claude(_) | Etape::Reprise => {
-                    (shell.clone(), Etape::Shell, Vie::Shell(None))
-                }
-            };
-            if commun.fermeture.load(Ordering::Relaxed) {
-                return None;
-            }
-            // Une reprise qui ne part pas laisse le shell, comme un claude qui ne part pas.
-            let repli = !matches!(apres, Etape::Shell);
-            let lance = commun
-                .lancer(&suivant, esclave)
-                .map(|nouveau| (nouveau, apres, vie))
-                .or_else(|erreur| match repli {
-                    false => Err(en_echec(&suivant, &erreur)),
-                    true => commun
-                        .lancer(shell, esclave)
-                        .map(|nouveau| {
-                            let raison = en_echec(&suivant, &erreur);
-                            (nouveau, Etape::Shell, Vie::Shell(Some(raison)))
-                        })
-                        .map_err(|erreur| en_echec(shell, &erreur)),
-                });
-            match lance {
-                Ok((nouveau, apres, vie)) => {
+            match commun.lancer(shell, esclave) {
+                Ok(nouveau) => {
                     chef = nouveau;
-                    etape = apres;
-                    *verrouiller(&commun.vie) = vie;
+                    etape = Etape::Shell;
+                    *verrouiller(&commun.vie) = Vie::Shell(None);
                     changement();
                 }
-                Err(raison) => return Some(raison),
+                Err(erreur) => return Some(en_echec(shell, &erreur)),
             }
             continue;
         }
@@ -864,10 +787,6 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
                 Ok(0) => break,
                 Ok(lus) => {
                     commun.lectures.fetch_add(1, Ordering::Relaxed);
-                    let mut debut = verrouiller(&commun.debut);
-                    let place = DEBUT.saturating_sub(debut.len()).min(lus);
-                    debut.extend_from_slice(&bloc[..place]);
-                    drop(debut);
                     lot.extend_from_slice(&bloc[..lus]);
                     echeance.get_or_insert_with(|| Instant::now() + LOT);
                     if arrete {
@@ -893,60 +812,85 @@ fn lire(mut maitre: File, arret: &OwnedFd, commun: &Commun) {
     envoyer(&mut lot);
 }
 
-/// Identifiant de session Claude de la pièce : UUID v8 (RFC 9562) tiré du SHA-256 du nom.
-pub fn uuid_de_session(nom: &str) -> String {
-    let mut octets: [u8; 16] = Sha256::digest(nom.as_bytes())[..16]
-        .try_into()
-        .unwrap_or_default();
-    octets[6] = (octets[6] & 0x0f) | 0x80;
-    octets[8] = (octets[8] & 0x3f) | 0x80;
-    let hex: String = octets.iter().map(|o| format!("{o:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
+/// Vrai pour un identifiant de conversation `agy` sûr à passer en argument.
+fn id_de_session_valide(id: &str) -> bool {
+    let mut caracteres = id.bytes();
+    let Some(premier) = caracteres.next() else {
+        return false;
+    };
+    id.len() <= 128
+        && premier.is_ascii_alphanumeric()
+        && caracteres.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
-/// Arguments de `claude` pour la pièce, depuis la racine du dépôt.
-pub fn arguments_de_claude(nom: &str) -> Vec<OsString> {
-    [
-        "--session-id".to_owned(),
-        uuid_de_session(nom),
-        "--name".to_owned(),
-        nom.to_owned(),
-        "--append-system-prompt".to_owned(),
-        format!("Ce terminal travaille la pièce {nom}, dans pieces/{nom}/."),
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect()
+/// Conversation `agy` notée pour la pièce dans `fichier` ; absent, illisible ou invalide : `None`.
+pub fn session_de(fichier: &Path, nom: &str) -> Option<String> {
+    let ouvert = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(fichier)
+        .ok()?;
+    let meta = ouvert.metadata().ok()?;
+    if !meta.is_file() || meta.len() > TAILLE_SESSIONS {
+        return None;
+    }
+    let mut texte = Vec::new();
+    ouvert
+        .take(TAILLE_SESSIONS + 1)
+        .read_to_end(&mut texte)
+        .ok()?;
+    if texte.len() as u64 > TAILLE_SESSIONS {
+        return None;
+    }
+    let sessions: BTreeMap<String, String> = serde_json::from_slice(&texte).ok()?;
+    sessions
+        .get(nom)
+        .filter(|id| id_de_session_valide(id))
+        .cloned()
 }
 
-/// Environnement du terminal : celui de l'appli sans les variables de session de Claude Code,
-/// avec le `PATH` du shell interactif et la pièce.
+/// Arguments d'`agy` pour la pièce : reprise si une conversation est connue, sinon session neuve.
+pub fn arguments_d_agy(session: Option<&str>) -> Vec<OsString> {
+    match session {
+        Some(id) => vec!["--conversation".into(), id.into()],
+        None => Vec::new(),
+    }
+}
+
+/// Environnement du terminal : celui de l'appli sans les variables de session d'Antigravity,
+/// avec le `PATH` du shell interactif, la pièce et le chemin du registre des sessions.
 pub fn environnement(
     herite: impl Iterator<Item = (OsString, OsString)>,
     path: Option<&OsStr>,
     nom: &str,
+    sessions: Option<&Path>,
 ) -> Vec<(OsString, OsString)> {
     let mut variables: Vec<(OsString, OsString)> = herite
         .filter(|(cle, _)| {
             let cle = cle.as_bytes();
-            cle != b"CLAUDECODE"
-                && !cle.starts_with(b"CLAUDE_CODE_")
-                && !matches!(cle, b"TERM" | b"COLORTERM" | b"IRWR_PIECE")
+            !cle.starts_with(b"ANTIGRAVITY_")
+                && !matches!(
+                    cle,
+                    b"TERM"
+                        | b"COLORTERM"
+                        | b"AGY_CLI_GRAPHICS"
+                        | b"AGY_CLI_OSC94"
+                        | b"IRWR_PIECE"
+                        | b"IRWR_SESSIONS"
+                )
                 && (path.is_none() || cle != b"PATH")
         })
         .collect();
     variables.extend([
         ("TERM".into(), "xterm-256color".into()),
         ("COLORTERM".into(), "truecolor".into()),
+        ("AGY_CLI_GRAPHICS".into(), "off".into()),
+        ("AGY_CLI_OSC94".into(), "off".into()),
         ("IRWR_PIECE".into(), nom.into()),
     ]);
+    if let Some(sessions) = sessions {
+        variables.push(("IRWR_SESSIONS".into(), sessions.as_os_str().to_owned()));
+    }
     if let Some(path) = path {
         variables.push(("PATH".into(), path.to_owned()));
     }

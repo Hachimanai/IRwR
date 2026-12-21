@@ -1,10 +1,10 @@
-//! Terminal d'une pièce : pseudo-terminal, programmes enchaînés, session Claude, environnement et
+//! Terminal d'une pièce : pseudo-terminal, programmes enchaînés, session `agy`, environnement et
 //! capture du `PATH`.
 
 use ide::terminal::{
-    Indisponible, Lancement, PAUSE, Programmes, Raison, Terminal, Vie, arguments_de_claude,
-    capter_path, environnement, extraire_path, nom_de, prendre_l_instance, shell_de_passwd,
-    signaler_le_groupe, uuid_de_session,
+    Indisponible, Lancement, PAUSE, Programmes, Raison, Terminal, Vie, arguments_d_agy,
+    capter_path, environnement, extraire_path, nom_de, prendre_l_instance, session_de,
+    shell_de_passwd, signaler_le_groupe,
 };
 use ide::trouver;
 use std::ffi::{OsStr, OsString};
@@ -40,16 +40,16 @@ fn sortie() -> (ide::terminal::Sortie, Receiver<Vec<u8>>) {
     (sortie, reception)
 }
 
-/// Les programmes du terminal : `premier` en place de `claude`, puis `ensuite` en shell ; `premier`
+/// Les programmes du terminal : `premier` en place d'`agy`, puis `ensuite` en shell ; `premier`
 /// seul, en shell, sans `ensuite`.
 fn programmes(premier: &Lancement, ensuite: Option<Lancement>) -> Programmes {
     match ensuite {
         Some(shell) => Programmes {
-            claude: Ok(premier.clone()),
+            agy: Ok(premier.clone()),
             shell,
         },
         None => Programmes {
-            claude: Err(Raison::ClaudeIntrouvable {
+            agy: Err(Raison::AgyIntrouvable {
                 shell: nom_de(&premier.programme),
             }),
             shell: premier.clone(),
@@ -229,7 +229,7 @@ fn un_rattachement_envoie_la_sortie_au_nouvel_ecran_seul() {
 
 #[test]
 fn le_shell_part_si_le_premier_programme_ne_se_lance_pas() {
-    let absent = lancement("/nulle-part/claude", &[]);
+    let absent = lancement("/nulle-part/agy", &[]);
     let repli = lancement("/bin/sh", &["-c", "echo repli"]);
     let (_terminal, sortie) = ouvrir(&absent, Some(repli));
     attendre(&sortie, "repli");
@@ -248,52 +248,48 @@ fn un_autre_enfant_n_herite_pas_du_pseudo_terminal() {
 }
 
 #[test]
-fn l_uuid_de_session_est_un_v8_stable_par_nom() {
-    let uuid = uuid_de_session("gachette");
-    // Valeur figée : changer la dérivation orphelinerait les sessions déjà ouvertes.
-    assert_eq!(uuid, "00256e7d-bead-8e6c-959c-e7beb82ee67f");
-    assert_ne!(uuid, uuid_de_session("vase_torsade"));
-    let groupes: Vec<&str> = uuid.split('-').collect();
+fn la_session_d_agy_se_lit_du_registre_et_passe_en_argument() {
+    let dossier = dossier_jetable("sessions");
+    let fichier = dossier.join("sessions.json");
+    assert_eq!(session_de(&fichier, "gachette"), None);
+    assert!(arguments_d_agy(None).is_empty());
+
+    fs::write(
+        &fichier,
+        r#"{"gachette": "11111111-2222-4333-8444-555555555555", "mauvaise": "--flag"}"#,
+    )
+    .unwrap();
+    let id = session_de(&fichier, "gachette").unwrap();
+    assert_eq!(id, "11111111-2222-4333-8444-555555555555");
+    assert_eq!(session_de(&fichier, "inconnue"), None);
+    assert_eq!(session_de(&fichier, "mauvaise"), None);
     assert_eq!(
-        groupes.iter().map(|g| g.len()).collect::<Vec<_>>(),
-        [8, 4, 4, 4, 12]
+        arguments_d_agy(Some(&id)),
+        vec![OsString::from("--conversation"), OsString::from(&id)]
     );
-    assert!(
-        uuid.chars()
-            .all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-    );
-    assert!(groupes[2].starts_with('8'), "version 8 : {uuid}");
-    assert!(
-        "89ab".contains(&groupes[3][..1]),
-        "variante RFC 9562 : {uuid}"
-    );
+
+    fs::write(&fichier, "{corrompu").unwrap();
+    assert_eq!(session_de(&fichier, "gachette"), None);
+    fs::remove_dir_all(dossier).unwrap();
 }
 
 #[test]
-fn claude_reprend_la_session_le_nom_et_le_dossier_de_la_piece() {
-    let arguments = arguments_de_claude("gachette");
-    let uuid = uuid_de_session("gachette");
-    let texte: Vec<&str> = arguments.iter().map(|a| a.to_str().unwrap()).collect();
-    assert_eq!(&texte[..4], ["--session-id", &uuid, "--name", "gachette"]);
-    assert_eq!(texte[4], "--append-system-prompt");
-    assert!(texte[5].contains("pieces/gachette/"), "{}", texte[5]);
-}
-
-#[test]
-fn l_environnement_perd_la_session_claude_et_gagne_la_piece() {
+fn l_environnement_perd_les_variables_antigravity_et_gagne_la_piece() {
     let herite = [
         ("HOME", "/home/u"),
-        ("CLAUDECODE", "1"),
-        ("CLAUDE_CODE_ENTRYPOINT", "cli"),
-        ("CLAUDE_CONFIG_DIR", "/c"),
+        ("ANTIGRAVITY_CONVERSATION_ID", "abc"),
+        ("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:9999"),
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
         ("TERM", "dumb"),
         ("PATH", "/usr/bin"),
     ]
     .map(|(cle, valeur)| (OsString::from(cle), OsString::from(valeur)));
+    let sessions = Path::new("/tmp/sessions.json");
     let avec = environnement(
         herite.clone().into_iter(),
-        Some(OsStr::new("/fnm:/usr/bin")),
+        Some(OsStr::new("/local:/usr/bin")),
         "gachette",
+        Some(sessions),
     );
     let valeur = |env: &[(OsString, OsString)], cle: &str| {
         let trouvees: Vec<_> = env.iter().filter(|(c, _)| c == cle).collect();
@@ -303,15 +299,25 @@ fn l_environnement_perd_la_session_claude_et_gagne_la_piece() {
             .map(|(_, v)| v.to_str().unwrap().to_owned())
     };
     assert_eq!(valeur(&avec, "HOME").as_deref(), Some("/home/u"));
-    assert_eq!(valeur(&avec, "CLAUDE_CONFIG_DIR").as_deref(), Some("/c"));
-    assert_eq!(valeur(&avec, "CLAUDECODE"), None);
-    assert_eq!(valeur(&avec, "CLAUDE_CODE_ENTRYPOINT"), None);
+    assert_eq!(
+        valeur(&avec, "AGY_CLI_DISABLE_AUTO_UPDATE").as_deref(),
+        Some("1")
+    );
+    assert_eq!(valeur(&avec, "ANTIGRAVITY_CONVERSATION_ID"), None);
+    assert_eq!(valeur(&avec, "ANTIGRAVITY_LS_ADDRESS"), None);
     assert_eq!(valeur(&avec, "TERM").as_deref(), Some("xterm-256color"));
     assert_eq!(valeur(&avec, "COLORTERM").as_deref(), Some("truecolor"));
+    assert_eq!(valeur(&avec, "AGY_CLI_GRAPHICS").as_deref(), Some("off"));
+    assert_eq!(valeur(&avec, "AGY_CLI_OSC94").as_deref(), Some("off"));
     assert_eq!(valeur(&avec, "IRWR_PIECE").as_deref(), Some("gachette"));
-    assert_eq!(valeur(&avec, "PATH").as_deref(), Some("/fnm:/usr/bin"));
-    let sans = environnement(herite.into_iter(), None, "gachette");
+    assert_eq!(
+        valeur(&avec, "IRWR_SESSIONS").as_deref(),
+        Some("/tmp/sessions.json")
+    );
+    assert_eq!(valeur(&avec, "PATH").as_deref(), Some("/local:/usr/bin"));
+    let sans = environnement(herite.into_iter(), None, "gachette", None);
     assert_eq!(valeur(&sans, "PATH").as_deref(), Some("/usr/bin"));
+    assert_eq!(valeur(&sans, "IRWR_SESSIONS"), None);
 }
 
 #[test]
@@ -359,12 +365,13 @@ fn le_path_du_shell_se_capte_rendu_a_ses_chemins_reels() {
 }
 
 #[test]
-fn un_claude_d_une_entree_relative_du_path_n_est_jamais_trouve() {
+fn un_agy_d_une_entree_relative_du_path_n_est_jamais_trouve() {
     let dossier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("path-relatif");
     let _ = fs::remove_dir_all(&dossier);
     fs::create_dir_all(dossier.join("bin")).unwrap();
+    fs::create_dir_all(dossier.join("vide")).unwrap();
     faux_shell(&dossier.join("bin"), "exit 0");
-    fs::rename(dossier.join("bin/shell"), dossier.join("bin/claude")).unwrap();
+    fs::rename(dossier.join("bin/shell"), dossier.join("bin/agy")).unwrap();
     let relatif = dossier
         .join("bin")
         .strip_prefix(std::env::current_dir().unwrap())
@@ -373,16 +380,13 @@ fn un_claude_d_une_entree_relative_du_path_n_est_jamais_trouve() {
     let shell = faux_shell(
         &dossier,
         &format!(
-            "PATH={}:.:/usr/bin; export PATH; eval \"$3\"",
-            relatif.display()
+            "printenv() {{ printf '%s\\n' \"$PATH\"; }}; PATH={}:.:{}; export PATH; eval \"$3\"",
+            relatif.display(),
+            dossier.join("vide").display()
         ),
     );
     let path = capter_path(&shell, Duration::from_secs(5)).unwrap();
-    assert_eq!(
-        trouver(Some(&path), "claude"),
-        None,
-        "PATH capté : {path:?}"
-    );
+    assert_eq!(trouver(Some(&path), "agy"), None, "PATH capté : {path:?}");
     fs::remove_dir_all(dossier).unwrap();
 }
 
@@ -429,22 +433,19 @@ fn un_shell_muet_rend_rien_dans_le_delai() {
 }
 
 #[test]
-fn claude_se_cherche_executable_dans_les_dossiers_absolus() {
+fn agy_se_cherche_executable_dans_les_dossiers_absolus() {
     let dossier = dossier_jetable("trouver");
     for sous in ["a", "b"] {
         fs::create_dir(dossier.join(sous)).unwrap();
     }
-    fs::write(dossier.join("a/claude"), "").unwrap();
-    fs::write(dossier.join("b/claude"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(dossier.join("b/claude"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(dossier.join("a/agy"), "").unwrap();
+    fs::write(dossier.join("b/agy"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(dossier.join("b/agy"), fs::Permissions::from_mode(0o755)).unwrap();
     let path =
         std::env::join_paths(["relatif".into(), dossier.join("a"), dossier.join("b")]).unwrap();
-    assert_eq!(
-        trouver(Some(&path), "claude"),
-        Some(dossier.join("b/claude"))
-    );
-    assert_eq!(trouver(Some(OsStr::new("/nulle-part")), "claude"), None);
-    assert_eq!(trouver(None, "claude"), None);
+    assert_eq!(trouver(Some(&path), "agy"), Some(dossier.join("b/agy")));
+    assert_eq!(trouver(Some(OsStr::new("/nulle-part")), "agy"), None);
+    assert_eq!(trouver(None, "agy"), None);
     fs::remove_dir_all(dossier).unwrap();
 }
 
@@ -743,105 +744,22 @@ fn une_tache_d_une_autre_session_ne_garde_ni_le_pty_ni_la_lecture() {
     fs::remove_dir_all(dossier).unwrap();
 }
 
-/// Un faux `claude` sur la session d'`exemple` : note son option de session dans `lances`, puis
-/// exécute `corps` (sh, `$2` : l'UUID).
-fn faux_claude(dossier: &Path, corps: &str) -> Lancement {
-    let programme = dossier.join("claude");
-    let script = format!(
-        "#!/bin/sh\necho \"$1\" >> {}\n{corps}\n",
-        dossier.join("lances").display()
-    );
-    fs::write(&programme, script).unwrap();
-    fs::set_permissions(&programme, fs::Permissions::from_mode(0o755)).unwrap();
-    Lancement {
+#[test]
+fn un_agy_qui_ne_part_pas_laisse_le_shell_et_son_erreur() {
+    let dossier = dossier_jetable("agy-non-executable");
+    let programme = dossier.join("agy");
+    fs::write(&programme, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&programme, fs::Permissions::from_mode(0o644)).unwrap();
+    let agy = Lancement {
         programme,
-        arguments: arguments_de_claude("exemple"),
         ..lancement("/bin/sh", &[])
-    }
-}
-
-#[test]
-fn la_table_de_relance_de_claude() {
-    let prise = r#"echo "Error: Session ID $2 is already in use."; exit 1"#;
-    let absente = r#"echo "No conversation found with session ID: $2"; exit 1"#;
-    let cas = [
-        (
-            "deux refus",
-            format!("case \"$1\" in --session-id) {prise};; *) {absente};; esac"),
-            "--session-id\n--resume\n",
-            Vie::Shell(Some(Raison::SessionIntrouvable)),
-        ),
-        (
-            "reprise acceptée",
-            format!("case \"$1\" in --session-id) {prise};; *) echo repris; exec sleep 30;; esac"),
-            "--session-id\n--resume\n",
-            Vie::Claude,
-        ),
-        (
-            "session neuve, puis sortie",
-            "exit 0".to_owned(),
-            "--session-id\n",
-            Vie::Shell(None),
-        ),
-        (
-            "autre erreur",
-            r#"echo "Error: autre"; exit 1"#.to_owned(),
-            "--session-id\n",
-            Vie::Shell(None),
-        ),
-        (
-            "reprise sortie sans refus",
-            format!("case \"$1\" in --session-id) {prise};; *) exit 0;; esac"),
-            "--session-id\n--resume\n",
-            Vie::Shell(None),
-        ),
-        (
-            "reprise qui ne part pas",
-            format!("chmod -x \"$0\"; {prise}"),
-            "--session-id\n",
-            Vie::Shell(Some(Raison::LancementEnEchec {
-                programme: "claude".to_owned(),
-                erreur: "Permission denied (os error 13)".to_owned(),
-            })),
-        ),
-        (
-            "texte du refus sans le code",
-            r#"echo "Session ID $2 is already in use."; exit 0"#.to_owned(),
-            "--session-id\n",
-            Vie::Shell(None),
-        ),
-    ];
-    for (nom, corps, lances, vie) in cas {
-        let dossier = dossier_jetable(&format!("relance-{}", nom.replace(' ', "-")));
-        let claude = faux_claude(&dossier, &corps);
-        let shell = lancement("/bin/sh", &["-c", "exec sleep 30"]);
-        let (terminal, _sortie) = ouvrir(&claude, Some(shell));
-        attendre_que(|| terminal.vie() == vie, nom);
-        // Aucune relance de plus ne suit.
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(terminal.vie(), vie, "{nom}");
-        assert_eq!(
-            fs::read_to_string(dossier.join("lances")).unwrap(),
-            lances,
-            "{nom}"
-        );
-        terminal.fermer();
-        attendre_que(|| terminal.fini(), nom);
-        fs::remove_dir_all(dossier).unwrap();
-    }
-}
-
-#[test]
-fn un_claude_qui_ne_part_pas_laisse_le_shell_et_son_erreur() {
-    let dossier = dossier_jetable("claude-non-executable");
-    let claude = faux_claude(&dossier, "exit 0");
-    fs::set_permissions(&claude.programme, fs::Permissions::from_mode(0o644)).unwrap();
+    };
     let shell = lancement("/bin/sh", &["-c", "exec sleep 30"]);
-    let (terminal, _sortie) = ouvrir(&claude, Some(shell));
+    let (terminal, _sortie) = ouvrir(&agy, Some(shell));
     assert_eq!(
         terminal.vie(),
         Vie::Shell(Some(Raison::LancementEnEchec {
-            programme: "claude".to_owned(),
+            programme: "agy".to_owned(),
             erreur: "Permission denied (os error 13)".to_owned(),
         }))
     );
@@ -867,7 +785,7 @@ fn chaque_changement_de_programme_est_signale() {
         }),
     )
     .unwrap();
-    assert_eq!(terminal.vie(), Vie::Claude);
+    assert_eq!(terminal.vie(), Vie::Agy);
     jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
     attendre_que(
         || changes.load(std::sync::atomic::Ordering::Relaxed) == 2,
@@ -878,7 +796,7 @@ fn chaque_changement_de_programme_est_signale() {
 }
 
 #[test]
-fn sans_claude_le_shell_dit_claude_introuvable_et_porte_son_groupe() {
+fn sans_agy_le_shell_dit_agy_introuvable_et_porte_son_groupe() {
     let (terminal, sortie) = ouvrir(
         &lancement("/bin/sh", &["-c", "echo pid $$; exec sleep 30"]),
         None,
@@ -886,7 +804,7 @@ fn sans_claude_le_shell_dit_claude_introuvable_et_porte_son_groupe() {
     let pid = nombre(&attendre(&sortie, "pid "), "pid ");
     assert_eq!(
         terminal.vie(),
-        Vie::Shell(Some(Raison::ClaudeIntrouvable {
+        Vie::Shell(Some(Raison::AgyIntrouvable {
             shell: "sh".to_owned()
         }))
     );
@@ -898,8 +816,8 @@ fn sans_claude_le_shell_dit_claude_introuvable_et_porte_son_groupe() {
 
 #[test]
 fn le_shell_de_repli_qui_ne_part_pas_finit_le_terminal_avec_sa_raison() {
-    let claude = lancement("/bin/sh", &["-c", "echo claude"]);
-    let (terminal, sortie) = ouvrir(&claude, Some(lancement("/nulle-part/fish", &[])));
+    let agy = lancement("/bin/sh", &["-c", "echo agy"]);
+    let (terminal, sortie) = ouvrir(&agy, Some(lancement("/nulle-part/fish", &[])));
     jusqu_a_la_fin(&sortie, Duration::from_secs(5)).expect("aucune fin");
     match terminal.vie() {
         Vie::Fini(Some(Raison::LancementEnEchec { programme, erreur })) => {
@@ -981,7 +899,7 @@ fn un_rattachement_apres_la_fin_recoit_le_lot_vide() {
 
 #[test]
 fn le_rattachement_fait_redessiner_le_programme() {
-    // Comme claude (Node), ne redessine que si la taille lue a vraiment changé.
+    // Comme un TUI plein écran, ne redessine que si la taille lue a vraiment changé.
     let script = r#"d=; while :; do s=$(stty size); [ "$s" != "$d" ] && echo "taille $s" && d=$s; sleep 0.01; done"#;
     let (terminal, ancienne) = ouvrir(&lancement("/bin/sh", &["-c", script]), None);
     attendre(&ancienne, "taille 24 80");

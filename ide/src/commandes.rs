@@ -114,7 +114,6 @@ pub fn photographier(
                 lancement: file.erreur(&nom).map(str::to_owned),
                 cotes: filiere.and_then(|_| cotes::lire(racine, &nom)),
                 terminal: affichage::terminal(
-                    &nom,
                     terminaux.vies.get(&nom),
                     terminaux.indisponible.as_ref(),
                     disparue,
@@ -150,6 +149,8 @@ pub struct Reglage {
     pub chercher_bambu: Box<dyn FnOnce() -> Option<Lanceur> + Send>,
     /// Shell de l'utilisateur : interrogé pour son `PATH`, lancé dans les terminaux.
     pub shell: PathBuf,
+    /// Registre des conversations `agy` par pièce, dans le dossier de configuration ; `None` sans.
+    pub sessions: Option<PathBuf>,
     /// Fichier du verrou des terminaux, dans le dossier de configuration ; `None` sans ce dossier.
     pub verrou: Option<PathBuf>,
     /// Sort de l'appli, une fois ses terminaux et ses runs arrêtés.
@@ -235,11 +236,12 @@ fn sortir<R: Runtime>(app: &AppHandle<R>) {
     (app.state::<Fermeture>().quitter)();
 }
 
-/// Le shell de l'utilisateur et son `PATH`, capté par un fil au démarrage, recapté à l'ouverture
-/// suivante s'il a échoué ; le verrou tenu pendant la capture la fait attendre.
+/// Le shell de l'utilisateur, son `PATH` capté au démarrage (recapté s'il a échoué), et le
+/// registre des sessions `agy` ; le verrou sur `path` fait attendre la capture en cours.
 pub struct ShellDeLUtilisateur {
     programme: PathBuf,
     path: Mutex<Option<OsString>>,
+    sessions: Option<PathBuf>,
 }
 
 impl ShellDeLUtilisateur {
@@ -501,7 +503,7 @@ fn refus_du_terminal(erreur: std::io::Error) -> ErreurDeCommande {
 }
 
 /// Ouvre le terminal de la pièce de l'inventaire à la taille de sa zone, ou rattache à ce `canal`
-/// celui qui vit. Rust choisit le programme : `claude`, puis le shell. `rattacher` : ne lance
+/// celui qui vit. Rust choisit le programme : `agy`, puis le shell. `rattacher` : ne lance
 /// rien ; sans terminal vivant, le canal reçoit le lot vide de fin.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -588,11 +590,13 @@ fn changement<R: Runtime>(app: &AppHandle<R>) -> terminal::Changement {
     Box::new(move || rafraichir(&app))
 }
 
-/// Programmes du terminal de la pièce : `claude` puis le shell, ou le shell seul ; attend le
+/// Programmes du terminal de la pièce : `agy` puis le shell, ou le shell seul ; attend le
 /// `PATH` du shell, jusqu'à 5 s.
 fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programmes {
     let path = shell.path();
-    let environnement = terminal::environnement(std::env::vars_os(), path.as_deref(), nom);
+    let sessions = shell.sessions.as_deref();
+    let environnement =
+        terminal::environnement(std::env::vars_os(), path.as_deref(), nom, sessions);
     let lancement = |programme, arguments| Lancement {
         programme,
         arguments,
@@ -600,16 +604,17 @@ fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programm
         environnement: environnement.clone(),
     };
     let nom_du_shell = terminal::nom_de(&shell.programme);
-    let claude = match &path {
+    let agy = match &path {
         None => Err(Raison::PathNonLu {
             shell: nom_du_shell,
         }),
-        Some(path) => ide::trouver(Some(path), "claude").ok_or(Raison::ClaudeIntrouvable {
+        Some(path) => ide::trouver(Some(path), "agy").ok_or(Raison::AgyIntrouvable {
             shell: nom_du_shell,
         }),
     };
+    let session = sessions.and_then(|fichier| terminal::session_de(fichier, nom));
     Programmes {
-        claude: claude.map(|claude| lancement(claude, terminal::arguments_de_claude(nom))),
+        agy: agy.map(|agy| lancement(agy, terminal::arguments_d_agy(session.as_deref()))),
         shell: lancement(shell.programme.clone(), vec!["-i".into()]),
     }
 }
@@ -705,6 +710,7 @@ pub fn preparer<R: Runtime>(
     app.manage(ShellDeLUtilisateur {
         programme: reglage.shell,
         path: Mutex::new(None),
+        sessions: reglage.sessions,
     });
     let pour_capter = app.clone();
     std::thread::Builder::new()
@@ -906,9 +912,9 @@ mod tests {
         fs::set_permissions(chemin, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// Faux shell : rend entre marques un `PATH` qui mène au faux `claude`, sinon renvoie ses
-    /// frappes. Faux `claude` : note son PID dans `lances`, annonce ses arguments, exécute `corps`.
-    fn faux_programmes(racine: &Path, claude: &str) {
+    /// Faux shell : rend entre marques un `PATH` qui mène au faux `agy`, sinon renvoie ses
+    /// frappes. Faux `agy` : note son PID dans `lances`, annonce ses arguments, exécute `corps`.
+    fn faux_programmes(racine: &Path, agy: &str) {
         let marque = "--irwr-path--";
         script(
             &racine.join("faux-shell"),
@@ -918,16 +924,16 @@ mod tests {
             ),
         );
         script(
-            &racine.join("bin/claude"),
+            &racine.join("bin/agy"),
             &format!(
-                "echo $$ >> '{}'\necho \"claude $$ $*\"\n{claude}",
+                "echo $$ >> '{}'\necho \"agy $$ $*\"\n{agy}",
                 racine.join("lances").display()
             ),
         );
     }
 
     /// Réglage des tests : un `generer` introuvable, aucun journal, les préférences dans le dépôt
-    /// jetable, les faux shell et `claude` ; rien d'autre ne se lance vraiment.
+    /// jetable, les faux shell et `agy` ; rien d'autre ne se lance vraiment.
     fn reglage(racine: &Path) -> Reglage {
         faux_programmes(racine, "exec cat");
         Reglage {
@@ -939,6 +945,7 @@ mod tests {
             preferences: Some(racine.join("config/preferences.json")),
             chercher_bambu: Box::new(|| None),
             shell: racine.join("faux-shell"),
+            sessions: Some(racine.join("config/sessions.json")),
             verrou: Some(racine.join("verrou/terminaux.lock")),
             quitter: Box::new(|| {}),
         }
@@ -1725,28 +1732,31 @@ mod tests {
     }
 
     #[test]
-    fn le_terminal_lance_claude_sur_la_session_de_la_piece_et_rattache_sans_second_enfant() {
+    fn le_terminal_lance_agy_sur_la_session_de_la_piece_et_rattache_sans_second_enfant() {
         let racine = depot("terminal-ouvrir");
+        fs::create_dir_all(racine.join("config")).unwrap();
+        fs::write(
+            racine.join("config/sessions.json"),
+            r#"{"exemple": "11111111-2222-4333-8444-555555555555"}"#,
+        )
+        .unwrap();
         let app = tauri::test::mock_app();
         preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        let lu = lire_jusqu_a(&sortie, "claude ");
+        let lu = lire_jusqu_a(&sortie, "agy ");
         assert!(
-            lu.contains(&format!(
-                "--session-id {}",
-                terminal::uuid_de_session("exemple")
-            )),
+            lu.contains("--conversation 11111111-2222-4333-8444-555555555555"),
             "{lu}"
         );
         assert_eq!(
             zone(app.handle(), "exemple").etat,
-            affichage::EtatDuTerminal::Claude
+            affichage::EtatDuTerminal::Agy
         );
         assert!(zone(app.handle(), "exemple").pastille);
         assert!(!zone(app.handle(), "neuve").pastille);
 
-        // Page remplacée : la réouverture rattache le même claude au nouveau canal.
+        // Page remplacée : la réouverture rattache le même agy au nouveau canal.
         let (rouvert, nouvelle) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         rouvert.unwrap();
         ecrire(app.handle(), "exemple", "bonjour\n").unwrap();
@@ -1776,9 +1786,9 @@ mod tests {
         });
         a.unwrap();
         b.unwrap();
-        attendre_que(|| lances(&racine) >= 2, "claude de neuve");
+        attendre_que(|| lances(&racine) >= 2, "agy de neuve");
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(lances(&racine), 2, "deux claude pour neuve");
+        assert_eq!(lances(&racine), 2, "deux agy pour neuve");
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
     }
@@ -1795,7 +1805,7 @@ mod tests {
         let (rattache, sortie) = demander_terminal(app.handle(), "exemple", (80, 24), true);
         rattache.unwrap();
         fin(&sortie);
-        assert_eq!(lances(&racine), 0, "un rattachement a lancé claude");
+        assert_eq!(lances(&racine), 0, "un rattachement a lancé agy");
         assert_eq!(
             zone(app.handle(), "exemple").etat,
             affichage::EtatDuTerminal::Aucun
@@ -1804,7 +1814,7 @@ mod tests {
         // Vivant : rattaché au nouveau canal, sans second enfant.
         let (ouvert, premiere) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        lire_jusqu_a(&premiere, "claude ");
+        lire_jusqu_a(&premiere, "agy ");
         let (rattache, seconde) = demander_terminal(app.handle(), "exemple", (80, 24), true);
         rattache.unwrap();
         ecrire(app.handle(), "exemple", "bonjour\n").unwrap();
@@ -1821,7 +1831,7 @@ mod tests {
         rattache.unwrap();
         fin(&apres);
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(lances(&racine), 1, "un rattachement a relancé claude");
+        assert_eq!(lances(&racine), 1, "un rattachement a relancé agy");
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
     }
@@ -1860,11 +1870,11 @@ mod tests {
             refus(ouvrir_terminal(app.handle(), "exemple", (80, 0)).0),
             "terminal : taille nulle"
         );
-        assert_eq!(lances(&racine), 0, "un claude lancé pour un refus");
+        assert_eq!(lances(&racine), 0, "un agy lancé pour un refus");
 
         let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        lire_jusqu_a(&sortie, "claude ");
+        lire_jusqu_a(&sortie, "agy ");
         assert_eq!(refus(taille("exemple", 0, 24)), "terminal : taille nulle");
         taille("exemple", 100, 30).unwrap();
         lu("exemple").unwrap();
@@ -1932,7 +1942,7 @@ mod tests {
         preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let (ouvert, sortie) = ouvrir_terminal(app.handle(), "neuve", (80, 24));
         ouvert.unwrap();
-        lire_jusqu_a(&sortie, "claude ");
+        lire_jusqu_a(&sortie, "agy ");
         fs::remove_dir_all(racine.join("pieces/neuve")).unwrap();
         rafraichir(app.handle());
         let lignes = atelier(app.state()).pieces;
@@ -1947,7 +1957,7 @@ mod tests {
         assert_eq!(ligne["export"], serde_json::Value::Null);
         assert_eq!(
             ligne["terminal"],
-            serde_json::json!({"etat": "claude", "message": "pièce disparue", "pastille": true})
+            serde_json::json!({"etat": "agy", "message": "pièce disparue", "pastille": true})
         );
         assert_eq!(ligne["affichage"]["generer"], false);
         // Arrêter se sert, comme sur une pièce de l'inventaire.
@@ -1986,7 +1996,7 @@ mod tests {
     }
 
     /// Une appli au terminal `exemple` ouvert et au run de `neuve` lancé, sur un faux `generer` qui
-    /// dort ; rend les PID de claude et du run, et la réception des sorties de l'appli.
+    /// dort ; rend les PID d'agy et du run, et la réception des sorties de l'appli.
     fn appli_au_travail(
         racine: &Path,
     ) -> (
@@ -2018,7 +2028,7 @@ mod tests {
         preparer(app.handle(), racine, reglage).unwrap();
         let (ouvert, lu) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        let claude = lire_jusqu_a(&lu, "claude ")
+        let agy = lire_jusqu_a(&lu, "agy ")
             .split_whitespace()
             .nth(1)
             .unwrap()
@@ -2031,7 +2041,7 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        (app, claude, run, sorties)
+        (app, agy, run, sorties)
     }
 
     /// Les demandes de bandeau poussées à l'écran.
@@ -2074,7 +2084,7 @@ mod tests {
     #[test]
     fn un_ecran_muet_laisse_fermer_d_office_apres_le_delai() {
         let racine = depot("fermeture-muette");
-        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        let (app, agy, run, sorties) = appli_au_travail(&racine);
         let demandes = bandeaux(app.handle());
         let debut = Instant::now();
         retenir_la_fermeture(app.handle());
@@ -2089,10 +2099,7 @@ mod tests {
             .recv_timeout(ACCUSE * 3)
             .expect("aucune fermeture d'office");
         assert!(sortie - debut >= ACCUSE, "fermée avant le délai");
-        assert!(
-            mort(claude),
-            "claude {claude} survit à la fermeture d'office"
-        );
+        assert!(mort(agy), "agy {agy} survit à la fermeture d'office");
         assert!(mort(run), "le run {run} survit à la fermeture d'office");
         assert!(!verrouiller(&app.state::<Mutex<Runs>>()).actif());
         fs::remove_dir_all(racine).unwrap();
@@ -2101,7 +2108,7 @@ mod tests {
     #[test]
     fn un_bandeau_accuse_attend_la_reponse_meme_a_la_seconde_demande() {
         let racine = depot("fermeture-accusee");
-        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        let (app, agy, run, sorties) = appli_au_travail(&racine);
         let demandes = bandeaux(app.handle());
         for attendue in [1, 2] {
             retenir_la_fermeture(app.handle());
@@ -2118,7 +2125,7 @@ mod tests {
                 .is_err(),
             "fermée malgré l'accusé"
         );
-        assert!(!mort(claude) && !mort(run));
+        assert!(!mort(agy) && !mort(run));
         // Après Annuler, une nouvelle demande a son propre délai.
         retenir_la_fermeture(app.handle());
         assert_eq!(
@@ -2137,10 +2144,10 @@ mod tests {
     #[test]
     fn quitter_arrete_terminaux_et_runs_puis_sort() {
         let racine = depot("quitter");
-        let (app, claude, run, sorties) = appli_au_travail(&racine);
+        let (app, agy, run, sorties) = appli_au_travail(&racine);
         tauri::async_runtime::block_on(quitter(app.handle().clone()));
         sorties.try_recv().expect("l'appli ne sort pas");
-        assert!(mort(claude), "claude {claude} survit à Quitter");
+        assert!(mort(agy), "agy {agy} survit à Quitter");
         assert!(mort(run), "le run {run} survit à Quitter");
         assert!(!verrouiller(&app.state::<Mutex<Runs>>()).actif());
         fs::remove_dir_all(racine).unwrap();
@@ -2153,7 +2160,7 @@ mod tests {
         preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        let lu = lire_jusqu_a(&sortie, "claude ");
+        let lu = lire_jusqu_a(&sortie, "agy ");
         let pid: i32 = lu.split_whitespace().nth(1).unwrap().parse().unwrap();
         let debut = Instant::now();
         fermer(app.handle());
@@ -2164,7 +2171,7 @@ mod tests {
         assert!(verrouiller(&app.state::<Mutex<Terminaux>>()).tous_finis());
         assert!(
             !Path::new(&format!("/proc/{pid}")).exists(),
-            "claude {pid} survit à la fermeture"
+            "agy {pid} survit à la fermeture"
         );
         // Après la fermeture, plus aucun terminal ne s'ouvre.
         let (rouvert, _) = ouvrir_terminal(app.handle(), "neuve", (80, 24));
@@ -2180,9 +2187,9 @@ mod tests {
         preparer(app.handle(), &racine, reglage(&racine)).unwrap();
         let (ouvert, sortie) = ouvrir_terminal(app.handle(), "exemple", (80, 24));
         ouvert.unwrap();
-        lire_jusqu_a(&sortie, "claude ");
+        lire_jusqu_a(&sortie, "agy ");
         let chef = verrouiller(&app.state::<Mutex<Terminaux>>()).groupes()[0];
-        // Un état « en cours » qui porte le groupe de claude, verrou tenu.
+        // Un état « en cours » qui porte le groupe d'agy, verrou tenu.
         let mut etat: serde_json::Value =
             serde_json::from_slice(&fs::read(fixtures().join("en_cours.json")).unwrap()).unwrap();
         etat["groupe"] = chef.into();
@@ -2196,10 +2203,7 @@ mod tests {
                 i64::from(chef)
             )))
         );
-        assert!(
-            Path::new(&format!("/proc/{chef}")).exists(),
-            "claude signalé"
-        );
+        assert!(Path::new(&format!("/proc/{chef}")).exists(), "agy signalé");
         drop(verrou);
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
@@ -2210,7 +2214,7 @@ mod tests {
         let racine = depot("terminal-transitions");
         let app = tauri::test::mock_app();
         let reglage = reglage(&racine);
-        // claude sort tout de suite, le shell aussi : deux transitions par ouverture.
+        // agy sort tout de suite, le shell aussi : deux transitions par ouverture.
         faux_programmes(&racine, "exit 0");
         script(
             &racine.join("faux-shell"),
@@ -2248,7 +2252,7 @@ mod tests {
     }
 
     #[test]
-    fn quitter_pendant_la_capture_du_path_ne_lance_pas_claude() {
+    fn quitter_pendant_la_capture_du_path_ne_lance_pas_agy() {
         let racine = depot("terminal-quitter-en-vol");
         let app = tauri::test::mock_app();
         let reglage = reglage(&racine);
@@ -2274,11 +2278,11 @@ mod tests {
     }
 
     #[test]
-    fn la_capture_du_path_ratee_se_retente_et_rend_claude_introuvable() {
+    fn la_capture_du_path_ratee_se_retente_et_rend_agy_introuvable() {
         let racine = depot("terminal-capture");
         faux_programmes(&racine, "exec cat");
         let essai = racine.join("essai");
-        // Muet la première fois (aucune marque), puis le PATH du faux claude.
+        // Muet la première fois (aucune marque), puis le PATH du faux agy.
         script(
             &racine.join("shell-muet"),
             &format!(
@@ -2287,31 +2291,37 @@ mod tests {
                 e = essai.display()
             ),
         );
+        let sessions = racine.join("config/sessions.json");
         let shell = ShellDeLUtilisateur {
             programme: racine.join("shell-muet"),
             path: Mutex::new(None),
+            sessions: Some(sessions.clone()),
         };
         let sans = programmes(&racine, "exemple", &shell);
         assert_eq!(
-            sans.claude,
+            sans.agy,
             Err(Raison::PathNonLu {
                 shell: "shell-muet".to_owned()
             }),
-            "claude trouvé sans PATH capté"
+            "agy trouvé sans PATH capté"
         );
         assert_eq!(sans.shell.programme, racine.join("shell-muet"));
         let avec = programmes(&racine, "exemple", &shell);
-        let claude = avec.claude.expect("PATH non recapté");
+        let agy = avec.agy.expect("PATH non recapté");
         assert_eq!(
-            claude.programme,
-            racine.canonicalize().unwrap().join("bin/claude")
+            agy.programme,
+            racine.canonicalize().unwrap().join("bin/agy")
         );
-        assert_eq!(claude.dossier, racine);
+        assert_eq!(agy.dossier, racine);
         assert!(
-            claude
-                .environnement
+            agy.environnement
                 .iter()
                 .any(|(k, v)| k == "IRWR_PIECE" && v == "exemple")
+        );
+        assert!(
+            agy.environnement
+                .iter()
+                .any(|(k, v)| k == "IRWR_SESSIONS" && v == sessions.as_os_str())
         );
         fs::remove_dir_all(racine).unwrap();
     }

@@ -2,8 +2,8 @@
 
 Une fenêtre pour travailler une pièce sans quitter des yeux ses vues : la liste des pièces,
 la vue 3D du STL et les vues PNG rechargées à chaque run, l'état du rendu, les cotes
-littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec Claude
-a lieu dans le terminal de la pièce, sous ses vues : un `claude` par pièce, sur la session de
+littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec l'agent
+a lieu dans le terminal de la pièce, sous ses vues : un `agy` par pièce, sur la conversation de
 la pièce. Règles de code : `ide/AGENTS.md` ; contrat avec
 `generer` : `.agents/rules/contrat.md`.
 
@@ -15,16 +15,16 @@ retenue). Plan et décisions des revues du 2026-12-08 :
 
 | Jalon | Contenu |
 | --- | --- |
-| 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Claude dans une Konsole à part, rangée sous la fenêtre par une règle de fenêtre KWin (facultative depuis le jalon 2). |
-| 2 | Terminal intégré, un par pièce : xterm.js et un pseudo-terminal tenu par le cœur (`libc`), `claude` lancé sur la session de la pièce, puis le shell ; ouverture à la demande, pastille ● dans la liste, hauteur et repli communs notés dans les préférences, fermeture confirmée du terminal et de la fenêtre, F6. Voir « Terminal de la pièce » ; plan : `docs/designs/terminal-par-piece.md` ; essai : « Essai du terminal intégré ». |
+| 1 | Onglet Établi : pièces et filière, vue 3D du STL (three.js), vues PNG, état du rendu, cotes littérales, Générer et Arrêter, régénération à l'enregistrement, bouton Bambu Studio, clavier, dernière pièce rouverte. Agent dans une Konsole à part, rangée sous la fenêtre par une règle de fenêtre KWin (facultative depuis le jalon 2). |
+| 2 | Terminal intégré, un par pièce : xterm.js et un pseudo-terminal tenu par le cœur (`libc`), `agy` lancé sur la conversation de la pièce, puis le shell ; ouverture à la demande, pastille ● dans la liste, hauteur et repli communs notés dans les préférences, fermeture confirmée du terminal et de la fenêtre, F6. Voir « Terminal de la pièce » ; plan : `docs/designs/terminal-par-piece.md` ; essai : « Essai du terminal intégré ». |
 | ensuite | Clic 3D vers le prompt du terminal (`TODOS.md`). Onglets Fiche (cotes du `NOTES.md` reliées aux constantes) et Tirages (saisie d'un tirage, lecture de l'éprouvette de jeux). Pas encore spécifiés. |
 
 ## Flux
 
 ```
-  pieces/<nom>/piece.py|scene.py      modules de pieces/ et commun/ importés
+    pieces/<nom>/piece.py|scene.py      modules de pieces/ et commun/ importés
           │                                   │
- claude (terminal) ─► uv run generer <nom> ◄──┴── appli (runs)
+   agy (terminal) ─► uv run generer <nom> ◄──┴── appli (runs)
                           │
           verrou out/<nom>.lock ─ un second run attend
           out/<nom>.json « en cours », avec l'empreinte de la source seule
@@ -42,14 +42,14 @@ retenue). Plan et décisions des revues du 2026-12-08 :
 Terminal d'une pièce (`terminal`, `ui/terminal.js`) :
 
 ```
-  frappe ─► xterm.js ─► terminal_ecrire ─► fil écrivain ─► maître du PTY ─► claude, puis shell
-  claude ─► PTY ─► fil lecteur (lots de 16 ms) ─► Channel du terminal ─► xterm.write
+  frappe ─► xterm.js ─► terminal_ecrire ─► fil écrivain ─► maître du PTY ─► agy, puis shell
+  agy ─► PTY ─► fil lecteur (lots de 16 ms) ─► Channel du terminal ─► xterm.write
           ─► terminal_lu (acquitté) ; plus de 1 Mio non acquitté : lecture en pause
   zone ajustée ─► terminal_taille ─► PTY (SIGWINCH)
-  vie du terminal (ouverture, claude ─► shell, fin) ─► affichage() : champ terminal par pièce
+  vie du terminal (ouverture, agy ─► shell, fin) ─► affichage() : champ terminal par pièce
 ```
 
-Les fichiers du dépôt restent la seule source de vérité : Claude et l'appli écrivent dans
+Les fichiers du dépôt restent la seule source de vérité : l'agent et l'appli écrivent dans
 la source de la pièce, `generer` seul écrit l'état, l'appli relit. L'écran ne choisit rien de
 ce que lance le terminal : il donne le nom, la taille, les frappes et les octets affichés.
 
@@ -65,7 +65,7 @@ ce que lance le terminal : il donne le nom, la taille, les frappes et les octets
 | `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
 | `preferences` | dernière pièce affichée, dépli « +6 vues », hauteur (`hauteur_terminal`, en lignes) et repli (`terminal_replie`) du terminal communs à toutes les pièces, dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
 | `bambu` | Bambu Studio trouvé au démarrage, et l'export à lui ouvrir validé dans `out/<nom>/` |
-| `terminal` | le terminal d'une pièce : pseudo-terminal, `claude` sur la session de la pièce puis le shell, sortie par lots retenue sans acquittement, fermeture au groupe, verrou d'une seule fenêtre à terminaux, `PATH` du shell interactif |
+| `terminal` | le terminal d'une pièce : pseudo-terminal, `agy` sur la conversation de la pièce puis le shell, registre `sessions.json`, sortie par lots retenue sans acquittement, fermeture au groupe, verrou d'une seule fenêtre à terminaux, `PATH` du shell interactif |
 
 ## Écran
 
@@ -145,10 +145,10 @@ arrête aussi, sans confirmation.
   « interrompu » et sort en 130 s'il tenait déjà le verrou ; arrêté avant (démarrage, attente
   d'un autre run), il sort sans écrire d'état, et l'écran revient au dernier état sur disque.
   Le prochain enregistrement ou Générer relance.
-- **Run de terminal** (lancé hors de l'appli : par `claude` ou le shell du terminal d'une
+- **Run de terminal** (lancé hors de l'appli : par `agy` ou le shell du terminal d'une
   pièce, ou dans un autre terminal ; D21) : même bouton. L'appli lit `groupe` dans l'état
   « en cours » et ne le signale que si l'état est « en cours », le verrou tenu, et le groupe
-  supérieur à 1, différent du sien et d'aucun chef de terminal vivant de l'appli (`claude` ou
+  supérieur à 1, différent du sien et d'aucun chef de terminal vivant de l'appli (`agy` ou
   le shell d'une pièce), au premier signal comme au SIGKILL. L'état se relit après la sonde, la garde se
   relit avant le SIGKILL. Refus affichés : « aucun run en cours », « le run est déjà fini
   (verrou libre) », « groupe de processus <n> refusé ». Dans le terminal, `generer` écrit
@@ -158,8 +158,8 @@ arrête aussi, sans confirmation.
   puisque le retrait a réussi ; un second clic affiche le refus.
 - **Risque accepté** : ce groupe est celui de la commande du terminal. Un `generer` lancé
   sans contrôle de tâches (`sh init.sh`, `make`) partage le groupe de son lanceur, qui est
-  coupé avec lui. L'outil Bash de Claude Code lance chaque commande dans sa propre session :
-  Arrêter coupe cette commande, jamais `claude`, dont la garde refuse de toute façon le groupe.
+  coupé avec lui. L'outil `run_command` d'`agy` lance chaque commande dans sa propre session :
+  Arrêter coupe cette commande, jamais `agy`, dont la garde refuse de toute façon le groupe.
 
 ## Terminal de la pièce
 
@@ -174,18 +174,19 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   au lecteur d'écran) marque ceux qui vivent. Une instance xterm.js par terminal, cachée hors
   de sa pièce, reçoit sa sortie (historique de 5 000 lignes).
 - **Programmes**, choisis par Rust, dossier = racine du dépôt :
-  `claude --session-id <uuid> --name <nom> --append-system-prompt …`, l'UUID (v8) tiré du
-  SHA-256 du nom ; rouvrir la pièce reprend sa conversation tant que Claude Code la garde.
-  Session déjà prise : une seule relance, `claude --resume <uuid>`. Une session tenue par un
-  `claude` vivant ailleurs (onglet Konsole, même pièce dans un autre clone ou worktree : l'UUID
-  ne dépend que du nom) n'est pas distinguée d'une session dormante : la reprise s'y fait
-  quand même, et deux `claude` peuvent écrire la même session. `claude` sorti, le shell
+  `agy --conversation <id>` si une conversation est notée pour la pièce dans `sessions.json`
+  (`~/.config/fr.irwr.atelier/sessions.json`), sinon `agy` nu. Au premier message d'une
+  session neuve, le hook `SessionStart` (`.agents/hooks.json` →
+  `.agents/hooks/session_start.py`) y enregistre l'identifiant de conversation et injecte le
+  contexte de la pièce (`pieces/<nom>/`). Une conversation supprimée côté disque affiche un
+  avertissement d'`agy` puis ouvre simplement une session neuve. `agy` sorti, le shell
   de l'utilisateur (`$SHELL -i`, sinon celui de `passwd`) prend le même terminal ; sa sortie
   finit le terminal.
-- **Environnement** : celui de l'appli sans `CLAUDECODE` ni `CLAUDE_CODE_*`, avec
-  `TERM=xterm-256color`, `COLORTERM=truecolor`, `IRWR_PIECE=<nom>` et le `PATH` du shell
+- **Environnement** : celui de l'appli sans `ANTIGRAVITY_*`, avec
+  `TERM=xterm-256color`, `COLORTERM=truecolor`, `AGY_CLI_GRAPHICS=off`, `AGY_CLI_OSC94=off`,
+  `IRWR_PIECE=<nom>`, `IRWR_SESSIONS=<chemin>` et le `PATH` du shell
   interactif, capté une fois au démarrage (5 s au plus, sous `setsid`, entrée nulle, entre deux
-  marques) et recapté à l'ouverture suivante s'il a échoué. `claude` s'y cherche à chaque
+  marques) et recapté à l'ouverture suivante s'il a échoué. `agy` s'y cherche à chaque
   ouverture (`docs/postes.md`).
 - **États** : `affichage()` les donne par pièce (champ `terminal` : `etat`, `message`,
   `pastille`) ; les messages vont dans l'en-tête, jamais dans la sortie.
@@ -194,18 +195,17 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   | --- | --- | --- | --- |
   | aucun | « Ouvrir le terminal de <nom> » | — | — |
   | ouverture (capture du `PATH`) | le même bouton, grisé, « ouverture… » | — | — |
-  | claude | xterm | claude | ● |
-  | shell (claude sorti) | xterm, sortie de claude gardée au-dessus | shell | ● |
-  | claude introuvable | xterm (shell) | shell · claude introuvable via <shell> : voir docs/postes.md | ● |
-  | PATH du shell non lu (5 s dépassées, sortie sans marques, shell non lancé) | xterm (shell) | shell · claude introuvable : PATH de <shell> non lu : voir docs/postes.md | ● |
-  | claude (ou sa reprise) qui ne démarre pas | xterm (shell) | shell · claude non lancé : <erreur> | ● |
-  | session introuvable | xterm (shell) | shell · session Claude de <nom> introuvable : claude --resume <nom> pour choisir | ● |
+  | agy | xterm | agy | ● |
+  | shell (agy sorti) | xterm, sortie d'agy gardée au-dessus | shell | ● |
+  | agy introuvable | xterm (shell) | shell · agy introuvable via <shell> : voir docs/postes.md | ● |
+  | PATH du shell non lu (5 s dépassées, sortie sans marques, shell non lancé) | xterm (shell) | shell · agy introuvable : PATH de <shell> non lu : voir docs/postes.md | ● |
+  | agy qui ne démarre pas | xterm (shell) | shell · agy non lancé : <erreur> | ● |
   | fini (shell sorti, programme non lancé) | dernière sortie en lecture seule, « Ouvrir le terminal de <nom> » (terminal neuf) et « Fermer » (retire la sortie, sans confirmation) | le message du cœur, s'il y en a un (« <programme> non lancé : <erreur> ») | — |
   | autre fenêtre | bouton grisé, focalisable, « terminaux ouverts dans une autre fenêtre » (ou « verrou des terminaux impossible : … ») | — | — |
   | pièce disparue | xterm gardé, ni Générer ni « Ouvrir » : seul « Fermer » l'arrête ; un run en cours garde Arrêter (`generer` faux dans `affichage`) | … · pièce disparue | ligne « pièce disparue », après l'inventaire, et ● |
 
 - **Fermer un terminal** : toujours confirmé dans l'en-tête, « Fermer le terminal de <nom> ?
-  claude s'arrête » (« le shell » s'il tourne seul), [Fermer] [Annuler] ; le focus va sur
+  agy s'arrête » (« le shell » s'il tourne seul), [Fermer] [Annuler] ; le focus va sur
   Annuler, Échap annule. `terminal_fermer` envoie au groupe du programme SIGHUP, SIGTERM
   0,5 s après, SIGKILL à 2 s ; le shell ne prend pas la suite.
 - **Hauteur et repli** : une hauteur en lignes (15 par défaut, 6 au moins) et un repli, communs
@@ -390,9 +390,9 @@ release, lancée depuis la racine du dépôt avec `SHELL=/bin/bash`, sans `CLAUD
 
 ## Poste
 
-cargo (via `rustup`), WebKitGTK 4.1 et `claude` sont facultatifs : `init.sh` les signale
+cargo (via `rustup`), WebKitGTK 4.1 et `agy` sont facultatifs : `init.sh` les signale
 sans échouer. `sh ide/ide.sh` construit l'appli, lance `cargo test` et l'ouvre ; `--test` vérifie
 sans l'ouvrir. `sh ide/ouvrir.sh` l'ouvre sans tests, après une recompilation en release si
 le code a changé ; une erreur de compilation s'affiche aussi en notification. `cargo test` lance un vrai `generer` : uv et l'environnement synchronisé sont
-requis. `claude` se cherche dans le `PATH` du shell interactif, et la règle de fenêtre KWin,
+requis. `agy` se cherche dans le `PATH` du shell interactif, et la règle de fenêtre KWin,
 facultative, range une Konsole sous l'appli : `docs/postes.md`.

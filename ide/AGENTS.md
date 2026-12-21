@@ -2,7 +2,7 @@
 
 Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, leurs vues et leur état,
 réécrit les cotes littérales, lance `uv run generer <nom>` et tient un terminal par pièce, où
-tourne `claude`. La géométrie reste en Python :
+tourne `agy`. La géométrie reste en Python :
 l'appli n'en calcule aucune. Architecture et jalons : `docs/ide.md`.
 
 Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par les tests.
@@ -12,7 +12,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 | Chemin | Rôle |
 | --- | --- |
 | `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, `trouver` (un programme dans un `PATH`), puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`, `bambu`, `terminal`) |
-| `src/terminal.rs` | terminal d'une pièce : pseudo-terminal, `claude` sur la session de la pièce puis le shell, fils lecteur, écrivain et de vie, fermeture au groupe, verrou d'instance, capture du `PATH` du shell |
+| `src/terminal.rs` | terminal d'une pièce : pseudo-terminal, `agy` sur la conversation de la pièce puis le shell, registre `sessions.json`, fils lecteur, écrivain et de vie, fermeture au groupe, verrou d'instance, capture du `PATH` du shell |
 | `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; retient la fermeture de la fenêtre (bandeau de l'écran), ferme sans bandeau sur un signal (SIGINT, SIGTERM, SIGHUP) ; arrête les terminaux et les runs à la sortie |
 | `src/commandes.rs` | commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`, `noter_preferences`, `ouvrir_bambu`, `tracer_ecran`, `terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`, `terminal_fermer`, `terminal_lu`, `quitter` et `fermeture_montree` ; événements `affichage` (cotes, export et terminal de chaque pièce compris) et `fermeture` ; portée du protocole asset, fils de surveillance et des runs, état `Mutex<Terminaux>` |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
@@ -56,7 +56,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`,
     `terminal_fermer`, `terminal_lu`) : l'écran ne donne que le nom, la taille, les frappes et
     les octets affichés ; Rust choisit programme, arguments, dossier et environnement (hérité,
-    sans `CLAUDECODE` ni `CLAUDE_CODE_*`). Ouvrir lance seulement pour une pièce de
+    sans `ANTIGRAVITY_*`, avec `AGY_CLI_GRAPHICS=off`, `AGY_CLI_OSC94=off`, `IRWR_PIECE` et
+    `IRWR_SESSIONS`). Ouvrir lance seulement pour une pièce de
     l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
     terminaux vivants, pièce disparue comprise, et `arreter` sur l'inventaire ou un terminal
     vivant ;
@@ -212,13 +213,16 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     suivi.
 - **Terminaux** (`terminal`, comportement : `docs/ide.md`, « Terminal de la pièce ») :
   - pseudo-terminal par `posix_openpt` avec `O_CLOEXEC`, esclave ouvert `O_CLOEXEC` et gardé
-    par l'appli pour lancer `claude` puis le shell : aucun run ni autre terminal n'hérite d'un
+    par l'appli pour lancer `agy` puis le shell : aucun run ni autre terminal n'hérite d'un
     bout ;
   - chaque programme est chef d'une session neuve (son groupe est son PID) ; sa fin se voit
     par `chef_sorti`, puis SIGKILL du groupe et récolte, comme les runs ; fermer envoie SIGHUP,
     SIGTERM 0,5 s après, SIGKILL à 2 s, depuis un fil ;
-  - `claude --session-id <uuid v8 du nom>` d'abord, `--resume` une seule fois si le début de
-    sa sortie (4 Kio) dit la session prise ; jamais `--resume` sur un UUID inconnu ;
+  - `agy --conversation <id>` si une conversation valide figure dans `sessions.json` du dossier
+    de configuration de l'appli, sinon `agy` nu ; le hook `SessionStart`
+    (`.agents/hooks.json` → `.agents/hooks/session_start.py`) y enregistre la conversation au
+    premier message et injecte le contexte `IRWR_PIECE` ; une conversation supprimée côté disque
+    ouvre simplement une session neuve ;
   - commandes `terminal_*` `async` : ni capture du `PATH` (5 s), ni frappe (fil écrivain par
     terminal, hors du verrou), ni escalade ne bloquent la fenêtre ;
   - sortie par lots de 16 ms dans le `Channel` du terminal ; lecture en pause au-delà de 1 Mio
@@ -259,6 +263,6 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   rendu réel sous WebKitGTK n'est prouvé que par la recette à la main.
 - Un passage dans l'écran (recette, capture) : Playwright ou Chrome, jamais le navigateur
   d'Orca. Recette de l'Établi sur `gachette`, `vase_torsade` et une pièce en ÉCHEC.
-- cargo, WebKitGTK et `claude` sont facultatifs : `init.sh` les signale sans échouer, et le
-  travail de pièce ne dépend pas de l'appli. Sans `claude` dans le `PATH` du shell interactif,
+- cargo, WebKitGTK et `agy` sont facultatifs : `init.sh` les signale sans échouer, et le
+  travail de pièce ne dépend pas de l'appli. Sans `agy` dans le `PATH` du shell interactif,
   le terminal ouvre le shell seul (`docs/postes.md`).

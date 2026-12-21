@@ -5,7 +5,7 @@ Les photos, croquis et captures qui servent à modéliser une pièce vivent dans
 
 ## Compresser avant de pousser
 
-Une photo de téléphone (≈ 8000 px, 4 à 7 Mo) est plus grande que ce que Claude lit : l'outil de
+Une photo de téléphone (≈ 8000 px, 4 à 7 Mo) est plus grande que ce que l'agent lit : l'outil de
 lecture la réduit de toute façon, et le dépôt grossit pour rien. Avant le commit, chaque image
 trop grosse se ramène à ce qui suffit au traitement :
 
@@ -24,7 +24,7 @@ Une image déjà plus petite que 3000 px n'est pas agrandie (`>`). La compressio
 l'original : la faire sur une copie si l'utilisateur veut garder la pleine résolution
 ailleurs. Noms de fichiers sans espace (`photos/`, pas `Photos-1-001 (1)/`).
 
-Pour une mesure plus fine que ce que donnent 3000 px, Claude recadre la zone utile dans
+Pour une mesure plus fine que ce que donnent 3000 px, l'agent recadre la zone utile dans
 l'original avant compression, le temps du relevé : le recadrage ne se versionne pas.
 
 ## Archiver une fois la pièce terminée

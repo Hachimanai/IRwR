@@ -12,7 +12,7 @@ import {
 } from "./terminal.js";
 import * as vue3d from "./vue3d.js";
 
-// Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans Claude.
+// Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans agy.
 const COPIE = "/nouvelle-piece";
 // Durée de « copié ✓ » sur le bouton, en ms.
 const DUREE_COPIE = 2000;

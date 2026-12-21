@@ -146,7 +146,7 @@ function ajuster(t, rangs, envoyer) {
 // Une instance vivante pour chaque terminal vivant : une page neuve rattache les siens.
 function rattacher() {
   for (const p of zone.pieces) {
-    if (!["claude", "shell"].includes(p.terminal.etat)) zone.eteints.delete(p.nom);
+    if (!["agy", "shell"].includes(p.terminal.etat)) zone.eteints.delete(p.nom);
     else if (!zone.instances.has(p.nom) && !zone.eteints.has(p.nom)) ouvrirTerminal(p.nom, false);
   }
   // Une sortie finie dont la pièce a quitté la liste n'a plus de place.
@@ -193,7 +193,7 @@ function disposer() {
   if (monte && !plie) ajuster(t, rangs, true);
 
   // Vivant pour le cœur sans instance ici (rattachement en échec) : seul « Fermer » l'arrête.
-  const orphelin = !t && ["claude", "shell"].includes(etat);
+  const orphelin = !t && ["agy", "shell"].includes(etat);
   const ouvrir = $("ouvrir-terminal");
   const montrerOuvrir = Boolean(p) && !p.disparue && !vivant && !confirme;
   ouvrir.hidden = !montrerOuvrir;
@@ -213,7 +213,7 @@ function disposer() {
   $("titre-terminal").classList.toggle("vide", !titre && !coeur && !alerte);
   $("nom-terminal").hidden = !titre;
   if (p) texte($("nom-terminal"), `terminal · ${p.nom}`);
-  texte($("programme"), vivant && ["claude", "shell"].includes(etat) ? ` ${etat}` : "");
+  texte($("programme"), vivant && ["agy", "shell"].includes(etat) ? ` ${etat}` : "");
   texte($("message-terminal"), coeur ? `${titre ? " · " : ""}${coeur}` : "");
   $("message-terminal").hidden = !coeur;
   // Échec local : symbole, mot et couleur d'échec.
@@ -241,7 +241,7 @@ function disposer() {
   $("confirmation").hidden = !confirme;
   for (const bouton of document.querySelectorAll(".confirmation-terminal")) bouton.hidden = !confirme;
   if (confirme) {
-    const qui = etat === "shell" ? "le shell" : "claude";
+    const qui = etat === "shell" ? "le shell" : "agy";
     texte($("texte-confirmation"), `Fermer le terminal de ${p.nom} ? ${qui} s'arrête`);
   }
   $("confirmation").title = confirme ? $("texte-confirmation").textContent : "";
@@ -321,7 +321,7 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
   const { nom } = t;
   // Un rattachement ne lance rien : le terminal a pu finir pendant le chargement.
   const p = zone.pieces.find((x) => x.nom === nom);
-  if (!demande && !["claude", "shell"].includes(p?.terminal.etat)) {
+  if (!demande && !["agy", "shell"].includes(p?.terminal.etat)) {
     abandonner(t, null);
     return;
   }
