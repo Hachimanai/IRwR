@@ -36,7 +36,7 @@ FICHIERS = ("piece.py", "scene.py")  # build123d, Blender
 # Dossiers du dépôt dont une pièce peut dépendre ; `atelier/` et `.venv/` restent hors du relevé.
 DOSSIERS_DEPENDANCES = ("pieces", "commun")
 
-# Forme de `out/<nom>.json` : la changer, c'est relever ce numéro (.claude/rules/contrat.md).
+# Forme de `out/<nom>.json` : la changer, c'est relever ce numéro (.agents/rules/contrat.md).
 VERSION_ETAT = 1
 EN_COURS, OK, INTERROMPU, ERREUR_USAGE = "en cours", "OK", "interrompu", "erreur d'usage"
 ETAT_FINAL = {ECHEC_PIECE: ECHEC, USAGE: ERREUR_USAGE, ANNULE: INTERROMPU}

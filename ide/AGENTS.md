@@ -40,7 +40,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 ## À retenir
 
 - **Principes de conception** (KISS, YAGNI, SOLID) : `docs/principes-code.md`.
-- **Contrat avec `generer`** : `.claude/rules/contrat.md`. `out/<nom>.json` se lit, ne s'écrit
+- **Contrat avec `generer`** : `.agents/rules/contrat.md`. `out/<nom>.json` se lit, ne s'écrit
   jamais ici. Une règle recopiée de Python se teste sur `tests/fixtures/contrat/`.
 - **Pas de Node** : ni `package.json` ni outil de construction. JS et CSS servis tels quels ;
   three.js et xterm.js copiés dans `ide/`, avec leur version et leur licence.

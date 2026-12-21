@@ -4,8 +4,8 @@ Une fenêtre pour travailler une pièce sans quitter des yeux ses vues : la list
 la vue 3D du STL et les vues PNG rechargées à chaque run, l'état du rendu, les cotes
 littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec Claude
 a lieu dans le terminal de la pièce, sous ses vues : un `claude` par pièce, sur la session de
-la pièce. Règles de code : `ide/CLAUDE.md` ; contrat avec
-`generer` : `.claude/rules/contrat.md`.
+la pièce. Règles de code : `ide/AGENTS.md` ; contrat avec
+`generer` : `.agents/rules/contrat.md`.
 
 Maquettes : https://claude.ai/artifact/GcRG6x8f4BZDfBCbUzFRfz (écran D : disposition
 retenue). Plan et décisions des revues du 2026-12-08 :

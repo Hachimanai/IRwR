@@ -1,16 +1,7 @@
 ---
-paths:
-  - "atelier/generer.py"
-  - "atelier/blender_scene.py"
-  - "atelier/controles.py"
-  - "atelier/dependances.py"
-  - "tests/test_generer.py"
-  - "tests/test_contrat.py"
-  - "tests/test_cotes.py"
-  - "tests/fixtures/contrat/**"
-  - "tests/ecran/**"
-  - "docs/generer.md"
-  - "ide/src/**/*.rs"
+trigger: glob
+description: "Contrat partagé entre generer (Python) et l'IDE (Rust) : noms de pièce, états, cotes littérales, verrou, log et schéma out/<nom>.json."
+globs: "atelier/generer.py, atelier/blender_scene.py, atelier/controles.py, atelier/dependances.py, tests/test_generer.py, tests/test_contrat.py, tests/test_cotes.py, tests/fixtures/contrat/**, tests/ecran/**, docs/generer.md, ide/src/**/*.rs"
 ---
 
 # Contrat entre `generer` et l'IDE

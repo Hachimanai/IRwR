@@ -63,7 +63,7 @@ filières sortent avant : code 2, aucun de ces fichiers.
 
 Les mêmes champs dans tous les états, `null` quand ils n'ont pas de valeur. Un exemple par état
 dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `version`
-(`.claude/rules/contrat.md`).
+(`.agents/rules/contrat.md`).
 
 | Champ | Contenu |
 | --- | --- |

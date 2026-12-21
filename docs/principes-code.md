@@ -1,7 +1,7 @@
 # Principes de conception du code
 
 Valent pour tout le code du dépôt (Python, Rust, JS) : `atelier/`, `commun/`, `tests/`, `ide/`.
-Les conventions propres à chaque partie restent dans `docs/regles-outil.md` et `ide/CLAUDE.md`.
+Les conventions propres à chaque partie restent dans `docs/regles-outil.md` et `ide/AGENTS.md`.
 
 ## L'ordre : KISS et YAGNI d'abord
 
@@ -83,7 +83,7 @@ est en jeu. Les exemples viennent du code existant.
   affiche ce que lui envoie le cœur Rust et ne recalcule pas les règles du contrat.
 
 Ces lignes Rust et JS sont des principes, pas une architecture : les décisions d'architecture
-de l'IDE sont dans `docs/ide.md` et `ide/CLAUDE.md`.
+de l'IDE sont dans `docs/ide.md` et `ide/AGENTS.md`.
 
 ## Pour une pièce
 

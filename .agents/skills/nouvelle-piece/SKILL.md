@@ -17,13 +17,13 @@ minute. Cette skill sert à savoir **ce qui manque avant de modéliser**, et à 
 **dès que ça manque en cours de route**, sans pour autant noyer l'utilisateur de questions sur
 ce qu'on peut décider seul.
 
-Les règles du dépôt sont dans `CLAUDE.md` et `docs/` : cette skill ne les répète pas, elle
+Les règles du dépôt sont dans `AGENTS.md` et `docs/` : cette skill ne les répète pas, elle
 s'appuie dessus. Avant de modéliser, lire `docs/contrat-piece.md` et `docs/conception.md`
 (orientation, surplombs, parois, jeux d'ajustement).
 
 ## 1. Lire les entrées
 
-**Images.** Une image collée se lit directement ; un chemin donné se lit avec Read. Pour
+**Images.** Une image collée se lit directement ; un chemin donné se lit avec `read_file`. Pour
 chacune, dire en deux ou trois lignes ce qu'on y voit : forme, nombre de trous, faces
 visibles, ce qui est caché. Cette reformulation fait remonter un malentendu avant qu'il coûte
 un tirage.
@@ -54,7 +54,7 @@ Classer chaque information manquante :
 
 - les cotes d'interface : tout ce qui touche une autre pièce (diamètre d'un tube, entraxe de
   fixation, épaisseur d'une planche, taille d'une vis) ;
-- la filière, si l'utilisateur ne l'a pas nommée (règle de `CLAUDE.md`), avec une
+- la filière, si l'utilisateur ne l'a pas nommée (règle de `AGENTS.md`), avec une
   recommandation ;
 - le matériau quand la pièce a un ajustement ou une contrainte (chaleur, extérieur, charge) ;
 - le sens de l'effort quand la pièce porte quelque chose : il fixe l'orientation d'impression ;
@@ -70,7 +70,7 @@ nombre de nervures. Une hypothèse se signale à l'utilisateur et se note dans `
 Toutes les questions bloquantes partent ensemble, dans un seul message, avant d'écrire du
 code. Les poser une à une fait perdre un aller-retour par question.
 
-- Choix discrets (filière, matériau, orientation) : `AskUserQuestion`, recommandation en
+- Choix discrets (filière, matériau, orientation) : `ask_question`, recommandation en
   première option.
 - Cotes : question ouverte, en disant **où** et **comment** mesurer (« l'entraxe des deux trous,
   centre à centre, au pied à coulisse »). Si une photo de plus aide, dire laquelle (vue de face,
@@ -82,8 +82,8 @@ code. Les poser une à une fait perdre un aller-retour par question.
   avec l'image sous les yeux et répond « 1 : 12,4 ; 2 : … » sans ambiguïté sur ce qu'est
   chaque cote. Le schéma se dessine en Python, matplotlib hors du projet
   (`uv run --no-project --with matplotlib python schema.py`), ou à partir des vues d'une
-  ébauche ; s'écrit dans le scratchpad (pas dans `pieces/`, il ne se versionne pas) et se
-  relit avec Read avant d'être montré, pour vérifier que les cotes tombent au bon endroit.
+  ébauche ; s'écrit dans le dossier scratch (pas dans `pieces/`, il ne se versionne pas) et se
+  relit avec `read_file` avant d'être montré, pour vérifier que les cotes tombent au bon endroit.
 - Proposer une valeur par défaut quand il y en a une sensée (« sinon je pars sur 3 mm »), pour
   que l'utilisateur puisse répondre « ok ».
 - Joindre les hypothèses secondaires déjà prises, en une liste courte : l'utilisateur les voit

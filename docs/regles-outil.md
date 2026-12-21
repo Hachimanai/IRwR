@@ -1,8 +1,8 @@
 # Améliorer l'outil
 
 Règles pour toucher à `atelier/`, `commun/`, `tests/` et `init.sh`, c'est-à-dire à ce qui
-contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `CLAUDE.md` et
-`docs/contrat-piece.md` ; pour l'IDE, `ide/CLAUDE.md`.
+contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `AGENTS.md` et
+`docs/contrat-piece.md` ; pour l'IDE, `ide/AGENTS.md`.
 
 ## Code
 
@@ -26,7 +26,7 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
 - Un comportement visible de `generer` qui change met à jour `docs/generer.md`, et le
   `README.md` s'il en montre un exemple.
 - Toucher à `generer` ou à `controles` peut toucher au contrat avec l'IDE :
-  `.claude/rules/contrat.md`.
+  `.agents/rules/contrat.md`.
 
 ## Pièges connus
 
@@ -54,7 +54,7 @@ contrôle, rend et exporte les pièces. Pour écrire une pièce, voir plutôt `C
   aux tests de `generer`, jamais `pieces/` ni `out/` du vrai dépôt.
 - Les tests qui lancent le vrai Blender sont sautés quand il manque : le dire, ne pas conclure
   sur une suite partielle.
-- `tests/ecran/` : banc d'écran de l'IDE (Playwright, voir `ide/CLAUDE.md`), sauté sans
+- `tests/ecran/` : banc d'écran de l'IDE (Playwright, voir `ide/AGENTS.md`), sauté sans
   navigateur qui démarre ; le dire de même.
 - Les noms des vues sont figés par les tests : renommer une vue est un changement voulu, qui
   met à jour les tests et `docs/generer.md`.

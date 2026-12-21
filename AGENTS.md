@@ -49,7 +49,7 @@ Lire le fichier qui correspond **avant** la tâche concernée :
 | `docs/images.md` | recevoir des photos pour une pièce : compresser avant de pousser, archiver une fois la pièce terminée |
 | `docs/regles-outil.md` | modifier `atelier/`, `commun/`, `tests/` ou `init.sh` (pas une pièce) |
 | `docs/principes-code.md` | écrire ou restructurer du code (Python, Rust, JS) : KISS et YAGNI d'abord, SOLID comme outils de pensée |
-| `docs/ide.md`, `ide/CLAUDE.md` | travailler sur l'IDE de l'atelier (`ide/`) |
+| `docs/ide.md`, `ide/AGENTS.md` | travailler sur l'IDE de l'atelier (`ide/`) |
 
 ## Vérifier avant de conclure
 
