@@ -1592,7 +1592,7 @@ mod tests {
     fn les_sorties_de_reference_de_ecrire_cote() {
         let source = SOURCE_DE_REFERENCE;
         let lue = ide::etat::empreinte(source.as_bytes());
-        // L'empreinte d'un fichier que Claude aurait réécrit depuis la lecture.
+        // L'empreinte d'un fichier que l'agent aurait réécrit depuis la lecture.
         let autre = "0".repeat(64);
         let cas = [
             ("ecrite", "PAS", 1, lue.as_str(), "15,5"),
