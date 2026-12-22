@@ -676,11 +676,15 @@ fn lancer(lancement: &Lancement, esclave: &OwnedFd) -> io::Result<Child> {
         .stdin(Stdio::from(esclave.try_clone()?))
         .stdout(Stdio::from(esclave.try_clone()?))
         .stderr(Stdio::from(esclave.try_clone()?));
-    // SAFETY : entre fork et exec, seuls setsid et ioctl, sûrs après un fork.
+    // SAFETY : entre fork et exec, seuls setsid, ioctl et signal (SIG_DFL) sont appelés.
     unsafe {
         commande.pre_exec(|| {
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) != 0 {
                 return Err(io::Error::last_os_error());
+            }
+            // Rétablit SIGHUP, SIGINT et SIGTERM au défaut pour le terminal.
+            for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+                libc::signal(signal, libc::SIG_DFL);
             }
             Ok(())
         });
