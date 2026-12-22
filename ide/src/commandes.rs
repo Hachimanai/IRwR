@@ -6,7 +6,7 @@ use ide::affichage::{self, Affichage, EtatAffiche, ZoneDuTerminal, affichage};
 use ide::bambu::{self, Lanceur, RefusBambu};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
-use ide::inventaire::{Filiere, inventaire, nom_valide};
+use ide::inventaire::{self, Filiere, FiliereCreation, inventaire, nom_valide};
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
@@ -65,6 +65,7 @@ pub struct PieceAffichee {
 /// `bambu` : Bambu Studio trouvé.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Atelier {
+    pub revision: u64,
     pub sortie: String,
     pub pieces: Vec<PieceAffichee>,
     pub ecartes: Vec<String>,
@@ -125,6 +126,7 @@ pub fn photographier(
         })
         .collect();
     Atelier {
+        revision: 0,
         sortie: sortie.to_string_lossy().into_owned(),
         pieces,
         ecartes: trouve.ecartes,
@@ -293,12 +295,16 @@ pub enum ErreurDeCommande {
     TerminalFerme,
     Terminal(String),
     Indisponible(Indisponible),
+    Creation(String),
 }
 
 impl fmt::Display for ErreurDeCommande {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ErreurDeCommande::NomInvalide(nom) => write!(f, "nom de pièce invalide : {nom:?}"),
+            ErreurDeCommande::NomInvalide(nom) => {
+                let apercu: String = nom.chars().take(inventaire::NOM_MAX).collect();
+                write!(f, "nom de pièce invalide : {apercu:?}")
+            }
             ErreurDeCommande::PieceInconnue(nom) => write!(f, "pièce inconnue : {nom}"),
             ErreurDeCommande::Arret(refus) => write!(f, "rien à arrêter : {refus}"),
             ErreurDeCommande::Cote(refus) => write!(f, "{refus}"),
@@ -309,6 +315,7 @@ impl fmt::Display for ErreurDeCommande {
             ErreurDeCommande::TerminalFerme => f.write_str("terminal fermé"),
             ErreurDeCommande::Terminal(raison) => write!(f, "terminal : {raison}"),
             ErreurDeCommande::Indisponible(raison) => write!(f, "{raison}"),
+            ErreurDeCommande::Creation(raison) => write!(f, "{raison}"),
         }
     }
 }
@@ -334,6 +341,37 @@ fn verifier(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
 #[tauri::command]
 pub fn atelier(ecran: State<'_, Mutex<Ecran>>) -> Atelier {
     verrouiller(&ecran).atelier.clone()
+}
+
+/// Crée une nouvelle pièce minimale sous `pieces/<nom>/`, enregistre ses empreintes pour éviter
+/// un run initial et renvoie l'atelier rafraîchi.
+#[tauri::command]
+pub fn creer_piece<R: Runtime>(
+    app: AppHandle<R>,
+    runs: State<'_, Mutex<Runs>>,
+    terminaux: State<'_, Mutex<Terminaux>>,
+    nom: String,
+    filiere: FiliereCreation,
+) -> Result<Atelier, ErreurDeCommande> {
+    if !nom_valide(&nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom));
+    }
+    let mut runs = verrouiller(&runs);
+    // Ordre des verrous : `Runs`, puis `Terminaux`.
+    {
+        let terminaux = verrouiller(&terminaux);
+        if terminaux.occupe(&nom) {
+            return Err(ErreurDeCommande::Creation(
+                "un terminal porte encore ce nom".to_owned(),
+            ));
+        }
+    }
+    let racine = runs.racine().to_path_buf();
+    inventaire::creer_piece(&racine, &nom, filiere)
+        .map_err(|erreur| ErreurDeCommande::Creation(erreur.to_string()))?;
+    runs.noter_creation(&nom);
+    drop(runs);
+    Ok(rafraichir(&app))
 }
 
 /// Générer : un run de la pièce, lancé par le fil des runs. Pendant un run de l'appli, rien de
@@ -378,7 +416,7 @@ pub fn arreter(
 }
 
 /// Écrit une cote littérale dans la source de la pièce, si le fichier est encore celui dont
-/// l'écran a reçu l'empreinte ; la seule commande qui écrit dans le dépôt.
+/// l'écran a reçu l'empreinte (`ecrire_cote` et `creer_piece` écrivent dans le dépôt).
 #[tauri::command]
 pub fn ecrire_cote(
     runs: State<'_, Mutex<Runs>>,
@@ -516,6 +554,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
     colonnes: u16,
     lignes: u16,
     rattacher: bool,
+    nouvelle: Option<bool>,
 ) -> Result<(), ErreurDeCommande> {
     let sortie = move || -> terminal::Sortie {
         let canal = canal.clone();
@@ -552,10 +591,11 @@ pub async fn terminal_ouvrir<R: Runtime>(
     verifier(&racine, &nom)?;
     verrouiller(&terminaux).ouvrir(&nom);
     rafraichir(&app);
+    let nouvelle = nouvelle.unwrap_or(false);
     let pour_lancer = (app.clone(), nom.clone());
     let lances = tauri::async_runtime::spawn_blocking(move || {
         let (app, nom) = pour_lancer;
-        programmes(&racine, &nom, &app.state::<ShellDeLUtilisateur>())
+        programmes(&racine, &nom, &app.state::<ShellDeLUtilisateur>(), nouvelle)
     })
     .await
     .map_err(std::io::Error::other);
@@ -587,12 +627,14 @@ pub async fn terminal_ouvrir<R: Runtime>(
 /// Relit l'atelier à chaque changement de vie d'un terminal.
 fn changement<R: Runtime>(app: &AppHandle<R>) -> terminal::Changement {
     let app = app.clone();
-    Box::new(move || rafraichir(&app))
+    Box::new(move || {
+        let _ = rafraichir(&app);
+    })
 }
 
 /// Programmes du terminal de la pièce : `agy` puis le shell, ou le shell seul ; attend le
 /// `PATH` du shell, jusqu'à 5 s.
-fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programmes {
+fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur, nouvelle: bool) -> Programmes {
     let path = shell.path();
     let sessions = shell.sessions.as_deref();
     let environnement =
@@ -614,7 +656,7 @@ fn programmes(racine: &Path, nom: &str, shell: &ShellDeLUtilisateur) -> Programm
     };
     let session = sessions.and_then(|fichier| terminal::session_de(fichier, nom));
     Programmes {
-        agy: agy.map(|agy| lancement(agy, terminal::arguments_d_agy(session.as_deref()))),
+        agy: agy.map(|agy| lancement(agy, terminal::arguments_d_agy(session.as_deref(), nouvelle))),
         shell: lancement(shell.programme.clone(), vec!["-i".into()]),
     }
 }
@@ -863,20 +905,23 @@ fn veiller<R: Runtime>(
 
 /// Relit l'atelier et pousse l'événement s'il a changé, sous le verrou `Ecran` de la lecture de
 /// la file à l'envoi : aucun atelier ancien ne suit un plus récent.
-pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) {
+pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) -> Atelier {
     let etat = app.state::<Mutex<Ecran>>();
     let mut ecran = verrouiller(&etat);
     // Ordre des verrous : `Ecran`, puis `Runs`, puis `Terminaux`.
     let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let terminaux = verrouiller(&app.state::<Mutex<Terminaux>>()).etat();
-    let nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some(), &terminaux);
+    let mut nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some(), &terminaux);
+    nouveau.revision = ecran.atelier.revision;
     if nouveau == ecran.atelier {
-        return;
+        return ecran.atelier.clone();
     }
+    nouveau.revision += 1;
     ecran.atelier = nouveau.clone();
-    if let Err(erreur) = app.emit(EVENEMENT, nouveau) {
+    if let Err(erreur) = app.emit(EVENEMENT, nouveau.clone()) {
         eprintln!("ide : événement {EVENEMENT} non envoyé : {erreur}");
     }
+    nouveau
 }
 
 #[cfg(test)]
@@ -1676,6 +1721,7 @@ mod tests {
             taille.0,
             taille.1,
             rattacher,
+            None,
         ));
         (ouvert, reception)
     }
@@ -2297,7 +2343,7 @@ mod tests {
             path: Mutex::new(None),
             sessions: Some(sessions.clone()),
         };
-        let sans = programmes(&racine, "exemple", &shell);
+        let sans = programmes(&racine, "exemple", &shell, false);
         assert_eq!(
             sans.agy,
             Err(Raison::PathNonLu {
@@ -2306,7 +2352,7 @@ mod tests {
             "agy trouvé sans PATH capté"
         );
         assert_eq!(sans.shell.programme, racine.join("shell-muet"));
-        let avec = programmes(&racine, "exemple", &shell);
+        let avec = programmes(&racine, "exemple", &shell, false);
         let agy = avec.agy.expect("PATH non recapté");
         assert_eq!(
             agy.programme,
@@ -2323,6 +2369,173 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "IRWR_SESSIONS" && v == sessions.as_os_str())
         );
+        let neuve = programmes(&racine, "exemple", &shell, true);
+        assert_eq!(
+            neuve.agy.unwrap().arguments,
+            vec![
+                OsString::from("--no-server"),
+                OsString::from("-i"),
+                OsString::from("/nouvelle-piece")
+            ]
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn creer_piece_cree_sans_run_incremente_revision_et_refuse_les_collisions() {
+        let racine = depot("creer-piece-cmd");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+
+        let avant = atelier(app.handle().state());
+        assert_eq!(avant.revision, 0);
+
+        let cree = creer_piece(
+            app.handle().clone(),
+            app.handle().state(),
+            app.handle().state(),
+            "support_x".to_owned(),
+            FiliereCreation::Build123d,
+        )
+        .unwrap();
+        assert_eq!(cree.revision, 1);
+        assert!(cree.pieces.iter().any(|p| p.nom == "support_x"));
+        assert!(
+            verrouiller(&app.handle().state::<Mutex<Runs>>())
+                .sources_changees(Instant::now())
+                .is_empty()
+        );
+        // Sans changement, rafraichir ne fait pas avancer la révision.
+        assert_eq!(rafraichir(app.handle()).revision, 1);
+
+        // Collision avec une pièce disparue dont le terminal vit.
+        let (ouvert, sortie) = ouvrir_terminal(app.handle(), "neuve", (80, 24));
+        assert_eq!(ouvert, Ok(()));
+        fs::remove_dir_all(racine.join("pieces/neuve")).unwrap();
+        let refus = creer_piece(
+            app.handle().clone(),
+            app.handle().state(),
+            app.handle().state(),
+            "neuve".to_owned(),
+            FiliereCreation::Blender,
+        );
+        assert_eq!(
+            refus,
+            Err(ErreurDeCommande::Creation(
+                "un terminal porte encore ce nom".to_owned()
+            ))
+        );
+        verrouiller(&app.handle().state::<Mutex<Terminaux>>())
+            .vivant("neuve")
+            .unwrap()
+            .fermer();
+        let _ = sortie.recv_timeout(Duration::from_secs(5));
+        // Une fois le terminal effectivement sorti, la pièce disparue redevient créable.
+        let mut termine = false;
+        let limite = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < limite {
+            if !verrouiller(&app.handle().state::<Mutex<Terminaux>>()).occupe("neuve") {
+                termine = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(termine, "le terminal de neuve n'est pas sorti");
+        let recreee = creer_piece(
+            app.handle().clone(),
+            app.handle().state(),
+            app.handle().state(),
+            "neuve".to_owned(),
+            FiliereCreation::Blender,
+        )
+        .unwrap();
+        assert!(recreee.pieces.iter().any(|p| p.nom == "neuve"));
+        let rev_avant = recreee.revision;
+        // Une erreur disque (pièce déjà existante) remonte sans incrémenter revision.
+        assert_eq!(
+            creer_piece(
+                app.handle().clone(),
+                app.handle().state(),
+                app.handle().state(),
+                "neuve".to_owned(),
+                FiliereCreation::Blender,
+            ),
+            Err(ErreurDeCommande::Creation(
+                "pièce déjà existante : neuve".to_owned()
+            ))
+        );
+        assert_eq!(atelier(app.handle().state()).revision, rev_avant);
+        fermer(app.handle());
+
+        // Collision avec une ouverture en cours, et non-blocage sur un terminal fini en échec.
+        let mut terminaux = Terminaux::new(Err(Indisponible::AutreFenetre));
+        terminaux.ouvrir("en_ouverture");
+        assert!(terminaux.occupe("en_ouverture"));
+        terminaux.ouvert("en_ouverture", None);
+        assert!(!terminaux.occupe("en_ouverture"));
+
+        // Non-blocage sur un nom invalide.
+        assert_eq!(
+            creer_piece(
+                app.handle().clone(),
+                app.handle().state(),
+                app.handle().state(),
+                "Mauvais".to_owned(),
+                FiliereCreation::Build123d,
+            ),
+            Err(ErreurDeCommande::NomInvalide("Mauvais".to_owned()))
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn terminal_ouvrir_nouvelle_passe_l_amorce_et_l_ignore_au_rattachement() {
+        let racine = depot("terminal-nouvelle");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (canal_ouvrir, reception) = canal();
+        let ouvert = tauri::async_runtime::block_on(terminal_ouvrir(
+            app.handle().clone(),
+            app.handle().state(),
+            app.handle().state(),
+            "exemple".to_owned(),
+            canal_ouvrir,
+            80,
+            24,
+            false,
+            Some(true),
+        ));
+        assert_eq!(ouvert, Ok(()));
+        let mut lu = String::new();
+        let fin = Instant::now() + Duration::from_secs(5);
+        while !lu.contains("/nouvelle-piece") && Instant::now() < fin {
+            if let Ok(octets) = reception.recv_timeout(Duration::from_millis(100)) {
+                lu.push_str(&String::from_utf8_lossy(&octets));
+            }
+        }
+        assert!(
+            lu.contains("--no-server -i /nouvelle-piece"),
+            "reçu : {lu:?}"
+        );
+        // Un rattachement avec nouvelle: true ne relance rien et rend le lot vide sans vivant.
+        let (canal_rattacher, recu_rattacher) = canal();
+        let rattache = tauri::async_runtime::block_on(terminal_ouvrir(
+            app.handle().clone(),
+            app.handle().state(),
+            app.handle().state(),
+            "neuve".to_owned(),
+            canal_rattacher,
+            80,
+            24,
+            true,
+            Some(true),
+        ));
+        assert_eq!(rattache, Ok(()));
+        assert_eq!(
+            recu_rattacher.recv_timeout(Duration::from_secs(2)),
+            Ok(Vec::new())
+        );
+        fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
     }
 }

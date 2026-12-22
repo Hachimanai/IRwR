@@ -198,6 +198,11 @@ impl Terminaux {
         self.ouverts.get(nom).filter(|terminal| !terminal.fini())
     }
 
+    /// Vrai si un terminal de `nom` vit ou est en cours d'ouverture.
+    pub fn occupe(&self, nom: &str) -> bool {
+        self.vivant(nom).is_some() || self.ouvertures.contains(nom)
+    }
+
     /// Note l'ouverture demandée, montrée « ouverture » jusqu'à `ouvert`.
     pub fn ouvrir(&mut self, nom: &str) {
         self.ouvertures.insert(nom.to_owned());
@@ -853,10 +858,12 @@ pub fn session_de(fichier: &Path, nom: &str) -> Option<String> {
         .cloned()
 }
 
-/// Arguments d'`agy` pour la pièce : reprise si une conversation est connue, sinon session neuve.
-pub fn arguments_d_agy(session: Option<&str>) -> Vec<OsString> {
+/// Arguments d'`agy` pour la pièce : reprise prioritaire, amorce `/nouvelle-piece` isolée du
+/// serveur partagé pour une création, sinon session neuve.
+pub fn arguments_d_agy(session: Option<&str>, nouvelle: bool) -> Vec<OsString> {
     match session {
         Some(id) => vec!["--conversation".into(), id.into()],
+        None if nouvelle => vec!["--no-server".into(), "-i".into(), "/nouvelle-piece".into()],
         None => Vec::new(),
     }
 }

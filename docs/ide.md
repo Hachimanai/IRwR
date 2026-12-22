@@ -166,6 +166,14 @@ arrête aussi, sans confirmation.
 Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Thème et police :
 `ide/DESIGN.md`, « Terminal ».
 
+- **Nouvelle pièce dans l'Établi** : le bouton `+ Nouvelle pièce` remplace son libellé par un
+  mini-formulaire inline (nom + filière `build123d` ou `Blender`). `creer_piece` crée
+  `pieces/<nom>/piece.py` ou `scene.py` (docstring d'une ligne) et `NOTES.md` (`# <nom>`),
+  enregistre l'empreinte initiale pour naître en `○ jamais généré` sans run automatique,
+  sélectionne la pièce et ouvre son terminal (ou laisse le focus sur sa ligne si
+  `terminaux.lock` est tenu par une autre fenêtre). `agy` sans `--no-server` ne déclenche pas
+  le hook `SessionStart` avec les variables du terminal quand un serveur CLI partagé tourne ;
+  l'amorce de création passe donc `--no-server -i "/nouvelle-piece"`.
 - **Ouverture, à la demande** : ni la sélection d'une pièce, ni ↑↓ dans la liste, ni le
   démarrage n'ouvrent de terminal. La zone d'une pièce sans terminal montre « Ouvrir le
   terminal de <nom> » (Entrée ou clic). `terminal_ouvrir` lance celui d'une pièce de
@@ -175,7 +183,10 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
   de sa pièce, reçoit sa sortie (historique de 5 000 lignes).
 - **Programmes**, choisis par Rust, dossier = racine du dépôt :
   `agy --conversation <id>` si une conversation est notée pour la pièce dans `sessions.json`
-  (`~/.config/fr.irwr.atelier/sessions.json`), sinon `agy` nu. Au premier message d'une
+  (`~/.config/fr.irwr.atelier/sessions.json`), `agy --no-server -i "/nouvelle-piece"` à
+  l'ouverture initiale d'une pièce créée dans l'Établi (`--no-server` garantit que le hook
+  `SessionStart` reçoit `IRWR_PIECE` et `IRWR_SESSIONS` même si un serveur CLI partagé tourne),
+  sinon `agy` nu. Au premier message d'une
   session neuve, le hook `SessionStart` (`.agents/hooks.json` →
   `.agents/hooks/session_start.py`) y enregistre l'identifiant de conversation et injecte le
   contexte de la pièce (`pieces/<nom>/`). Une conversation supprimée côté disque affiche un

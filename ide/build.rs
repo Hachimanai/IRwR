@@ -3,6 +3,7 @@
 // doit y figurer (tests/configuration.rs).
 const COMMANDES: &[&str] = &[
     "atelier",
+    "creer_piece",
     "generer",
     "arreter",
     "ecrire_cote",

@@ -291,31 +291,211 @@ def test_bambu_studio_ouvre_l_export_de_la_piece(ecran: Ecran) -> None:
     assert ecran.appels("ouvrir_bambu") == [{"nom": "ok"}]
 
 
-def test_repli_nouvelle_piece_copie_la_commande_deux_secondes(ecran: Ecran) -> None:
-    ecran.page.context.grant_permissions(
-        ["clipboard-read", "clipboard-write"], origin=ecran.serveur
+def _atelier_avec(pieces: list[dict[str, Any]], revision: int = 1) -> dict[str, Any]:
+    return {**atelier(), "revision": revision, "pieces": pieces}
+
+
+@pytest.mark.parametrize(("filiere", "attendue"), [("build123d", "build123d"), ("blender", "blender")])
+def test_nouvelle_piece_cree_selectionne_et_ouvre_le_terminal(
+    ecran: Ecran, filiere: str, attendue: str
+) -> None:
+    ecran.page.add_init_script(
+        "window.__COPIES__ = 0;"
+        "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => "
+        "{ window.__COPIES__++; return Promise.resolve(); } } });"
     )
     ouvrir(ecran, "ok")
     page = ecran.page
-    bouton = page.locator("#nouvelle")
-    bouton.click()
-    expect(bouton).to_have_text("copié ✓")
-    assert page.evaluate("navigator.clipboard.readText()") == "/nouvelle-piece"
-    page.clock.run_for(1900)
-    expect(bouton).to_have_text("copié ✓")
-    page.clock.run_for(200)
-    expect(bouton).to_have_text("+ Nouvelle pièce")
+    neuve = piece("jamais", "support_x", filiere=attendue)
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=2)})
+    avant_prefs = len(ecran.appels("noter_preferences"))
+
+    page.locator("#nouvelle").click()
+    expect(page.locator("#nouvelle")).to_be_hidden()
+    expect(page.locator("#formulaire-nouvelle")).to_be_visible()
+    expect(page.locator("#nom-nouvelle")).to_be_focused()
+    expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#erreur-nouvelle")).to_be_hidden()
+
+    page.locator("#nom-nouvelle").fill("support_x")
+    if filiere == "blender":
+        page.get_by_role("radio", name="Blender").check()
+    expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "false")
+    page.keyboard.press("Enter")
+
+    attendre_appels(ecran, "creer_piece", 1)
+    assert ecran.appels("creer_piece") == [{"nom": "support_x", "filiere": attendue}]
+    expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
+    expect(page.locator("#nom-piece")).to_have_text("support_x")
+    assert ligne(ecran) == "○ jamais généré"
+    assert len(ecran.appels("noter_preferences")) == avant_prefs + 1
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["derniere_piece"] == "support_x"
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    assert ecran.appels("terminal_ouvrir")[0]["nom"] == "support_x"
+    assert ecran.appels("terminal_ouvrir")[0]["nouvelle"] is True
+    assert ecran.appels("terminal_ouvrir")[0]["rattacher"] is False
+    expect(xterm(ecran, "support_x").locator("textarea")).to_be_focused()
+    assert page.evaluate("window.__COPIES__") == 0
 
 
-def test_une_copie_refusee_s_affiche_sans_copie_annoncee(ecran: Ecran) -> None:
-    ecran.page.add_init_script(
-        "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => "
-        "Promise.reject('refusé par le système') } });"
-    )
+def test_nouvelle_piece_validation_live_et_disparue(ecran: Ecran) -> None:
+    disparue = avec_terminal("jamais", "fantome", "agy")
+    disparue["disparue"] = True
+    disparue["filiere"] = None
+    banc.ouvrir(ecran, piece("ok", "existante"), disparue)
+    page = ecran.page
+    page.locator("#nouvelle").click()
+    champ = page.locator("#nom-nouvelle")
+    erreur = page.locator("#erreur-nouvelle")
+    creer = page.locator("#creer-nouvelle")
+
+    expect(erreur).to_be_hidden()
+    for mauvais, attendu in [
+        ("Test", "minuscules, chiffres et _"),
+        ("1a", "minuscules, chiffres et _"),
+        ("a-b", "minuscules, chiffres et _"),
+        ("../x", "minuscules, chiffres et _"),
+        ("existante", "déjà existante"),
+        ("fantome", "un terminal porte encore ce nom"),
+    ]:
+        champ.fill(mauvais)
+        expect(erreur).to_have_text(attendu)
+        expect(creer).to_have_attribute("aria-disabled", "true")
+    # Vider le champ après saisie affiche « nom requis » ; un affichage ne l'efface pas.
+    champ.fill("")
+    expect(erreur).to_have_text("nom requis")
+    emettre(ecran, piece("ok", "existante"), disparue)
+    expect(erreur).to_have_text("nom requis")
+    creer.click(force=True)
+    assert ecran.appels("creer_piece") == []
+
+
+def test_nouvelle_piece_degradation_autre_fenetre(ecran: Ecran) -> None:
+    ok = avec_terminal("ok", "ok", "autre_fenetre")
+    neuve = avec_terminal("jamais", "support_x", "autre_fenetre")
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = _atelier_avec([ok], revision=1)
+    reponses["preferences"] = {
+        "derniere_piece": "ok",
+        "vues_depliees": False,
+        "hauteur_terminal": 15,
+        "terminal_replie": True,
+    }
+    ecran.ouvrir(reponses)
+    page = ecran.page
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([ok, neuve], revision=2)})
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#nom-piece")).to_have_text("support_x")
+    expect(page.locator('.ligne-piece[data-nom="support_x"]')).to_be_focused()
+    assert ecran.appels("terminal_ouvrir") == []
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["terminal_replie"] is True
+
+
+def test_nouvelle_piece_ignore_affichage_obsolete(ecran: Ecran) -> None:
     ouvrir(ecran, "ok")
-    ecran.page.locator("#nouvelle").click()
-    expect(ecran.page.locator("#refus")).to_have_text("✗ copie : refusé par le système")
-    expect(ecran.page.locator("#nouvelle")).to_have_text("+ Nouvelle pièce")
+    page = ecran.page
+    neuve = piece("jamais", "support_x")
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=5)})
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#nom-piece")).to_have_text("support_x")
+    # Événement antérieur (revision 3 < 5) sans la nouvelle pièce : ignoré.
+    emettre(ecran, piece("ok"), revision=3)
+    expect(page.locator("#nom-piece")).to_have_text("support_x")
+    expect(page.locator('.ligne-piece[data-nom="support_x"]')).to_be_visible()
+
+    # Course en vol : un affichage plus récent sans perdue l'emporte sur la réponse IPC.
+    ecran.retenir("creer_piece")
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), piece("jamais", "perdue")], revision=6)})
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("perdue")
+    page.locator("#creer-nouvelle").click()
+    attendre_appels(ecran, "creer_piece", 2)
+    emettre(ecran, piece("ok"), revision=10)
+    ecran.relacher()
+    expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
+    expect(page.locator("#nom-piece")).to_have_text("ok")
+    assert ecran.appels("terminal_ouvrir")[-1]["nom"] == "support_x"
+
+
+def test_nouvelle_piece_refus_rust_en_texte_et_deverrouille(ecran: Ecran) -> None:
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok")
+    ecran.ouvrir(reponses, refus={"creer_piece": PIEGE})
+    page = ecran.page
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#formulaire-nouvelle")).to_be_visible()
+    expect(page.locator("#erreur-nouvelle")).to_have_text(PIEGE)
+    assert page.locator("#piege").count() == 0
+    expect(page.locator("#nom-nouvelle")).to_be_enabled()
+    expect(page.locator("#nom-nouvelle")).to_be_focused()
+    # Un événement affichage ultérieur n'efface pas l'erreur serveur affichée.
+    emettre(ecran, piece("ok"))
+    expect(page.locator("#erreur-nouvelle")).to_have_text(PIEGE)
+    expect(page.locator("#nom-nouvelle")).to_have_attribute("aria-invalid", "true")
+
+
+def test_nouvelle_piece_deplie_au_premier_montage_et_repli_force_bas(ecran: Ecran) -> None:
+    page = ecran.page
+    page.set_viewport_size({"width": 1100, "height": 480})
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok")
+    reponses["preferences"] = {
+        "derniere_piece": "ok",
+        "vues_depliees": False,
+        "hauteur_terminal": 30,
+        "terminal_replie": True,
+    }
+    ecran.ouvrir(reponses)
+    neuve = piece("jamais", "support_x")
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=2)})
+    avant_prefs = len(ecran.appels("noter_preferences"))
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#terminal")).not_to_have_class(re.compile(r"\breplie\b"))
+    expect(xterm(ecran, "support_x").locator("textarea")).to_be_focused()
+    assert len(ecran.appels("noter_preferences")) == avant_prefs + 1
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["terminal_replie"] is False
+
+    # Viewport trop bas pour 6 lignes : reste replié avec focus sur #replier.
+    ecran.page.set_viewport_size({"width": 1100, "height": 340})
+    ecran.ouvrir(reponses)
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=2)})
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#terminal")).to_have_class(re.compile(r"\breplie\b"))
+    expect(page.locator("#replier")).to_be_focused()
+
+
+def test_nouvelle_piece_echec_terminal_ne_laisse_pas_force_bloque(ecran: Ecran) -> None:
+    page = ecran.page
+    page.set_viewport_size({"width": 1100, "height": 480})
+    reponses = reponses_par_defaut()
+    reponses["atelier"] = atelier("ok")
+    reponses["preferences"] = {
+        "derniere_piece": "ok",
+        "vues_depliees": False,
+        "hauteur_terminal": 30,
+        "terminal_replie": False,
+    }
+    ecran.ouvrir(reponses, refus={"terminal_ouvrir": "verrou pris"})
+    neuve = piece("jamais", "support_x")
+    ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=2)})
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#creer-nouvelle").click()
+    expect(page.locator("#refus")).to_have_text("✗ terminal : verrou pris")
+    # L'ouverture suivante d'un terminal normal respecte le repli imposé (hauteur 30 > ~9 lignes).
+    ecran.repondre("terminal_ouvrir", {"retour": None})
+    page.locator("#ouvrir-terminal").click()
+    expect(page.locator("#terminal")).to_have_class(re.compile(r"\breplie\b"))
 
 
 # Mises en page, de la plus grande fenêtre à la plus petite.
@@ -346,6 +526,31 @@ def test_mise_en_page(ecran: Ecran, largeur: int, hauteur: int) -> None:
         ("region", "cotes"),
     ]:
         expect(page.get_by_role(role, name=nom)).to_be_visible()
+    # Formulaire inline ouvert dans la colonne de 190 px : aucun débordement interne.
+    page.locator("#nouvelle").click()
+    expect(page.locator("#formulaire-nouvelle")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") == largeur
+    assert page.locator("nav.pieces").evaluate("e => e.scrollWidth <= e.clientWidth")
+    # Contraste >= 6:1 y compris sur Créer désactivé et le message d'erreur.
+    page.locator("#nom-nouvelle").fill("Invalide")
+    expect(page.locator("#erreur-nouvelle")).to_be_visible()
+    mesures = page.evaluate(
+        """() => {
+          const fond = (el) => {
+            for (let n = el; n; n = n.parentElement) {
+              const c = getComputedStyle(n).backgroundColor;
+              if (c !== "rgba(0, 0, 0, 0)" && c !== "transparent") return c;
+            }
+            return getComputedStyle(document.body).backgroundColor;
+          };
+          return [".etiquette-nouvelle", "#nom-nouvelle", "#erreur-nouvelle", "#creer-nouvelle", "#annuler-nouvelle"]
+            .map((s) => document.querySelector(s))
+            .map((el) => ({ id: el.id || el.className, texte: getComputedStyle(el).color, fond: fond(el) }));
+        }"""
+    )
+    for m in mesures:
+        rapport = contraste(m["texte"], m["fond"])
+        assert rapport >= SEUIL_DE_CONTRASTE, (round(rapport, 2), m)
 
 
 @pytest.mark.parametrize("largeur", [1600, 1440, 1100])

@@ -500,6 +500,80 @@ body {
   text-align: left;
 }
 
+.formulaire-nouvelle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 14px;
+  padding: 8px;
+  border: 1px solid var(--bordure);
+  border-radius: 6px;
+  background: var(--fond);
+}
+
+.etiquette-nouvelle {
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
+}
+
+.champ-nouvelle {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--secondaire);
+  border-radius: 4px;
+  background: var(--panneau);
+  color: var(--texte);
+  caret-color: var(--action);
+  font-family: var(--police-mono);
+  font-size: var(--taille-texte);
+}
+
+.champ-nouvelle[aria-invalid="true"] {
+  border-color: var(--echec);
+}
+
+.filieres-nouvelle {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choix-filiere {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--texte);
+  font-size: var(--taille-texte);
+  cursor: pointer;
+}
+
+.choix-filiere input {
+  margin: 0;
+  accent-color: var(--action);
+}
+
+.erreur-nouvelle {
+  margin: 0;
+  color: var(--echec);
+  font-size: var(--taille-meta);
+  overflow-wrap: anywhere;
+}
+
+.actions-nouvelle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.actions-nouvelle .bouton {
+  padding: 4px 8px;
+}
+
 .ecartes {
   margin: 0;
   padding: 0 14px;

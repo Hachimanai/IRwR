@@ -708,6 +708,26 @@ impl Runs {
         file
     }
 
+    /// Enregistre l'empreinte des sources créées pour `nom` et retire l'autre filière obsolète
+    /// afin d'éviter un run initial.
+    pub fn noter_creation(&mut self, nom: &str) {
+        for (fichier, _) in FICHIERS {
+            let relatif = format!("pieces/{nom}/{fichier}");
+            let chemin = self.racine.join(&relatif);
+            match fs::read(&chemin) {
+                Ok(octets) => {
+                    self.sources.insert(relatif, etat::empreinte(&octets));
+                }
+                Err(erreur) if erreur.kind() == io::ErrorKind::NotFound => {
+                    self.sources.remove(&relatif);
+                }
+                Err(erreur) => {
+                    crate::tracer_sauf_absent(&chemin, &erreur);
+                }
+            }
+        }
+    }
+
     /// Relit les sources après un événement de `pieces/` ou `commun/` ; demande un run pour
     /// chaque pièce dont la source ou une dépendance a changé. Rend leurs noms.
     pub fn sources_changees(&mut self, maintenant: Instant) -> Vec<String> {
@@ -1509,5 +1529,49 @@ mod tests {
                 r#""arrete""#
             ]
         );
+    }
+
+    #[test]
+    fn noter_creation_evite_le_run_initial_mais_relance_sur_edition() {
+        let racine = dossier_jetable("noter-creation");
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+        let commande = Commande {
+            programme: racine.join("nulle-part/uv"),
+            ..Commande::generer()
+        };
+        let mut runs = Runs::new(&racine, commande);
+        crate::inventaire::creer_piece(
+            &racine,
+            "neuve",
+            crate::inventaire::FiliereCreation::Build123d,
+        )
+        .unwrap();
+        runs.noter_creation("neuve");
+        assert!(runs.sources_changees(Instant::now()).is_empty());
+        assert_eq!(runs.file().demande("neuve"), None);
+
+        fs::write(racine.join("pieces/neuve/piece.py"), "X = 10\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), vec!["neuve"]);
+        assert!(runs.file().demande("neuve").is_some());
+
+        // Suppression externe puis recréation dans l'autre filière : aucune clé obsolète ne reste.
+        let mut runs_bascule = Runs::new(
+            &racine,
+            Commande {
+                programme: racine.join("nulle-part/uv"),
+                ..Commande::generer()
+            },
+        );
+        fs::remove_dir_all(racine.join("pieces/neuve")).unwrap();
+        crate::inventaire::creer_piece(
+            &racine,
+            "neuve",
+            crate::inventaire::FiliereCreation::Blender,
+        )
+        .unwrap();
+        runs_bascule.noter_creation("neuve");
+        assert!(runs_bascule.sources_changees(Instant::now()).is_empty());
+        assert_eq!(runs_bascule.file().demande("neuve"), None);
+        fs::remove_dir_all(racine).unwrap();
     }
 }

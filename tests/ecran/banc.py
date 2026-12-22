@@ -125,15 +125,16 @@ def ouvrir(
     ecran.ouvrir(reponses)
 
 
-def emettre(ecran: "Ecran", *pieces: dict[str, Any]) -> None:
+def emettre(ecran: "Ecran", *pieces: dict[str, Any], revision: int | None = None) -> None:
     """Pousse l'événement `affichage` de l'atelier fait de `pieces`."""
-    ecran.emettre({**atelier(), "pieces": list(pieces)})
+    ecran.emettre({**atelier(), "pieces": list(pieces)}, revision=revision)
 
 
 def reponses_par_defaut() -> dict[str, Any]:
     """Une réponse par commande Tauri ; `None` est le `Ok(())` d'une commande qui ne rend rien."""
     return {
         "atelier": atelier("ok", "en_cours", "echec"),
+        "creer_piece": atelier("ok", "en_cours", "echec"),
         "preferences": PREFERENCES["fichier_absent"],
         "generer": None,
         "arreter": None,
@@ -163,6 +164,7 @@ class Ecran:
     # Fichiers de out/ servis au protocole asset (None : 404) ; à défaut, un
     # pixel pour un PNG, le pavé pour un STL, une trace pour un .log.
     sortie: dict[str, bytes | None] = field(default_factory=dict)
+    _revision: int = 0
 
     def lire(self, relatif: str) -> bytes | None:
         """Le contenu servi pour `out/<relatif>`, `None` pour un 404."""
@@ -192,6 +194,14 @@ class Ecran:
             "reponses": reponses_par_defaut() if reponses is None else reponses,
             "refus": refus or {},
         }
+        self._revision = max(
+            (
+                r.get("revision", 0)
+                for cle in ("atelier", "creer_piece")
+                if isinstance((r := bouchon["reponses"].get(cle)), dict)
+            ),
+            default=0,
+        )
         self.page.add_init_script(
             script=f"window.__BOUCHON__ = {json.dumps(bouchon)};\n"
             + BOUCHON.read_text(encoding="utf-8")
@@ -203,6 +213,9 @@ class Ecran:
 
     def repondre(self, commande: str, reponse: dict[str, Any]) -> None:
         """Fait rendre à `commande` le `retour` ou le `refus` de `reponse` à partir de maintenant."""
+        retour = reponse.get("retour")
+        if commande in ("atelier", "creer_piece") and isinstance(retour, dict):
+            self._revision = max(self._revision, retour.get("revision", 0))
         self.page.evaluate(
             """([commande, reponse]) => {
           const bouchon = window.__BOUCHON__;
@@ -244,8 +257,15 @@ class Ecran:
             nom,
         )
 
-    def emettre(self, payload: Any) -> None:
+    def emettre(self, payload: Any, *, revision: int | None = None) -> None:
         """Pousse l'événement `affichage`, comme le cœur."""
+        if isinstance(payload, dict):
+            if revision is None:
+                self._revision += 1
+                payload = {**payload, "revision": self._revision}
+            else:
+                self._revision = max(self._revision, revision)
+                payload = {**payload, "revision": revision}
         self.page.evaluate("(p) => window.__BOUCHON__.emettre('affichage', p)", payload)
 
     def appels(self, commande: str) -> list[dict[str, Any]]:

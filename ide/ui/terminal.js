@@ -47,6 +47,11 @@ export function retenirReglagesTerminal(preferences) {
   zone.replie = preferences?.terminal_replie ?? false;
 }
 
+// Déplie le terminal avant l'enregistrement unique des préférences lors d'une création.
+export function deplierTerminalSiReplie() {
+  zone.replie = false;
+}
+
 function texte(element, valeur) {
   const nouveau = valeur ?? "";
   if (element.textContent !== nouveau) element.textContent = nouveau;
@@ -178,7 +183,7 @@ function disposer() {
   const possibles = lignesPossibles();
   // Le repli imposé cesse quand la hauteur choisie tient ; un terminal qui a le focus rétrécit
   // au lieu de se replier.
-  if (zone.hauteur <= possibles) zone.force = false;
+  if (cellule() > 0 && zone.hauteur <= possibles) zone.force = false;
   else if (monte && t.element.contains(document.activeElement)) zone.force = true;
   const plie = replie(possibles);
   const rangs = lignes(possibles);
@@ -262,14 +267,25 @@ function pieceDeLaListe() {
 
 // Ouvre le terminal de la pièce `nom`, ou rattache celui qui vit ; `demande` : à la demande de
 // l'utilisateur, qui reçoit le focus.
-export function ouvrirTerminal(nom = zone.choisie, demande = true) {
+export function ouvrirTerminal(nom = zone.choisie, demande = true, { nouvelle = false } = {}) {
   const avant = zone.instances.get(nom);
   if (!nom || (avant && !avant.fini)) return;
   const p = zone.pieces.find((x) => x.nom === nom);
   if (demande && (p?.disparue || ["ouverture", "autre fenêtre"].includes(p?.terminal.etat))) return;
   if (avant) retirer(avant);
   zone.eteints.delete(nom);
-  const t = { nom, rattachement: !demande, ecrit: false, enVol: true, lance: false, fini: false, ferme: false, taille: "" };
+  const t = {
+    nom,
+    rattachement: !demande,
+    nouvelle,
+    deplier: nouvelle,
+    ecrit: false,
+    enVol: true,
+    lance: false,
+    fini: false,
+    ferme: false,
+    taille: "",
+  };
   zone.instances.set(nom, t);
   if (zone.alerte?.nom === nom) zone.alerte = null;
   disposer();
@@ -297,6 +313,7 @@ function retirer(t) {
   t.xterm?.dispose();
   for (const contexte of contextes) contexte?.getExtension("WEBGL_lose_context")?.loseContext();
   t.element?.remove();
+  if (!cellule()) zone.force = false;
 }
 
 // Rendu WebGL, seul admis par la CSP ; un contexte perdu reprend sur un greffon neuf, sinon
@@ -375,6 +392,7 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
     colonnes: t.xterm.cols,
     lignes: t.xterm.rows,
     rattacher: !demande,
+    nouvelle: Boolean(t.nouvelle),
   });
   // Les frappes partent une à une, dans l'ordre, une fois le terminal ouvert.
   t.file = ouverture.catch(() => {});
@@ -388,6 +406,11 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
       if (!ouvert() || t.fini) return;
       t.enVol = false;
       t.lance = true;
+      if (t.deplier) {
+        const possiblesApres = lignesPossibles();
+        if (possiblesApres >= LIGNES_MIN && possiblesApres < zone.hauteur) zone.force = true;
+        t.deplier = false;
+      }
       disposer();
       const actif = document.activeElement;
       const libre = actif === document.body || $("terminal").contains(actif);

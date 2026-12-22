@@ -252,7 +252,15 @@ fn la_session_d_agy_se_lit_du_registre_et_passe_en_argument() {
     let dossier = dossier_jetable("sessions");
     let fichier = dossier.join("sessions.json");
     assert_eq!(session_de(&fichier, "gachette"), None);
-    assert!(arguments_d_agy(None).is_empty());
+    assert!(arguments_d_agy(None, false).is_empty());
+    assert_eq!(
+        arguments_d_agy(None, true),
+        vec![
+            OsString::from("--no-server"),
+            OsString::from("-i"),
+            OsString::from("/nouvelle-piece")
+        ]
+    );
 
     fs::write(
         &fichier,
@@ -264,7 +272,11 @@ fn la_session_d_agy_se_lit_du_registre_et_passe_en_argument() {
     assert_eq!(session_de(&fichier, "inconnue"), None);
     assert_eq!(session_de(&fichier, "mauvaise"), None);
     assert_eq!(
-        arguments_d_agy(Some(&id)),
+        arguments_d_agy(Some(&id), false),
+        vec![OsString::from("--conversation"), OsString::from(&id)]
+    );
+    assert_eq!(
+        arguments_d_agy(Some(&id), true),
         vec![OsString::from("--conversation"), OsString::from(&id)]
     );
 

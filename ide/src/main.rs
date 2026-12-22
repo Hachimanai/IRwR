@@ -86,6 +86,7 @@ fn main() {
         .plugin(garde)
         .invoke_handler(tauri::generate_handler![
             commandes::atelier,
+            commandes::creer_piece,
             commandes::generer,
             commandes::arreter,
             commandes::ecrire_cote,

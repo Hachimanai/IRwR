@@ -1465,3 +1465,60 @@ def test_le_bandeau_se_fige_pendant_quitter_et_revient_sur_un_refus(ecran: Ecran
     expect(page.get_by_role("button", name="Quitter")).to_be_enabled()
     expect(page.locator("#refus")).to_have_text("✗ Quitter : refusé")
     assert ecran.appels("quitter") == [{}]
+
+
+def test_formulaire_nouvelle_piece_clavier_et_en_vol(ecran: Ecran) -> None:
+    ouvrir(ecran, piece("ok", "gachette"))
+    page = ecran.page
+    # Entrée sur champ vide affiche « nom requis ».
+    page.locator("#nouvelle").click()
+    page.keyboard.press("Enter")
+    expect(page.locator("#erreur-nouvelle")).to_have_text("nom requis")
+    assert ecran.appels("creer_piece") == []
+    # Ctrl+Enter dans le formulaire ne lance pas generer().
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.keyboard.press("Control+Enter")
+    assert ecran.appels("generer") == []
+
+    # Enter sur Annuler referme et rend le focus à + Nouvelle pièce.
+    page.locator("#annuler-nouvelle").focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
+    expect(page.locator("#nouvelle")).to_be_focused()
+
+    # Escape hors du bloc ne ferme pas le formulaire, mais le ferme depuis l'intérieur.
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.locator("#ligne-etat").focus()
+    page.keyboard.press("Escape")
+    expect(page.locator("#formulaire-nouvelle")).to_be_visible()
+    page.locator("#nom-nouvelle").focus()
+    page.keyboard.press("Escape")
+    expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
+    expect(page.locator("#nouvelle")).to_be_focused()
+
+    # En vol : champs/radios désactivés, focus maintenu dans le bloc, Enter/Escape/clic ignorés.
+    ecran.retenir("creer_piece")
+    page.locator("#nouvelle").click()
+    page.locator("#nom-nouvelle").fill("support_x")
+    page.keyboard.press("Enter")
+    attendre_appels(ecran, "creer_piece", 1)
+    expect(page.locator("#nom-nouvelle")).to_be_disabled()
+    for radio in page.locator('input[name="filiere-nouvelle"]').all():
+        expect(radio).to_be_disabled()
+    expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#annuler-nouvelle")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#creer-nouvelle")).to_be_focused()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Control+Enter")
+    page.keyboard.press("Escape")
+    page.locator("#creer-nouvelle").click(force=True)
+    page.locator("#annuler-nouvelle").click(force=True)
+    expect(page.locator("#formulaire-nouvelle")).to_be_visible()
+    assert len(ecran.appels("creer_piece")) == 1
+    assert ecran.appels("generer") == []
+    ecran.relacher()
+    expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
+    # Défaut de creer_piece sans support_x : ne le sélectionne pas ni n'ouvre son terminal.
+    expect(page.locator("#nom-piece")).to_have_text("gachette")
+    assert ecran.appels("terminal_ouvrir") == []

@@ -6,16 +6,17 @@ import {
   annulerFermetureTerminal,
   brancherTerminal,
   changerHauteur,
+  deplierTerminalSiReplie,
   dessinerTerminal,
+  ouvrirTerminal,
   reglagesTerminal,
   retenirReglagesTerminal,
 } from "./terminal.js";
 import * as vue3d from "./vue3d.js";
 
-// Commande de la skill, copiée par « + Nouvelle pièce » pour être collée dans agy.
-const COPIE = "/nouvelle-piece";
-// Durée de « copié ✓ » sur le bouton, en ms.
-const DUREE_COPIE = 2000;
+// Motif et borne des noms de pièce, alignés sur `inventaire::nom_valide` et `inventaire::NOM_MAX`.
+const NOM_PIECE = /^[a-z][a-z0-9_]*$/;
+const NOM_MAX = 64;
 // Hauteur de fenêtre, en px, sous laquelle la trace d'un ÉCHEC reste repliée.
 const HAUTEUR_TRACE = 520;
 // Caractères gardés de la fin de out/<nom>.log.
@@ -32,6 +33,7 @@ const $ = (id) => document.getElementById(id);
 
 const ecran = {
   atelier: null,
+  revision: 0,
   choisie: null,
   // Dernière pièce notée, gardée quand la pièce affichée a disparu de l'inventaire.
   notee: null,
@@ -49,7 +51,7 @@ const ecran = {
   // Pièce et état de la dernière trace dessinée, et journal déjà demandé.
   trace: "",
   journal: "",
-  copie: null,
+  formulaire: { ouvert: false, enVol: false, touche: false, erreur: "" },
   // Vue fermée par le cœur pendant que la vue en grand avait le focus : il se rend une fois
   // l'écran redessiné.
   focusARendre: null,
@@ -125,6 +127,9 @@ function retenir(atelier) {
 }
 
 function appliquer(atelier) {
+  const revision = atelier.revision ?? 0;
+  if (revision < ecran.revision) return;
+  ecran.revision = revision;
   ecran.atelier = atelier;
   retenir(atelier);
   if (!atelier.pieces.some((p) => p.nom === ecran.choisie)) {
@@ -254,6 +259,127 @@ function dessinerListe() {
   $("ecartes").hidden = ecartes.length === 0;
   $("ecartes").title = "nom de pièce invalide : minuscules, chiffres et _";
   texte($("ecartes"), `écartés : ${ecartes.join(", ")}`);
+  if (ecran.formulaire.ouvert && !ecran.formulaire.enVol) mettreAJourFormulaire();
+}
+
+function validerNom(nom) {
+  if (!nom) return { valide: false, message: ecran.formulaire.touche ? "nom requis" : "" };
+  if (nom.length > NOM_MAX) return { valide: false, message: `${NOM_MAX} caractères au plus` };
+  if (!NOM_PIECE.test(nom)) return { valide: false, message: "minuscules, chiffres et _" };
+  const existante = ecran.atelier?.pieces.find((p) => p.nom === nom);
+  if (existante) {
+    return {
+      valide: false,
+      message: existante.disparue ? "un terminal porte encore ce nom" : "déjà existante",
+    };
+  }
+  return { valide: true, message: "" };
+}
+
+function mettreAJourFormulaire() {
+  const champ = $("nom-nouvelle");
+  const { valide, message } = validerNom(champ.value);
+  const erreur = ecran.formulaire.erreur || message;
+  const alerte = $("erreur-nouvelle");
+  texte(alerte, erreur);
+  alerte.hidden = !erreur;
+  if (erreur) champ.setAttribute("aria-invalid", "true");
+  else champ.removeAttribute("aria-invalid");
+  $("creer-nouvelle").setAttribute("aria-disabled", String(ecran.formulaire.enVol || !valide));
+  $("annuler-nouvelle").setAttribute("aria-disabled", String(ecran.formulaire.enVol));
+}
+
+function verrouillerFormulaire(enVol) {
+  ecran.formulaire.enVol = enVol;
+  const champ = $("nom-nouvelle");
+  const formulaire = $("formulaire-nouvelle");
+  if (enVol && formulaire.contains(document.activeElement)) $("creer-nouvelle").focus();
+  champ.disabled = enVol;
+  for (const radio of formulaire.querySelectorAll('input[name="filiere-nouvelle"]')) {
+    radio.disabled = enVol;
+  }
+  $("creer-nouvelle").setAttribute("aria-disabled", String(enVol || !validerNom(champ.value).valide));
+  $("annuler-nouvelle").setAttribute("aria-disabled", String(enVol));
+}
+
+function ouvrirFormulaire() {
+  ecran.formulaire.ouvert = true;
+  ecran.formulaire.enVol = false;
+  ecran.formulaire.touche = false;
+  ecran.formulaire.erreur = "";
+  const champ = $("nom-nouvelle");
+  champ.value = "";
+  champ.disabled = false;
+  const defaut = document.querySelector('input[name="filiere-nouvelle"][value="build123d"]');
+  if (defaut) defaut.checked = true;
+  for (const radio of $("formulaire-nouvelle").querySelectorAll('input[name="filiere-nouvelle"]')) {
+    radio.disabled = false;
+  }
+  $("nouvelle").hidden = true;
+  $("formulaire-nouvelle").hidden = false;
+  mettreAJourFormulaire();
+  champ.focus();
+}
+
+function fermerFormulaire(rendreFocus = true) {
+  if (ecran.formulaire.enVol) return;
+  const formulaire = $("formulaire-nouvelle");
+  if (formulaire.contains(document.activeElement)) document.activeElement.blur();
+  ecran.formulaire.ouvert = false;
+  ecran.formulaire.touche = false;
+  ecran.formulaire.erreur = "";
+  formulaire.hidden = true;
+  $("nouvelle").hidden = false;
+  if (rendreFocus && $("fermeture").hidden) $("nouvelle").focus();
+}
+
+function soumettreFormulaire() {
+  if (ecran.formulaire.enVol) return;
+  ecran.formulaire.touche = true;
+  ecran.formulaire.erreur = "";
+  const nom = $("nom-nouvelle").value;
+  if (!validerNom(nom).valide) {
+    mettreAJourFormulaire();
+    return;
+  }
+  const filiere =
+    document.querySelector('input[name="filiere-nouvelle"]:checked')?.value ?? "build123d";
+  verrouillerFormulaire(true);
+  invoquer("creer_piece", { nom, filiere }).then(
+    (atelier) => {
+      ecran.formulaire.enVol = false;
+      fermerFormulaire(false);
+      if ((atelier.revision ?? 0) > ecran.revision) {
+        ecran.revision = atelier.revision ?? 0;
+        ecran.atelier = atelier;
+        retenir(atelier);
+      }
+      const presente = ecran.atelier?.pieces.find((p) => p.nom === nom) ?? null;
+      const autreFenetre = presente?.terminal.etat === "autre fenêtre";
+      if (presente) {
+        ecran.choisie = nom;
+        ecran.grande = null;
+        $("refus").hidden = true;
+        if (!autreFenetre) deplierTerminalSiReplie();
+        noterPreferences();
+      }
+      dessiner();
+      if (!presente) return;
+      if (autreFenetre) {
+        if ($("fermeture").hidden) {
+          document.querySelector(`.ligne-piece[data-nom="${nom}"]`)?.focus();
+        }
+      } else {
+        ouvrirTerminal(nom, true, { nouvelle: true });
+      }
+    },
+    (erreur) => {
+      ecran.formulaire.erreur = String(erreur);
+      verrouillerFormulaire(false);
+      mettreAJourFormulaire();
+      if ($("fermeture").hidden) $("nom-nouvelle").focus();
+    },
+  );
 }
 
 function dessinerPiece() {
@@ -861,6 +987,7 @@ function clavier(evenement) {
   // fermeture ouvert, elles reviennent à l'Établi.
   if (cible?.closest(".ecran-terminal:not(.finie)") && $("fermeture").hidden && key !== "F6") return;
   const champ = cible?.classList.contains("champ-cote") ? cible : null;
+  const dansFormulaire = Boolean(cible?.closest("#formulaire-nouvelle"));
   if (key === "Escape" && !$("fermeture").hidden) {
     if (!$("annuler-fermeture").disabled) annulerFermeture();
   } else if (key === "F6") {
@@ -878,6 +1005,16 @@ function clavier(evenement) {
     changerHauteur(key === "ArrowUp" ? 1 : -1);
   } else if (key === "Escape" && cible?.closest(".tete-terminal") && !$("confirmation").hidden) {
     annulerFermetureTerminal();
+  } else if (dansFormulaire && key === "Enter" && ctrlKey) {
+    // Intercepte Ctrl+Entrée dans le formulaire sans lancer Générer sur la pièce courante.
+  } else if (dansFormulaire && key === "Enter") {
+    if (cible === $("annuler-nouvelle")) {
+      if (!ecran.formulaire.enVol) fermerFormulaire();
+    } else if (!ecran.formulaire.enVol && !evenement.repeat) {
+      soumettreFormulaire();
+    }
+  } else if (dansFormulaire && key === "Escape") {
+    if (!ecran.formulaire.enVol) fermerFormulaire();
   } else if (key === "Enter" && ctrlKey) {
     // Dans un champ modifié ou en cours d'écriture, un seul run, de la valeur affichée.
     // Tenue enfoncée, la touche n'agit qu'une fois.
@@ -927,16 +1064,19 @@ function brancher() {
     $("refus").hidden = true;
     invoquer("ouvrir_bambu", { nom: ecran.choisie }).catch(refuser("Bambu Studio"));
   });
-  const nouvelle = $("nouvelle");
-  nouvelle.addEventListener("click", () => {
-    // Sans presse-papiers (contexte non sûr), l'erreur passe aussi par le refus.
-    Promise.resolve()
-      .then(() => navigator.clipboard.writeText(COPIE))
-      .then(() => {
-        clearTimeout(ecran.copie);
-        texte(nouvelle, "copié ✓");
-        ecran.copie = setTimeout(() => texte(nouvelle, "+ Nouvelle pièce"), DUREE_COPIE);
-      }, refuser("copie"));
+  $("nouvelle").addEventListener("click", ouvrirFormulaire);
+  $("nom-nouvelle").addEventListener("input", () => {
+    ecran.formulaire.touche = true;
+    ecran.formulaire.erreur = "";
+    mettreAJourFormulaire();
+  });
+  $("creer-nouvelle").addEventListener("click", () => {
+    if (!ecran.formulaire.enVol && $("creer-nouvelle").getAttribute("aria-disabled") !== "true") {
+      soumettreFormulaire();
+    }
+  });
+  $("annuler-nouvelle").addEventListener("click", () => {
+    if (!ecran.formulaire.enVol) fermerFormulaire();
   });
   $("recadrer").addEventListener("click", vue3d.recadrer);
   $("plus-de-vues").addEventListener("click", () => {
@@ -968,7 +1108,9 @@ function recevoir(atelier) {
     invoquer("tracer_ecran", { etape: "recu" }).catch(refuser("trace"));
   }
   if (ecran.pret) appliquer(atelier);
-  else ecran.atelier = atelier;
+  else if (!ecran.atelier || (atelier.revision ?? 0) >= (ecran.atelier.revision ?? 0)) {
+    ecran.atelier = atelier;
+  }
 }
 
 // Écoute d'abord, lit les préférences, puis demande l'atelier : un événement arrivé
@@ -989,7 +1131,11 @@ async function demarrer() {
     ecran.pret = true;
     invoquer("tracer_ecran", { etape: "ecoute" }).catch(refuser("trace"));
     const atelier = await invoquer("atelier");
-    appliquer(ecran.recu ? ecran.atelier : atelier);
+    const initial =
+      ecran.recu && (ecran.atelier?.revision ?? 0) >= (atelier.revision ?? 0)
+        ? ecran.atelier
+        : atelier;
+    appliquer(initial);
   } catch (erreur) {
     refuser("démarrage")(erreur);
   } finally {

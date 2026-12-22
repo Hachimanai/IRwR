@@ -11,7 +11,21 @@
 <div class="etabli">
   <nav class="pieces" aria-label="pièces">
     <ul id="liste" class="liste"></ul>
-    <button id="nouvelle" class="bouton nouvelle" type="button" title="copie /nouvelle-piece, à coller dans agy">+ Nouvelle pièce</button>
+    <button id="nouvelle" class="bouton nouvelle" type="button" title="Créer une nouvelle pièce">+ Nouvelle pièce</button>
+    <div id="formulaire-nouvelle" class="formulaire-nouvelle" role="region" aria-label="nouvelle pièce" hidden>
+      <label for="nom-nouvelle" class="etiquette-nouvelle">Nom</label>
+      <input id="nom-nouvelle" class="champ-nouvelle" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="erreur-nouvelle">
+      <fieldset class="filieres-nouvelle">
+        <legend class="lecteur">Filière</legend>
+        <label class="choix-filiere"><input type="radio" name="filiere-nouvelle" value="build123d" checked> build123d</label>
+        <label class="choix-filiere"><input type="radio" name="filiere-nouvelle" value="blender"> Blender</label>
+      </fieldset>
+      <p id="erreur-nouvelle" class="erreur-nouvelle" role="alert" hidden></p>
+      <div class="actions-nouvelle">
+        <button id="creer-nouvelle" class="bouton" type="button" aria-disabled="true" aria-describedby="erreur-nouvelle">Créer</button>
+        <button id="annuler-nouvelle" class="bouton" type="button">Annuler</button>
+      </div>
+    </div>
     <p id="ecartes" class="ecartes" hidden></p>
   </nav>
   <main class="piece" aria-label="pièce">

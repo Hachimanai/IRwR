@@ -1,9 +1,11 @@
 //! Les pièces du dépôt et leur filière, selon la même règle que `generer`
 //! (`NOM` et `FICHIERS` dans `atelier/generer.py`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs;
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 
 /// Fichier source de chaque filière, dans l'ordre de `FICHIERS`.
@@ -19,6 +21,107 @@ pub enum Filiere {
     Blender,
     /// `piece.py` et `scene.py` dans le même dossier : `generer` refuse la pièce (erreur d'usage).
     Deux,
+}
+
+/// Longueur maximale d'un nom de pièce créé depuis l'IDE (évite `ENAMETOOLONG` sur `out/<nom>.json.tmp`).
+pub const NOM_MAX: usize = 64;
+
+/// Filière acceptée à la création d'une pièce : jamais `Filiere::Deux`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FiliereCreation {
+    Build123d,
+    Blender,
+}
+
+/// Pourquoi la création du dossier de la pièce est refusée.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusDeCreation {
+    NomInvalide(String),
+    NomTropLong(usize),
+    DejaExistante(String),
+    PiecesInvalide(String),
+    Ecriture(String),
+}
+
+impl fmt::Display for RefusDeCreation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RefusDeCreation::NomInvalide(nom) => {
+                let apercu: String = nom.chars().take(NOM_MAX).collect();
+                write!(f, "nom de pièce invalide : {apercu:?}")
+            }
+            RefusDeCreation::NomTropLong(max) => write!(f, "nom trop long ({max} caractères max)"),
+            RefusDeCreation::DejaExistante(nom) => write!(f, "pièce déjà existante : {nom}"),
+            RefusDeCreation::PiecesInvalide(raison) => {
+                write!(f, "dossier pieces/ indisponible : {raison}")
+            }
+            RefusDeCreation::Ecriture(raison) => write!(f, "écriture impossible : {raison}"),
+        }
+    }
+}
+
+fn ecrire_nouveau(chemin: &Path, contenu: &[u8]) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(chemin)?
+        .write_all(contenu)
+}
+
+/// Crée atomiquement `pieces/<nom>/` avec son fichier source minimal et `NOTES.md`, sans suivre
+/// de lien symbolique ni écraser un dossier existant.
+pub fn creer_piece(
+    racine: &Path,
+    nom: &str,
+    filiere: FiliereCreation,
+) -> Result<(), RefusDeCreation> {
+    creer_piece_avec(racine, nom, filiere, ecrire_nouveau)
+}
+
+fn creer_piece_avec(
+    racine: &Path,
+    nom: &str,
+    filiere: FiliereCreation,
+    ecrire: impl Fn(&Path, &[u8]) -> io::Result<()>,
+) -> Result<(), RefusDeCreation> {
+    if !nom_valide(nom) {
+        return Err(RefusDeCreation::NomInvalide(nom.to_owned()));
+    }
+    if nom.len() > NOM_MAX {
+        return Err(RefusDeCreation::NomTropLong(NOM_MAX));
+    }
+    let pieces = racine.join("pieces");
+    let meta = fs::symlink_metadata(&pieces)
+        .map_err(|erreur| RefusDeCreation::PiecesInvalide(erreur.to_string()))?;
+    if !meta.file_type().is_dir() {
+        return Err(RefusDeCreation::PiecesInvalide(
+            "n'est pas un dossier réel".to_owned(),
+        ));
+    }
+    let dossier = pieces.join(nom);
+    if let Err(erreur) = fs::create_dir(&dossier) {
+        return Err(if erreur.kind() == io::ErrorKind::AlreadyExists {
+            RefusDeCreation::DejaExistante(nom.to_owned())
+        } else {
+            RefusDeCreation::Ecriture(erreur.to_string())
+        });
+    }
+    let (fichier, entete) = match filiere {
+        FiliereCreation::Build123d => (
+            "piece.py",
+            format!("\"\"\"Pièce {nom} (build123d).\"\"\"\n"),
+        ),
+        FiliereCreation::Blender => ("scene.py", format!("\"\"\"Pièce {nom} (Blender).\"\"\"\n")),
+    };
+    let notes = format!("# {nom}\n");
+    let resultat = ecrire(&dossier.join(fichier), entete.as_bytes())
+        .and_then(|()| ecrire(&dossier.join("NOTES.md"), notes.as_bytes()));
+    if let Err(erreur) = resultat {
+        let _ = fs::remove_dir_all(&dossier);
+        return Err(RefusDeCreation::Ecriture(erreur.to_string()));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -197,6 +300,129 @@ mod tests {
     fn sans_dossier_pieces_l_inventaire_est_vide() {
         let racine: PathBuf = dossier_jetable("sans-pieces-inventaire");
         assert_eq!(inventaire(&racine), Inventaire::default());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn creer_piece_ecrit_le_squelette_minimal_des_deux_filieres() {
+        let racine = dossier_jetable("creer-piece");
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+        creer_piece(&racine, "support", FiliereCreation::Build123d).unwrap();
+        creer_piece(&racine, "vase", FiliereCreation::Blender).unwrap();
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/support/piece.py")).unwrap(),
+            "\"\"\"Pièce support (build123d).\"\"\"\n"
+        );
+        assert!(!racine.join("pieces/support/scene.py").exists());
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/support/NOTES.md")).unwrap(),
+            "# support\n"
+        );
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/vase/scene.py")).unwrap(),
+            "\"\"\"Pièce vase (Blender).\"\"\"\n"
+        );
+        assert!(!racine.join("pieces/vase/piece.py").exists());
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/vase/NOTES.md")).unwrap(),
+            "# vase\n"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn creer_piece_refuse_nom_invalide_existant_et_liens_symboliques() {
+        use std::os::unix::fs::symlink;
+        let racine = dossier_jetable("creer-refus");
+        // Sans pieces/ : refusé.
+        assert!(matches!(
+            creer_piece(&racine, "neuve", FiliereCreation::Build123d),
+            Err(RefusDeCreation::PiecesInvalide(_))
+        ));
+        // pieces/ lien symbolique : refusé.
+        let cible = racine.join("cible_pieces");
+        fs::create_dir_all(&cible).unwrap();
+        symlink(&cible, racine.join("pieces")).unwrap();
+        assert!(matches!(
+            creer_piece(&racine, "neuve", FiliereCreation::Build123d),
+            Err(RefusDeCreation::PiecesInvalide(_))
+        ));
+        fs::remove_file(racine.join("pieces")).unwrap();
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+
+        for mauvais in ["Test", "1a", "a-b", "../x", ""] {
+            assert_eq!(
+                creer_piece(&racine, mauvais, FiliereCreation::Build123d),
+                Err(RefusDeCreation::NomInvalide(mauvais.to_owned())),
+                "{mauvais:?}"
+            );
+        }
+        // Dossier vide existant, fichier existant, symlink vers dossier ou cassé.
+        fs::create_dir_all(racine.join("pieces/vide")).unwrap();
+        fs::write(racine.join("pieces/fichier"), "").unwrap();
+        symlink(&cible, racine.join("pieces/lien")).unwrap();
+        symlink(racine.join("absent"), racine.join("pieces/casse")).unwrap();
+        for pris in ["vide", "fichier", "lien", "casse"] {
+            assert_eq!(
+                creer_piece(&racine, pris, FiliereCreation::Build123d),
+                Err(RefusDeCreation::DejaExistante(pris.to_owned())),
+                "{pris}"
+            );
+        }
+        assert!(racine.join("pieces/vide").is_dir());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn creer_piece_supprime_le_dossier_si_une_ecriture_echoue() {
+        let racine = dossier_jetable("creer-rollback");
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+        let echec_source = creer_piece_avec(
+            &racine,
+            "rate_source",
+            FiliereCreation::Build123d,
+            |_, _| Err(io::Error::other("disque plein")),
+        );
+        assert!(matches!(echec_source, Err(RefusDeCreation::Ecriture(_))));
+        assert!(!racine.join("pieces/rate_source").exists());
+
+        let echec_notes = creer_piece_avec(
+            &racine,
+            "rate_notes",
+            FiliereCreation::Build123d,
+            |chemin, contenu| {
+                if chemin.file_name().is_some_and(|n| n == "NOTES.md") {
+                    return Err(io::Error::other("notes refusées"));
+                }
+                ecrire_nouveau(chemin, contenu)
+            },
+        );
+        assert!(matches!(echec_notes, Err(RefusDeCreation::Ecriture(_))));
+        assert!(!racine.join("pieces/rate_notes").exists());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn filiere_creation_refuse_deux_en_json_et_creer_piece_borne_la_longueur() {
+        assert_eq!(
+            serde_json::from_str::<FiliereCreation>(r#""build123d""#).unwrap(),
+            FiliereCreation::Build123d
+        );
+        assert_eq!(
+            serde_json::from_str::<FiliereCreation>(r#""blender""#).unwrap(),
+            FiliereCreation::Blender
+        );
+        assert!(serde_json::from_str::<FiliereCreation>(r#""deux""#).is_err());
+        assert!(serde_json::from_str::<FiliereCreation>(r#""autre""#).is_err());
+
+        let racine = dossier_jetable("creer-trop-long");
+        fs::create_dir_all(racine.join("pieces")).unwrap();
+        let trop_long = "a".repeat(NOM_MAX + 1);
+        assert_eq!(
+            creer_piece(&racine, &trop_long, FiliereCreation::Build123d),
+            Err(RefusDeCreation::NomTropLong(NOM_MAX))
+        );
+        assert!(!racine.join("pieces").join(&trop_long).exists());
         fs::remove_dir_all(racine).unwrap();
     }
 }

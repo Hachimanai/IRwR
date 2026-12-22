@@ -14,7 +14,7 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 | `src/lib.rs` | modules purs, testés par `cargo test` sans le runtime Tauri : `racine_du_depot`, `trouver` (un programme dans un `PATH`), puis un module par lot (`inventaire`, `etat`, `affichage`, `surveillance`, `runs`, `cotes`, `preferences`, `bambu`, `terminal`) |
 | `src/terminal.rs` | terminal d'une pièce : pseudo-terminal, `agy` sur la conversation de la pièce puis le shell, registre `sessions.json`, fils lecteur, écrivain et de vie, fermeture au groupe, verrou d'instance, capture du `PATH` du shell |
 | `src/main.rs` | colle Tauri : racine du dépôt, fenêtre, garde de navigation, trace de chargement ; enregistre les commandes de `src/commandes.rs` ; retient la fermeture de la fenêtre (bandeau de l'écran), ferme sans bandeau sur un signal (SIGINT, SIGTERM, SIGHUP) ; arrête les terminaux et les runs à la sortie |
-| `src/commandes.rs` | commandes `atelier`, `generer`, `arreter`, `ecrire_cote`, `preferences`, `noter_preferences`, `ouvrir_bambu`, `tracer_ecran`, `terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`, `terminal_fermer`, `terminal_lu`, `quitter` et `fermeture_montree` ; événements `affichage` (cotes, export et terminal de chaque pièce compris) et `fermeture` ; portée du protocole asset, fils de surveillance et des runs, état `Mutex<Terminaux>` |
+| `src/commandes.rs` | commandes `atelier`, `creer_piece`, `generer`, `arreter`, `ecrire_cote`, `preferences`, `noter_preferences`, `ouvrir_bambu`, `tracer_ecran`, `terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`, `terminal_fermer`, `terminal_lu`, `quitter` et `fermeture_montree` ; événements `affichage` (avec `revision` monotone, cotes, export et terminal de chaque pièce) et `fermeture` ; portée du protocole asset, fils de surveillance et des runs, état `Mutex<Terminaux>` |
 | `build.rs` | `COMMANDES` : la liste des commandes Tauri, filtrées par les capabilities |
 | `capabilities/` | permissions de la fenêtre `main` |
 | `tauri.conf.json` | fenêtre (minimum 1100 × 480), CSP, `frontendDist: "ui"`, `withGlobalTauri` |
@@ -47,18 +47,20 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 - **Sécurité Tauri** :
   - CSP sans aucune origine distante ;
   - permissions (capabilities) limitées au dépôt ;
-  - `ecrire_cote` reste la seule commande qui écrit un fichier du dépôt, et seulement
-    `pieces/<nom>/piece.py` ou `scene.py` ; `noter_preferences` écrit hors du dépôt, dans
-    `preferences.json` du dossier de configuration de l'appli, comme le verrou
-    `terminaux.lock` ; `terminal_ecrire` transmet des frappes à un processus que l'écran n'a
-    pas choisi ;
+  - `ecrire_cote` et `creer_piece` sont les seules commandes qui écrivent dans le dépôt :
+    `ecrire_cote` ne modifie que `pieces/<nom>/piece.py` ou `scene.py` ; `creer_piece` ne crée
+    qu'un nouveau dossier `pieces/<nom>/` (validé par `nom_valide`, refusant tout existant et
+    tout lien symbolique, avec `piece.py` ou `scene.py` et `NOTES.md`) ; `noter_preferences`
+    écrit hors du dépôt, dans `preferences.json` du dossier de configuration de l'appli, comme
+    le verrou `terminaux.lock` ; `terminal_ecrire` transmet des frappes à un processus que
+    l'écran n'a pas choisi ;
   - `<nom>` validé par la règle de nom avant tout usage ;
   - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`,
-    `terminal_fermer`, `terminal_lu`) : l'écran ne donne que le nom, la taille, les frappes et
-    les octets affichés ; Rust choisit programme, arguments, dossier et environnement (hérité,
-    sans `ANTIGRAVITY_*`, avec `AGY_CLI_GRAPHICS=off`, `AGY_CLI_OSC94=off`, `IRWR_PIECE` et
-    `IRWR_SESSIONS`). Ouvrir lance seulement pour une pièce de
-    l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
+    `terminal_fermer`, `terminal_lu`) : l'écran ne donne que le nom, la taille, les frappes,
+    les octets affichés et le booléen `nouvelle` ; Rust choisit programme, arguments, dossier
+    et environnement (hérité, sans `ANTIGRAVITY_*`, avec `AGY_CLI_GRAPHICS=off`,
+    `AGY_CLI_OSC94=off`, `IRWR_PIECE` et `IRWR_SESSIONS`). Ouvrir lance seulement pour une
+    pièce de l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
     terminaux vivants, pièce disparue comprise, et `arreter` sur l'inventaire ou un terminal
     vivant ;
   - menace acceptée : une page compromise taperait des commandes avec les droits de
@@ -117,7 +119,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   terminal (xterm, barre, boutons de son en-tête), F6 revient à la pièce affichée de la
   liste ; hors de la zone, F6 va au terminal de la pièce affichée, sinon au premier bouton de
   son en-tête. Échap sur l'en-tête du terminal annule sa confirmation de fermeture ;
-  ↑↓ sur la barre change la hauteur d'une ligne. Ctrl+Entrée valide un champ de cote modifié,
+  ↑↓ sur la barre change la hauteur d'une ligne. Dans `#formulaire-nouvelle`, Ctrl+Entrée ne
+  lance pas Générer, Entrée soumet si valide (ou annule sur Annuler) et Échap ferme le bloc
+  uniquement quand le focus y est (verrouillé pendant l'appel en vol). Ctrl+Entrée valide un champ de cote modifié,
   Générer ailleurs ; Entrée ou la sortie d'un champ l'écrit ; Échap remet le champ, arrête le run depuis la ligne
   d'état, sinon ferme la vue en grand ; ↑↓ dans la liste, qui ne compte qu'un arrêt de
   tabulation et ne note la pièce affichée qu'après 300 ms sans nouveau pas. Un clic sur
@@ -219,7 +223,8 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     par `chef_sorti`, puis SIGKILL du groupe et récolte, comme les runs ; fermer envoie SIGHUP,
     SIGTERM 0,5 s après, SIGKILL à 2 s, depuis un fil ;
   - `agy --conversation <id>` si une conversation valide figure dans `sessions.json` du dossier
-    de configuration de l'appli, sinon `agy` nu ; le hook `SessionStart`
+    de configuration de l'appli, `agy --no-server -i /nouvelle-piece` à la création d'une
+    pièce depuis l'Établi, sinon `agy` nu ; le hook `SessionStart`
     (`.agents/hooks.json` → `.agents/hooks/session_start.py`) y enregistre la conversation au
     premier message et injecte le contexte `IRWR_PIECE` ; une conversation supprimée côté disque
     ouvre simplement une session neuve ;
