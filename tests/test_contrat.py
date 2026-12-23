@@ -752,22 +752,26 @@ def test_generer_lot_isole_sys_modules_et_empreintes(depot):
         assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
 
 
-def test_generer_lot_sigterm_meme_pgid_interrompt_en_130(depot, tmp_path):
+@pytest.mark.parametrize("signe", [signal.SIGTERM, signal.SIGINT])
+def test_generer_lot_sigterm_meme_pgid_interrompt_en_130(depot, tmp_path, signe):
     depot.ecrire("mon_lot/a", SYNCHRONISEE)
     depot.boite("mon_lot/b")
     synchro = fifos(tmp_path / "synchro")
-    run = lancer(depot, "mon_lot", synchro)
+    run = lancer(depot, "mon_lot", synchro, uv=True)
     try:
         attendre_pret(synchro, run)
         en_cours = depot.etat("mon_lot/a")
         assert en_cours["etat"] == "en cours"
         # Même PGID : le signal envoyé au groupe du lot arrête la sous-pièce et la boucle parente.
         assert en_cours["groupe"] == os.getpgid(run.pid)
-        os.killpg(run.pid, signal.SIGTERM)
+        os.killpg(run.pid, signe)
         assert run.wait(DELAI) == 130
     finally:
-        arreter(run)
+        _, erreur = arreter(run)
     etat_a = depot.etat("mon_lot/a")
     assert (etat_a["etat"], etat_a["code"]) == ("interrompu", 130)
+    assert_comme_l_exemple(etat_a, "interrompu")
+    assert "Traceback" not in erreur.decode()
+    assert not (depot.out / "mon_lot" / "a.json.tmp").exists()
     assert depot.verrou_libre("mon_lot/a")
     assert not (depot.out / "mon_lot" / "b.json").exists(), "la sous-pièce suivante ne doit pas partir"

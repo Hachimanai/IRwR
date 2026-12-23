@@ -1,6 +1,7 @@
 import os
 import pty
 import select
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -366,8 +367,18 @@ def test_inventaire_lots_ebauches_hybrides_et_profondeur(depot):
 
 
 def test_generer_sous_piece_en_miroir_et_modules_isoles(depot):
-    depot.boite("lot_a/socle", x=20)
-    depot.boite("lot_b/socle", x=30)
+    depot.ecrire(
+        "lot_a/socle",
+        "from build123d import Align, Box\n"
+        "assert __name__ == 'piece_lot_a__socle', __name__\n"
+        "def construire():\n    return Box(20, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))\n",
+    )
+    depot.ecrire(
+        "lot_b/socle",
+        "from build123d import Align, Box\n"
+        "assert __name__ == 'piece_lot_b__socle', __name__\n"
+        "def construire():\n    return Box(30, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))\n",
+    )
     assert depot.generer("lot_a/socle") == 0
     assert depot.generer("lot_b/socle") == 0
     assert depot.fichiers("lot_a/socle") == sorted(PNG + ["socle.step", "socle.stl"])
@@ -377,20 +388,24 @@ def test_generer_sous_piece_en_miroir_et_modules_isoles(depot):
     assert "lot_a/socle/socle.step" in depot.etat("lot_a/socle")["fichiers"]
 
 
-def test_generer_lot_continue_apres_echec_et_respecte_sortie(depot, tmp_path, capsys):
-    depot.boite("mon_lot/a", x=20)
-    depot.boite("mon_lot/b", x=300)  # ÉCHEC (trop grand)
-    depot.boite("mon_lot/c", x=25)
+def test_generer_lot_continue_apres_echec_avec_notes_et_chemins_relatifs(depot, tmp_path, capsys, monkeypatch):
+    sous = type(depot)(tmp_path / "projet")
+    sous.boite("mon_lot/a", x=20)
+    sous.boite("mon_lot/b", x=300)  # ÉCHEC (trop grand)
+    sous.boite("mon_lot/c", x=25)
+    # Un lot portant NOTES.md à sa racine ne doit jamais être pris pour une ébauche.
+    (sous.racine / "pieces" / "mon_lot" / "NOTES.md").write_text("# mon_lot\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["mon_lot"], racine=Path("projet"), sortie=Path("sortie_lot")) == 1
+    assert not sous.out.exists()
     ailleurs = tmp_path / "sortie_lot"
-    assert depot.generer("mon_lot", sortie=ailleurs) == 1
-    assert not depot.out.exists()
-    assert depot.etat("mon_lot/a", base=ailleurs)["etat"] == "OK"
-    assert depot.etat("mon_lot/b", base=ailleurs)["etat"] == "ÉCHEC"
-    assert depot.etat("mon_lot/c", base=ailleurs)["etat"] == "OK"
+    assert sous.etat("mon_lot/a", base=ailleurs)["etat"] == "OK"
+    assert sous.etat("mon_lot/b", base=ailleurs)["etat"] == "ÉCHEC"
+    assert sous.etat("mon_lot/c", base=ailleurs)["etat"] == "OK"
     assert "lot mon_lot : 2/3 OK" in capsys.readouterr().out
 
 
-def test_generer_ebauche_et_hybride_refuses_sans_out(depot, capsys):
+def test_generer_ebauche_hybride_et_sous_piece_en_erreur_sans_out(depot, capsys):
     (depot.racine / "pieces" / "ebauche").mkdir(parents=True)
     (depot.racine / "pieces" / "ebauche" / "NOTES.md").write_text("# ebauche\n", encoding="utf-8")
     assert depot.generer("ebauche") == 2
@@ -405,8 +420,16 @@ def test_generer_ebauche_et_hybride_refuses_sans_out(depot, capsys):
     assert "hybride" in capsys.readouterr().err
     assert not depot.out.exists()
 
+    depot.boite("mon_lot/mixte")
+    (depot.racine / "pieces" / "mon_lot" / "mixte" / "scene.py").write_text("", encoding="utf-8")
+    assert depot.generer("mon_lot/mixte") == 2
+    assert "piece.py et scene.py" in capsys.readouterr().err
+    assert depot.generer("mon_lot/inconnue") == 2
+    assert "inconnue" in capsys.readouterr().err
+    assert not depot.out.exists()
 
-def test_hors_terminal_et_menu_avec_lots(depot, capsys, monkeypatch, terminal):
+
+def test_hors_terminal_et_vrai_menu_avec_lots(depot, capsys, monkeypatch):
     depot.boite("alpha")
     depot.boite("mon_lot/a")
     depot.boite("mon_lot/b")
@@ -414,15 +437,14 @@ def test_hors_terminal_et_menu_avec_lots(depot, capsys, monkeypatch, terminal):
     assert depot.generer() == 0
     assert "alpha, mon_lot/a, mon_lot/b" in capsys.readouterr().out
 
-    vus = terminal("mon_lot/a")
-    assert depot.generer() == 0
-    choix = vus[0]
-    assert choix[0] == "alpha"
-    assert choix[1].title == "mon_lot (tout le lot)" and choix[1].value == "mon_lot"
-    assert choix[2:] == ["mon_lot/a", "mon_lot/b"]
+    choix = generer._choix_du_menu(generer.inventaire(depot.racine)[0])
+    assert taper("tout" + ENTREE, choix) == "mon_lot"
+    assert taper("mon_lot/b" + ENTREE, choix) == "mon_lot/b"
+    assert taper("zzz" + ENTREE + CTRL_C, choix) is None
 
 
-def test_segment_trop_long_refuse(depot, capsys):
-    assert depot.generer("a" * 65) == 2
-    assert depot.generer("lot/" + "a" * 65) == 2
+@pytest.mark.parametrize("cible", ["a" * 65, "lot/" + "a" * 65, "a" * 65 + "/piece"])
+def test_segment_trop_long_refuse(depot, capsys, cible):
+    assert depot.generer(cible) == 2
     assert "invalide" in capsys.readouterr().err
+    assert not depot.out.exists()

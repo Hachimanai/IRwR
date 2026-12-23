@@ -36,6 +36,9 @@ from PIL import Image
 
 demande = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 reponse = json.loads(Path(demande["scene"]).read_text())
+racine_attendue = reponse.pop("exiger_racine", None)
+if racine_attendue is not None and demande.get("racine") != racine_attendue:
+    reponse = {{"erreur": f"racine inattendue : {{demande.get('racine')!r}} != {{racine_attendue!r}}\\n"}}
 if reponse.pop("dormir", 0):
     time.sleep(30)
 if reponse.pop("planter", False):
@@ -333,15 +336,19 @@ def test_reel_sys_exit_dans_une_scene_garde_les_dependances(depot, capsys):
     assert "SystemExit" in depot.log("cube")
 
 
-def test_sous_piece_blender_en_miroir(depot, faux_blender):
-    depot.scene("mon_lot/gauche", {"mesures": CUBE, "rendre": True})
-    assert depot.generer("mon_lot/gauche") == 0
-    assert depot.fichiers("mon_lot/gauche") == sorted(PNG + ["gauche.stl", "gauche.blend"])
-    etat = depot.etat("mon_lot/gauche")
-    assert (etat["etat"], etat["code"]) == ("OK", 0)
-    assert etat["log"] == "mon_lot/gauche.log"
-    assert "mon_lot/gauche/gauche.stl" in etat["fichiers"]
-    assert "mon_lot/gauche/gauche.blend" in etat["fichiers"]
+def test_sous_piece_et_lot_blender_en_miroir(depot, faux_blender):
+    racine = str(depot.racine.resolve())
+    depot.scene("mon_lot/gauche", {"mesures": CUBE, "rendre": True, "exiger_racine": racine})
+    depot.scene("mon_lot/droite", {"mesures": CUBE, "rendre": True, "exiger_racine": racine})
+    assert depot.generer("mon_lot") == 0
+    for feuille in ("gauche", "droite"):
+        identifiant = f"mon_lot/{feuille}"
+        assert depot.fichiers(identifiant) == sorted(PNG + [f"{feuille}.stl", f"{feuille}.blend"])
+        etat = depot.etat(identifiant)
+        assert (etat["etat"], etat["code"]) == ("OK", 0)
+        assert etat["log"] == f"{identifiant}.log"
+        assert f"{identifiant}/{feuille}.stl" in etat["fichiers"]
+        assert f"{identifiant}/{feuille}.blend" in etat["fichiers"]
 
 
 @REEL

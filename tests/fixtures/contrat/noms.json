@@ -2,5 +2,5 @@
   "valides": ["a", "gachette", "eprouvette_jeux", "p2", "range_epice_4x5", "a_", "x0_1", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
   "invalides": ["", "1abc", "_abc", "Majuscule", "a-b", "a b", "a.b", "../x", "a/b", "é", "pieceé", "x\u001b[31mrouge", "a\n", " a"],
   "ids_valides": ["a", "gachette", "eprouvette_jeux", "cadeau_didier/boulon", "range_epice/gauche", "a/b", "x0_1/p2", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
-  "ids_invalides": ["", "1abc", "_abc", "Majuscule", "a-b", "a/B", "A/b", "a/", "/b", "a//b", "a/b/c", "../x", "a/../b", "a/.", "a/..", "a/1b", "a/b-c", "a/b.c", "a/é", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lot/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/piece"]
+  "ids_invalides": ["", "1abc", "_abc", "Majuscule", "a-b", "a/B", "A/b", "a/", "/b", "a//b", "a/b/", "a/b/c", "../x", "a/../b", "a/.", "a/..", "a/1b", "a/_b", "a/b-c", "a/b.c", "a/b c", "a/é", "a/b\n", "a\\b", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "lot/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/piece"]
 }

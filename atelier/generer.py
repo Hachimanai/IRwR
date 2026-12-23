@@ -60,9 +60,13 @@ def _sources(dossier: Path) -> list[Path]:
 def _sous_pieces_brutes(dossier: Path) -> list[str]:
     if not dossier.is_dir():
         return []
+    try:
+        entrees = list(dossier.iterdir())
+    except OSError:
+        return []
     return sorted(
         sous.name
-        for sous in dossier.iterdir()
+        for sous in entrees
         if sous.is_dir() and any((sous / f).is_file() for f in FICHIERS)
     )
 
@@ -94,9 +98,13 @@ def inventaire(racine: Path) -> tuple[list[str], list[str]]:
     pieces = racine / "pieces"
     if not pieces.is_dir():
         return [], []
+    try:
+        dossiers = sorted(pieces.iterdir())
+    except OSError:
+        return [], []
     disponibles: list[str] = []
     ecartes: list[str] = []
-    for dossier in sorted(pieces.iterdir()):
+    for dossier in dossiers:
         if not dossier.is_dir():
             continue
         racine_sources = _sources(dossier)
@@ -253,25 +261,21 @@ def _choix_du_menu(disponibles: list[str]) -> list:
 
 def _generer_lot(lot: str, pieces: list[str], racine: Path, base: Path) -> int:
     """Génère les sous-pièces du lot en sous-processus isolés dans le même groupe de processus."""
+    racine_abs = racine.resolve()
+    base_abs = base.resolve()
     precedents = _intercepter_les_signaux()
     premier_echec = 0
     reussies = 0
     echecs: list[str] = []
+    enfant: subprocess.Popen | None = None
     try:
         for identifiant in pieces:
             enfant = subprocess.Popen(
-                [sys.executable, "-c", _LANCEUR_SOUS_PIECE, identifiant, str(racine), str(base)],
-                cwd=racine,
+                [sys.executable, "-c", _LANCEUR_SOUS_PIECE, identifiant, str(racine_abs), str(base_abs)],
+                cwd=racine_abs,
             )
-            try:
-                code = enfant.wait()
-            except KeyboardInterrupt:
-                try:
-                    enfant.terminate()
-                except OSError:
-                    pass
-                enfant.wait()
-                return ANNULE
+            code = enfant.wait()
+            enfant = None
             if code == ANNULE or code < 0:
                 return ANNULE
             if code == 0:
@@ -280,6 +284,14 @@ def _generer_lot(lot: str, pieces: list[str], racine: Path, base: Path) -> int:
                 echecs.append(f"{identifiant} (code {code})")
                 if premier_echec == 0:
                     premier_echec = code
+    except KeyboardInterrupt:
+        if enfant is not None and enfant.poll() is None:
+            try:
+                enfant.terminate()
+            except OSError:
+                pass
+            enfant.wait()
+        return ANNULE
     finally:
         _restaurer_les_signaux(precedents)
     resume = f"lot {lot} : {reussies}/{len(pieces)} OK"
