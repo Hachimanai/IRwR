@@ -605,4 +605,26 @@ mod tests {
         assert_eq!(lu, Ok(Verrou::Libre), "sonde rendue sans écrivain au tube");
         fs::remove_dir_all(racine).unwrap();
     }
+
+    #[test]
+    fn analyser_et_lire_acceptent_un_identifiant_de_sous_piece_et_refusent_traversee() {
+        let mut valeur = json("ok");
+        valeur["log"] = "cadeau/boulon.log".into();
+        valeur["fichiers"] =
+            serde_json::json!(["cadeau/boulon/boulon.step", "cadeau/boulon/face.png"]);
+        valeur["empreintes"] = serde_json::json!({ "pieces/cadeau/boulon/piece.py": "ab" });
+        let ok = analyser(valeur.to_string().as_bytes(), "cadeau/boulon").unwrap();
+        assert_eq!(ok.log, "cadeau/boulon.log");
+        assert_eq!(
+            ok.fichier(".step").map(String::as_str),
+            Some("cadeau/boulon/boulon.step")
+        );
+
+        let mut mauvais = valeur.clone();
+        mauvais["fichiers"] = serde_json::json!(["cadeau/boulon/../autre/a.step"]);
+        assert!(matches!(
+            analyser(mauvais.to_string().as_bytes(), "cadeau/boulon"),
+            Err(Refus::Chemin(_))
+        ));
+    }
 }

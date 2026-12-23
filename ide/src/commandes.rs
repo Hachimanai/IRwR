@@ -6,7 +6,9 @@ use ide::affichage::{self, Affichage, EtatAffiche, ZoneDuTerminal, affichage};
 use ide::bambu::{self, Lanceur, RefusBambu};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
-use ide::inventaire::{self, Filiere, FiliereCreation, inventaire, nom_valide};
+use ide::inventaire::{
+    self, Entree, Filiere, GenreEntree, IdPiece, id_valide, inventaire, nom_valide,
+};
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
 use ide::surveillance::{Cible, Surveillance};
@@ -44,11 +46,14 @@ pub const EVENEMENT_FERMETURE: &str = "fermeture";
 /// Sans accusé du bandeau dans ce délai, la fenêtre fermée ferme l'appli d'office.
 pub const ACCUSE: Duration = Duration::from_secs(3);
 
-/// Une ligne de la liste : une pièce de l'inventaire, ou une pièce disparue dont le terminal vit
-/// (`filiere`, `cotes` et `export` à `null`).
+/// Une entrée affichée de l'atelier (ébauche, pièce seule, lot, dossier hybride, sous-pièce
+/// d'un lot, ou racine disparue dont le terminal vit).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PieceAffichee {
     pub nom: String,
+    pub libelle: String,
+    pub genre: GenreEntree,
+    pub cle_terminal: String,
     pub filiere: Option<Filiere>,
     pub disparue: bool,
     pub affichage: Affichage,
@@ -56,8 +61,14 @@ pub struct PieceAffichee {
     pub lancement: Option<String>,
     /// Les cotes de la source, `None` sans source unique lisible.
     pub cotes: Option<Lecture>,
-    /// L'export qu'ouvre Bambu Studio, relatif à `out/` ; `None` sans rendu réussi.
+    /// L'export qu'ouvre Bambu Studio pour une pièce seule/sous-pièce, relatif à `out/`.
     pub export: Option<String>,
+    /// Tous les exports valides ouvrables (1 pour une pièce prête, N pour un lot complet).
+    pub exports: Vec<String>,
+    /// Raison d'indisponibilité de Bambu Studio, décidée par le cœur.
+    pub raison_bambu: Option<String>,
+    /// Sous-pièces d'un lot (vide pour toute autre entrée).
+    pub pieces: Vec<PieceAffichee>,
     pub terminal: ZoneDuTerminal,
 }
 
@@ -78,13 +89,55 @@ impl Atelier {
             matches!(
                 p.affichage.etat,
                 EtatAffiche::EnCours | EtatAffiche::EnAttente
-            )
+            ) || p.pieces.iter().any(|s| {
+                matches!(
+                    s.affichage.etat,
+                    EtatAffiche::EnCours | EtatAffiche::EnAttente
+                )
+            })
         })
     }
 }
 
-/// Lit l'inventaire, l'état et le verrou de chaque pièce, et en déduit l'affichage, l'export et
-/// la zone du terminal ; ajoute, après l'inventaire, les pièces disparues dont le terminal vit.
+#[allow(clippy::too_many_arguments)]
+fn photographier_piece(
+    racine: &Path,
+    sortie: &Path,
+    file: &FileDesRuns,
+    bambu: bool,
+    nom: String,
+    libelle: String,
+    cle_terminal: String,
+    filiere: Option<Filiere>,
+    terminal: ZoneDuTerminal,
+) -> PieceAffichee {
+    let (lu, verrou) = etat::lire_avec_verrou(racine, sortie, &nom);
+    let disparue = filiere.is_none();
+    let vu = affichage(&lu, verrou, file.demande(&nom));
+    let vu = if disparue { vu.disparue() } else { vu };
+    let export = filiere.and_then(|f| bambu::export(&lu, &vu, f));
+    let exports: Vec<String> = export.iter().cloned().collect();
+    let raison_bambu = affichage::raison_bambu(bambu, GenreEntree::Piece, exports.len(), 1);
+    PieceAffichee {
+        lancement: file.erreur(&nom).map(str::to_owned),
+        cotes: filiere.and_then(|_| cotes::lire(racine, &nom)),
+        affichage: vu,
+        export,
+        exports,
+        raison_bambu,
+        pieces: Vec::new(),
+        terminal,
+        disparue,
+        genre: GenreEntree::Piece,
+        cle_terminal,
+        libelle,
+        nom,
+        filiere,
+    }
+}
+
+/// Lit l'inventaire (`Ebauche`, `Piece`, `Lot`, `Hybride`), l'état et le verrou de chaque pièce
+/// et sous-pièce, et ajoute les racines disparues dont le terminal vit.
 pub fn photographier(
     racine: &Path,
     file: &FileDesRuns,
@@ -93,38 +146,137 @@ pub fn photographier(
 ) -> Atelier {
     let sortie = racine.join("out");
     let trouve = inventaire(racine);
-    let disparues: Vec<(String, Option<Filiere>)> = terminaux
-        .vies
-        .iter()
-        .filter(|(nom, vie)| vie.vivante() && !trouve.pieces.iter().any(|p| &p.nom == *nom))
-        .map(|(nom, _)| (nom.clone(), None))
-        .collect();
-    let pieces = trouve
-        .pieces
-        .into_iter()
-        .map(|piece| (piece.nom, Some(piece.filiere)))
-        .chain(disparues)
-        .map(|(nom, filiere)| {
-            let (lu, verrou) = etat::lire_avec_verrou(racine, &sortie, &nom);
-            let disparue = filiere.is_none();
-            let vu = affichage(&lu, verrou, file.demande(&nom));
-            let vu = if disparue { vu.disparue() } else { vu };
-            PieceAffichee {
-                export: filiere.and_then(|f| bambu::export(&lu, &vu, f)),
-                affichage: vu,
-                lancement: file.erreur(&nom).map(str::to_owned),
-                cotes: filiere.and_then(|_| cotes::lire(racine, &nom)),
-                terminal: affichage::terminal(
-                    terminaux.vies.get(&nom),
-                    terminaux.indisponible.as_ref(),
-                    disparue,
-                ),
-                disparue,
-                nom,
-                filiere,
+    let mut pieces = Vec::new();
+    for entree in &trouve.entrees {
+        let nom = entree.nom().to_owned();
+        let zone = affichage::terminal(
+            terminaux.vies.get(&nom),
+            terminaux.indisponible.as_ref(),
+            false,
+        );
+        match entree {
+            Entree::Ebauche { .. } => {
+                pieces.push(PieceAffichee {
+                    libelle: nom.clone(),
+                    cle_terminal: nom.clone(),
+                    nom,
+                    genre: GenreEntree::Ebauche,
+                    filiere: None,
+                    disparue: false,
+                    affichage: Affichage::ebauche(),
+                    lancement: None,
+                    cotes: None,
+                    export: None,
+                    exports: Vec::new(),
+                    raison_bambu: affichage::raison_bambu(bambu, GenreEntree::Ebauche, 0, 0),
+                    pieces: Vec::new(),
+                    terminal: zone,
+                });
             }
-        })
-        .collect();
+            Entree::Hybride { .. } => {
+                pieces.push(PieceAffichee {
+                    libelle: nom.clone(),
+                    cle_terminal: nom.clone(),
+                    nom,
+                    genre: GenreEntree::Hybride,
+                    filiere: None,
+                    disparue: false,
+                    affichage: Affichage::hybride(),
+                    lancement: None,
+                    cotes: None,
+                    export: None,
+                    exports: Vec::new(),
+                    raison_bambu: affichage::raison_bambu(bambu, GenreEntree::Hybride, 0, 0),
+                    pieces: Vec::new(),
+                    terminal: zone,
+                });
+            }
+            Entree::Piece { filiere, .. } => {
+                pieces.push(photographier_piece(
+                    racine,
+                    &sortie,
+                    file,
+                    bambu,
+                    nom.clone(),
+                    nom.clone(),
+                    nom,
+                    Some(*filiere),
+                    zone,
+                ));
+            }
+            Entree::Lot {
+                pieces: enfants, ..
+            } => {
+                let sous_pieces: Vec<PieceAffichee> = enfants
+                    .iter()
+                    .map(|enfant| {
+                        let libelle = IdPiece::analyser(&enfant.nom)
+                            .map(|id| id.feuille().to_owned())
+                            .unwrap_or_else(|| enfant.nom.clone());
+                        photographier_piece(
+                            racine,
+                            &sortie,
+                            file,
+                            bambu,
+                            enfant.nom.clone(),
+                            libelle,
+                            nom.clone(),
+                            Some(enfant.filiere),
+                            zone.clone(),
+                        )
+                    })
+                    .collect();
+                let affichages: Vec<Affichage> =
+                    sous_pieces.iter().map(|s| s.affichage.clone()).collect();
+                let vu = affichage::lot(&affichages);
+                let lancement = sous_pieces.iter().find_map(|s| s.lancement.clone());
+                let presents: Vec<String> = sous_pieces
+                    .iter()
+                    .filter_map(|s| s.export.clone())
+                    .collect();
+                let total = sous_pieces.len();
+                let exports = if presents.len() == total && total > 0 {
+                    presents.clone()
+                } else {
+                    Vec::new()
+                };
+                let raison_bambu =
+                    affichage::raison_bambu(bambu, GenreEntree::Lot, presents.len(), total);
+                pieces.push(PieceAffichee {
+                    libelle: nom.clone(),
+                    cle_terminal: nom.clone(),
+                    nom,
+                    genre: GenreEntree::Lot,
+                    filiere: None,
+                    disparue: false,
+                    affichage: vu,
+                    lancement,
+                    cotes: None,
+                    export: None,
+                    exports,
+                    raison_bambu,
+                    pieces: sous_pieces,
+                    terminal: zone,
+                });
+            }
+        }
+    }
+    for (nom, vie) in &terminaux.vies {
+        if vie.vivante() && !trouve.est_racine(nom) {
+            let zone = affichage::terminal(Some(vie), terminaux.indisponible.as_ref(), true);
+            pieces.push(photographier_piece(
+                racine,
+                &sortie,
+                file,
+                bambu,
+                nom.clone(),
+                nom.clone(),
+                nom.clone(),
+                None,
+                zone,
+            ));
+        }
+    }
     Atelier {
         revision: 0,
         sortie: sortie.to_string_lossy().into_owned(),
@@ -326,12 +478,35 @@ impl Serialize for ErreurDeCommande {
     }
 }
 
-/// Le nom venu de l'écran, validé par la règle de nom puis trouvé dans l'inventaire.
-fn verifier(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
+/// Valide un identifiant générable (pièce seule, sous-pièce ou lot) et rend les cibles à lancer.
+fn cibles_generables(racine: &Path, nom: &str) -> Result<Vec<String>, ErreurDeCommande> {
+    if !id_valide(nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom.to_owned()));
+    }
+    let trouve = inventaire(racine);
+    trouve
+        .cibles_generables(nom)
+        .ok_or_else(|| ErreurDeCommande::PieceInconnue(nom.to_owned()))
+}
+
+/// Valide une pièce seule ou sous-pièce (`ecrire_cote`).
+fn verifier_piece_ou_sous_piece(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
+    if !id_valide(nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom.to_owned()));
+    }
+    if !inventaire(racine).est_piece_ou_sous_piece(nom) {
+        return Err(ErreurDeCommande::PieceInconnue(nom.to_owned()));
+    }
+    Ok(())
+}
+
+/// Valide une clé racine présente dans l'inventaire (`terminal_ouvrir` : ébauche, pièce, lot ou
+/// hybride).
+fn verifier_racine(racine: &Path, nom: &str) -> Result<(), ErreurDeCommande> {
     if !nom_valide(nom) {
         return Err(ErreurDeCommande::NomInvalide(nom.to_owned()));
     }
-    if !inventaire(racine).pieces.iter().any(|p| p.nom == nom) {
+    if !inventaire(racine).est_racine(nom) {
         return Err(ErreurDeCommande::PieceInconnue(nom.to_owned()));
     }
     Ok(())
@@ -343,15 +518,13 @@ pub fn atelier(ecran: State<'_, Mutex<Ecran>>) -> Atelier {
     verrouiller(&ecran).atelier.clone()
 }
 
-/// Crée une nouvelle pièce minimale sous `pieces/<nom>/`, enregistre ses empreintes pour éviter
-/// un run initial et renvoie l'atelier rafraîchi.
+/// Crée une nouvelle ébauche `pieces/<nom>/NOTES.md` et renvoie l'atelier rafraîchi.
 #[tauri::command]
 pub fn creer_piece<R: Runtime>(
     app: AppHandle<R>,
     runs: State<'_, Mutex<Runs>>,
     terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
-    filiere: FiliereCreation,
 ) -> Result<Atelier, ErreurDeCommande> {
     if !nom_valide(&nom) {
         return Err(ErreurDeCommande::NomInvalide(nom));
@@ -367,15 +540,14 @@ pub fn creer_piece<R: Runtime>(
         }
     }
     let racine = runs.racine().to_path_buf();
-    inventaire::creer_piece(&racine, &nom, filiere)
+    inventaire::creer_piece(&racine, &nom)
         .map_err(|erreur| ErreurDeCommande::Creation(erreur.to_string()))?;
     runs.noter_creation(&nom);
     drop(runs);
     Ok(rafraichir(&app))
 }
 
-/// Générer : un run de la pièce, lancé par le fil des runs. Pendant un run de l'appli, rien de
-/// plus ; derrière un run de terminal, un seul attend.
+/// Générer : un run de la pièce, de la sous-pièce ou de toutes les sous-pièces d'un lot.
 #[tauri::command]
 pub fn generer(
     runs: State<'_, Mutex<Runs>>,
@@ -383,14 +555,14 @@ pub fn generer(
     nom: String,
 ) -> Result<(), ErreurDeCommande> {
     let mut runs = verrouiller(&runs);
-    verifier(runs.racine(), &nom)?;
-    runs.demander(&nom, Declencheur::Bouton, Instant::now());
+    let cibles = cibles_generables(runs.racine(), &nom)?;
+    runs.demander_plusieurs(&cibles, Declencheur::Bouton, Instant::now());
     drop(runs);
     pilote.reveiller();
     Ok(())
 }
 
-/// Arrêter : le run de l'appli, ou celui d'un terminal qu'admet la garde `groupe_a_signaler`.
+/// Arrêter : le run de la pièce, de la sous-pièce ou de toutes les sous-pièces d'un lot.
 /// Le groupe du chef d'un terminal vivant n'est jamais signalé.
 #[tauri::command]
 pub fn arreter(
@@ -402,21 +574,22 @@ pub fn arreter(
     let mut runs = verrouiller(&runs);
     // Ordre des verrous : `Runs`, puis `Terminaux`.
     let terminaux = verrouiller(&terminaux);
-    // Une pièce disparue s'arrête tant que son terminal vit.
-    if vivant(&terminaux, &nom).is_err() {
-        verifier(runs.racine(), &nom)?;
-    }
+    let cibles = match cibles_generables(runs.racine(), &nom) {
+        Ok(cibles) => cibles,
+        Err(_) if vivant(&terminaux, &nom).is_ok() => vec![nom.clone()],
+        Err(erreur) => return Err(erreur),
+    };
     let interdits = terminaux.groupes();
     drop(terminaux);
-    runs.arreter(&nom, Instant::now(), &interdits)
+    runs.arreter_plusieurs(&cibles, Instant::now(), &interdits)
         .map_err(ErreurDeCommande::Arret)?;
     drop(runs);
     pilote.reveiller();
     Ok(())
 }
 
-/// Écrit une cote littérale dans la source de la pièce, si le fichier est encore celui dont
-/// l'écran a reçu l'empreinte (`ecrire_cote` et `creer_piece` écrivent dans le dépôt).
+/// Écrit une cote littérale dans la source d'une pièce ou sous-pièce, si le fichier est encore
+/// celui dont l'écran a reçu l'empreinte.
 #[tauri::command]
 pub fn ecrire_cote(
     runs: State<'_, Mutex<Runs>>,
@@ -427,7 +600,7 @@ pub fn ecrire_cote(
     saisie: String,
 ) -> Result<Retour, ErreurDeCommande> {
     let racine = verrouiller(&runs).racine().to_path_buf();
-    verifier(&racine, &nom)?;
+    verifier_piece_ou_sous_piece(&racine, &nom)?;
     let demande = Demande {
         constante,
         ligne,
@@ -437,8 +610,8 @@ pub fn ecrire_cote(
     cotes::ecrire(&racine, &nom, &demande).map_err(ErreurDeCommande::Cote)
 }
 
-/// Les préférences à l'ouverture : la dernière pièce affichée, ou la plus récemment modifiée si
-/// elle a disparu ; fichier absent ou illisible, les défauts.
+/// Les préférences à l'ouverture : `lots_deplies` assaini, dernière sélection ou entrée saine la
+/// plus récemment modifiée ; fichier absent ou illisible, les défauts.
 #[tauri::command]
 pub fn preferences(
     runs: State<'_, Mutex<Runs>>,
@@ -449,20 +622,33 @@ pub fn preferences(
         .as_deref()
         .map(preferences::lire)
         .unwrap_or_default();
-    preferences::a_ouvrir(lues, &racine, &inventaire(&racine).pieces)
+    preferences::a_ouvrir(lues, &racine, &inventaire(&racine))
 }
 
-/// Note la pièce affichée, le dépli des vues, la hauteur et le repli du terminal ; une pièce hors de l'inventaire est refusée.
+/// Note les préférences : valide `derniere_piece` sur l'inventaire, refuse une syntaxe invalide
+/// dans `lots_deplies` et filtre silencieusement les lots absents.
 #[tauri::command]
 pub fn noter_preferences(
     runs: State<'_, Mutex<Runs>>,
     fichier: State<'_, FichierDePreferences>,
-    preferences: Preferences,
+    mut preferences: Preferences,
 ) -> Result<(), ErreurDeCommande> {
     let racine = verrouiller(&runs).racine().to_path_buf();
+    let trouve = inventaire(&racine);
     if let Some(nom) = &preferences.derniere_piece {
-        verifier(&racine, nom)?;
+        if !id_valide(nom) {
+            return Err(ErreurDeCommande::NomInvalide(nom.clone()));
+        }
+        if !trouve.est_cible_selection(nom) {
+            return Err(ErreurDeCommande::PieceInconnue(nom.clone()));
+        }
     }
+    for lot in &preferences.lots_deplies {
+        if !nom_valide(lot) {
+            return Err(ErreurDeCommande::NomInvalide(lot.clone()));
+        }
+    }
+    preferences.lots_deplies = preferences::filtrer_lots(&preferences.lots_deplies, &trouve);
     let fichier = verrouiller(&fichier.0);
     let chemin = fichier.as_deref().ok_or_else(|| {
         ErreurDeCommande::Preferences("dossier de configuration introuvable".to_owned())
@@ -471,26 +657,64 @@ pub fn noter_preferences(
         .map_err(|e| ErreurDeCommande::Preferences(e.to_string()))
 }
 
-/// Ouvre l'export de la pièce dans Bambu Studio. L'écran ne donne que le nom : le fichier est
-/// l'export de l'atelier affiché, validé dans `out/<nom>/` avant le lancement.
+/// Ouvre les exports validés d'une pièce, sous-pièce ou lot dans Bambu Studio.
 #[tauri::command]
 pub fn ouvrir_bambu(ecran: State<'_, Mutex<Ecran>>, nom: String) -> Result<(), ErreurDeCommande> {
-    let (racine, lanceur, export) = {
+    if !id_valide(&nom) {
+        return Err(ErreurDeCommande::NomInvalide(nom));
+    }
+    let (racine, lanceur, paires) = {
         let ecran = verrouiller(&ecran);
-        let export = ecran
-            .atelier
-            .pieces
-            .iter()
-            .find(|p| p.nom == nom)
-            .and_then(|p| p.export.clone());
-        (ecran.racine.clone(), ecran.bambu.clone(), export)
+        let paires = exports_a_ouvrir(&ecran.atelier, &nom);
+        (ecran.racine.clone(), ecran.bambu.clone(), paires)
     };
-    verifier(&racine, &nom)?;
+    let _ = cibles_generables(&racine, &nom)?;
     let lanceur = lanceur.ok_or(ErreurDeCommande::Bambu(RefusBambu::Introuvable))?;
-    let export = export.ok_or(ErreurDeCommande::Bambu(RefusBambu::PasDExport))?;
-    let fichier =
-        bambu::valider(&racine.join("out"), &nom, &export).map_err(ErreurDeCommande::Bambu)?;
-    bambu::lancer(&lanceur, &fichier).map_err(ErreurDeCommande::Bambu)
+    if paires.is_empty() {
+        return Err(ErreurDeCommande::Bambu(RefusBambu::PasDExport));
+    }
+    let sortie = racine.join("out");
+    let fichiers: Vec<PathBuf> = paires
+        .iter()
+        .map(|(id, relatif)| bambu::valider(&sortie, id, relatif))
+        .collect::<Result<_, _>>()
+        .map_err(ErreurDeCommande::Bambu)?;
+    bambu::lancer(&lanceur, &fichiers).map_err(ErreurDeCommande::Bambu)
+}
+
+/// Paires `(id_piece, chemin_relatif)` à valider pour Bambu Studio ; vide si incomplet.
+fn exports_a_ouvrir(atelier: &Atelier, nom: &str) -> Vec<(String, String)> {
+    for entree in &atelier.pieces {
+        if entree.nom == nom {
+            return match entree.genre {
+                GenreEntree::Lot => {
+                    if entree.exports.is_empty() {
+                        Vec::new()
+                    } else {
+                        entree
+                            .pieces
+                            .iter()
+                            .filter_map(|s| s.export.as_ref().map(|e| (s.nom.clone(), e.clone())))
+                            .collect()
+                    }
+                }
+                GenreEntree::Piece => entree
+                    .export
+                    .as_ref()
+                    .map(|e| vec![(entree.nom.clone(), e.clone())])
+                    .unwrap_or_default(),
+                GenreEntree::Ebauche | GenreEntree::Hybride => Vec::new(),
+            };
+        }
+        if let Some(sous) = entree.pieces.iter().find(|s| s.nom == nom) {
+            return sous
+                .export
+                .as_ref()
+                .map(|e| vec![(sous.nom.clone(), e.clone())])
+                .unwrap_or_default();
+        }
+    }
+    Vec::new()
 }
 
 /// Étape du démarrage de l'écran, tracée sur stderr après « page chargée ».
@@ -588,7 +812,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
         }
     }
     let racine = verrouiller(&ecran).racine.clone();
-    verifier(&racine, &nom)?;
+    verifier_racine(&racine, &nom)?;
     verrouiller(&terminaux).ouvrir(&nom);
     rafraichir(&app);
     let nouvelle = nouvelle.unwrap_or(false);
@@ -1320,6 +1544,7 @@ mod tests {
             vues_depliees: true,
             hauteur_terminal: 22,
             terminal_replie: true,
+            ..Preferences::default()
         };
         noter_preferences(app.state(), app.state(), notees.clone()).unwrap();
         assert_eq!(preferences::lire(&fichier), notees);
@@ -2401,11 +2626,14 @@ mod tests {
             app.handle().state(),
             app.handle().state(),
             "support_x".to_owned(),
-            FiliereCreation::Build123d,
         )
         .unwrap();
         assert_eq!(cree.revision, 1);
-        assert!(cree.pieces.iter().any(|p| p.nom == "support_x"));
+        assert!(
+            cree.pieces
+                .iter()
+                .any(|p| p.nom == "support_x" && p.genre == GenreEntree::Ebauche)
+        );
         assert!(
             verrouiller(&app.handle().state::<Mutex<Runs>>())
                 .sources_changees(Instant::now())
@@ -2423,7 +2651,6 @@ mod tests {
             app.handle().state(),
             app.handle().state(),
             "neuve".to_owned(),
-            FiliereCreation::Blender,
         );
         assert_eq!(
             refus,
@@ -2452,10 +2679,14 @@ mod tests {
             app.handle().state(),
             app.handle().state(),
             "neuve".to_owned(),
-            FiliereCreation::Blender,
         )
         .unwrap();
-        assert!(recreee.pieces.iter().any(|p| p.nom == "neuve"));
+        assert!(
+            recreee
+                .pieces
+                .iter()
+                .any(|p| p.nom == "neuve" && p.genre == GenreEntree::Ebauche)
+        );
         let rev_avant = recreee.revision;
         // Une erreur disque (pièce déjà existante) remonte sans incrémenter revision.
         assert_eq!(
@@ -2464,7 +2695,6 @@ mod tests {
                 app.handle().state(),
                 app.handle().state(),
                 "neuve".to_owned(),
-                FiliereCreation::Blender,
             ),
             Err(ErreurDeCommande::Creation(
                 "pièce déjà existante : neuve".to_owned()
@@ -2487,10 +2717,143 @@ mod tests {
                 app.handle().state(),
                 app.handle().state(),
                 "Mauvais".to_owned(),
-                FiliereCreation::Build123d,
             ),
             Err(ErreurDeCommande::NomInvalide("Mauvais".to_owned()))
         );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn commandes_gerent_lots_ebauches_hybrides_et_bambu_multi_fichiers() {
+        let racine = depot("lots-cmd");
+        // Lot avec 2 sous-pièces build123d.
+        for sous in ["boulon", "socle"] {
+            fs::create_dir_all(racine.join(format!("pieces/cadeau/{sous}"))).unwrap();
+            fs::write(
+                racine.join(format!("pieces/cadeau/{sous}/piece.py")),
+                "PAS = 10.0\n",
+            )
+            .unwrap();
+            let mut ok: serde_json::Value =
+                serde_json::from_slice(&fs::read(fixtures().join("ok.json")).unwrap()).unwrap();
+            ok["log"] = format!("cadeau/{sous}.log").into();
+            ok["fichiers"] = serde_json::json!([
+                format!("cadeau/{sous}/{sous}.step"),
+                format!("cadeau/{sous}/{sous}.stl")
+            ]);
+            ok["empreintes"] =
+                serde_json::json!({ format!("pieces/cadeau/{sous}/piece.py"): "ab" });
+            fs::create_dir_all(racine.join(format!("out/cadeau/{sous}"))).unwrap();
+            fs::write(
+                racine.join(format!("out/cadeau/{sous}.json")),
+                ok.to_string(),
+            )
+            .unwrap();
+            fs::write(
+                racine.join(format!("out/cadeau/{sous}/{sous}.step")),
+                "step",
+            )
+            .unwrap();
+        }
+        // Ébauche et Hybride.
+        fs::create_dir_all(racine.join("pieces/brouillon")).unwrap();
+        fs::write(racine.join("pieces/brouillon/NOTES.md"), "# brouillon\n").unwrap();
+        fs::create_dir_all(racine.join("pieces/hybride/sous")).unwrap();
+        fs::write(racine.join("pieces/hybride/piece.py"), "").unwrap();
+        fs::write(racine.join("pieces/hybride/sous/piece.py"), "").unwrap();
+
+        let app = tauri::test::mock_app();
+        let lanceur = faux_bambu(&racine);
+        let reg = Reglage {
+            chercher_bambu: Box::new(move || Some(lanceur)),
+            ..reglage(&racine)
+        };
+        preparer(app.handle(), &racine, reg).unwrap();
+        attendre_bambu(&app);
+
+        let vu = atelier(app.state());
+        let lot = vu.pieces.iter().find(|p| p.nom == "cadeau").unwrap();
+        assert_eq!(lot.genre, GenreEntree::Lot);
+        assert_eq!(lot.pieces.len(), 2);
+        assert_eq!(lot.pieces[0].libelle, "boulon");
+        assert_eq!(lot.pieces[0].cle_terminal, "cadeau");
+        assert_eq!(lot.exports.len(), 2);
+        assert_eq!(lot.raison_bambu, None);
+
+        // Ébauche et hybride refusées pour generer/ouvrir_bambu/ecrire_cote, mais admises pour terminal_ouvrir.
+        for refusee in ["brouillon", "hybride"] {
+            assert!(generer(app.state(), app.state(), refusee.into()).is_err());
+            assert!(ouvrir_bambu(app.state(), refusee.into()).is_err());
+        }
+        assert!(
+            ecrire_cote(
+                app.state(),
+                "cadeau".into(),
+                "PAS".into(),
+                1,
+                "ab".into(),
+                "12".into()
+            )
+            .is_err()
+        );
+        let (ouvert_eb, _) = ouvrir_terminal(app.handle(), "brouillon", (80, 24));
+        assert_eq!(ouvert_eb, Ok(()));
+        let (ouvert_hyb, _) = ouvrir_terminal(app.handle(), "hybride", (80, 24));
+        assert_eq!(ouvert_hyb, Ok(()));
+        // Sous-pièce refusée par terminal_ouvrir (seule la clé racine est acceptée).
+        assert!(
+            ouvrir_terminal(app.handle(), "cadeau/boulon", (80, 24))
+                .0
+                .is_err()
+        );
+
+        // Bambu Studio sur le lot ouvre les 2 .step validés.
+        ouvrir_bambu(app.state(), "cadeau".into()).unwrap();
+        let note = racine.join("argv");
+        let fin = Instant::now() + Duration::from_secs(10);
+        while !note.exists() {
+            assert!(Instant::now() < fin, "faux Bambu Studio jamais lancé");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let canon = racine.canonicalize().unwrap();
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            format!(
+                "{}\n{}\n",
+                canon.join("out/cadeau/boulon/boulon.step").display(),
+                canon.join("out/cadeau/socle/socle.step").display()
+            )
+        );
+
+        // noter_preferences refuse une syntaxe invalide dans lots_deplies mais filtre un lot disparu.
+        assert!(
+            noter_preferences(
+                app.state(),
+                app.state(),
+                Preferences {
+                    lots_deplies: vec!["../x".into()],
+                    ..Preferences::default()
+                }
+            )
+            .is_err()
+        );
+        noter_preferences(
+            app.state(),
+            app.state(),
+            Preferences {
+                derniere_piece: Some("cadeau/socle".into()),
+                lots_deplies: vec!["cadeau".into(), "disparu".into()],
+                mode_lot_3d: ide::preferences::ModeLot3d::Origine,
+                ..Preferences::default()
+            },
+        )
+        .unwrap();
+        let lues = preferences(app.state(), app.state());
+        assert_eq!(lues.derniere_piece.as_deref(), Some("cadeau/socle"));
+        assert_eq!(lues.lots_deplies, vec!["cadeau"]);
+        assert_eq!(lues.mode_lot_3d, ide::preferences::ModeLot3d::Origine);
+
+        fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
     }
 

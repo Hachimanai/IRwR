@@ -2,5 +2,7 @@
   "derniere_piece": "ok",
   "vues_depliees": true,
   "hauteur_terminal": 20,
-  "terminal_replie": true
+  "terminal_replie": true,
+  "lots_deplies": [],
+  "mode_lot_3d": "plateau"
 }

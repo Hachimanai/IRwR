@@ -1,14 +1,16 @@
 //! Préférences de l'écran : dernière pièce affichée, dépli « +6 vues », hauteur et repli du
-//! terminal, dans le dossier de configuration de l'appli, hors du dépôt. Absentes ou illisibles,
-//! elles valent les défauts.
+//! terminal, lots dépliés et disposition 3D des lots, dans le dossier de configuration de
+//! l'appli, hors du dépôt. Absentes ou illisibles, elles valent les défauts.
 
-use crate::inventaire::{FICHIERS, Piece};
+use crate::inventaire::{Entree, FICHIERS, Inventaire};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Nom du fichier dans le dossier de configuration de l'appli.
 pub const FICHIER: &str = "preferences.json";
@@ -19,6 +21,15 @@ const TAILLE_MAXIMALE: u64 = 64 * 1024;
 /// Hauteur du terminal par défaut, en lignes.
 const HAUTEUR_TERMINAL: u16 = 15;
 
+/// Disposition 3D globale des lots : côte à côte sur le plateau, ou coordonnées d'origine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModeLot3d {
+    #[default]
+    Plateau,
+    Origine,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
@@ -28,6 +39,10 @@ pub struct Preferences {
     pub hauteur_terminal: u16,
     /// Repli choisi du terminal, commun à toutes les pièces ; jamais le repli imposé par la fenêtre.
     pub terminal_replie: bool,
+    /// Noms racines des lots dépliés dans la liste.
+    pub lots_deplies: Vec<String>,
+    /// Disposition 3D choisie pour les lots, commune à tous les lots.
+    pub mode_lot_3d: ModeLot3d,
 }
 
 impl Default for Preferences {
@@ -37,6 +52,8 @@ impl Default for Preferences {
             vues_depliees: false,
             hauteur_terminal: HAUTEUR_TERMINAL,
             terminal_replie: false,
+            lots_deplies: Vec::new(),
+            mode_lot_3d: ModeLot3d::Plateau,
         }
     }
 }
@@ -108,28 +125,68 @@ pub fn ecrire(fichier: &Path, preferences: &Preferences) -> io::Result<()> {
     ecrit
 }
 
-/// Ce que l'écran rouvre : la dernière pièce si elle est dans l'inventaire, sinon celle à la
-/// source modifiée le plus récemment (égalité : la première par nom).
-pub fn a_ouvrir(lues: Preferences, racine: &Path, pieces: &[Piece]) -> Preferences {
+/// Ne garde de `lots` que les noms de `Entree::Lot` présents dans l'inventaire, sans doublon.
+pub fn filtrer_lots(lots: &[String], inventaire: &Inventaire) -> Vec<String> {
+    let presents: BTreeSet<&str> = inventaire
+        .entrees
+        .iter()
+        .filter_map(|e| match e {
+            Entree::Lot { nom, .. } => Some(nom.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut vus = BTreeSet::new();
+    lots.iter()
+        .filter(|nom| presents.contains(nom.as_str()) && vus.insert(nom.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Ce que l'écran rouvre : `lots_deplies` assaini sur l'inventaire, dernière sélection si encore
+/// présente, sinon l'entrée saine (`Piece`, `Lot`, `Ebauche`) la plus récemment modifiée (repli
+/// `Hybride` en dernier recours).
+pub fn a_ouvrir(mut lues: Preferences, racine: &Path, inventaire: &Inventaire) -> Preferences {
+    lues.lots_deplies = filtrer_lots(&lues.lots_deplies, inventaire);
     let presente = lues
         .derniere_piece
-        .as_ref()
-        .is_some_and(|nom| pieces.iter().any(|p| &p.nom == nom));
+        .as_deref()
+        .is_some_and(|cible| inventaire.est_cible_selection(cible));
     if presente {
         return lues;
     }
-    let plus_recente = pieces
+    let plus_recente = inventaire
+        .entrees
         .iter()
-        .max_by_key(|p| (modifiee(racine, &p.nom), Reverse(&p.nom)))
-        .map(|p| p.nom.clone());
+        .filter(|e| !matches!(e, Entree::Hybride { .. }))
+        .max_by_key(|e| (modifiee_entree(racine, e), Reverse(e.nom())))
+        .map(|e| e.nom().to_owned())
+        .or_else(|| {
+            inventaire
+                .entrees
+                .iter()
+                .find(|e| matches!(e, Entree::Hybride { .. }))
+                .map(|e| e.nom().to_owned())
+        });
     Preferences {
         derniere_piece: plus_recente,
         ..lues
     }
 }
 
+fn modifiee_entree(racine: &Path, entree: &Entree) -> Option<SystemTime> {
+    match entree {
+        Entree::Piece { nom, .. } => modifiee(racine, nom),
+        Entree::Lot { pieces, .. } => pieces.iter().filter_map(|p| modifiee(racine, &p.nom)).max(),
+        Entree::Ebauche { nom } => fs::metadata(racine.join("pieces").join(nom).join("NOTES.md"))
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .and_then(|meta| meta.modified().ok()),
+        Entree::Hybride { .. } => None,
+    }
+}
+
 /// Date de modification la plus récente des sources de la pièce, `None` si aucune ne se lit.
-fn modifiee(racine: &Path, nom: &str) -> Option<std::time::SystemTime> {
+fn modifiee(racine: &Path, nom: &str) -> Option<SystemTime> {
     FICHIERS
         .iter()
         .filter_map(|(fichier, _)| {
@@ -147,7 +204,7 @@ mod tests {
     use crate::inventaire::inventaire;
     use crate::tests::{comparer_a_la_reference, dossier_jetable, fixtures};
     use std::fs::FileTimes;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     fn piece(racine: &Path, nom: &str, fichier: &str, il_y_a: u64) {
         let dossier = racine.join("pieces").join(nom);
@@ -159,7 +216,6 @@ mod tests {
             .unwrap();
     }
 
-    /// Dépôt où `recente` a la source la plus récente, et `ancienne` la plus vieille.
     fn depot(nom: &str) -> std::path::PathBuf {
         let racine = dossier_jetable(nom);
         piece(&racine, "ancienne", "piece.py", 3000);
@@ -169,7 +225,7 @@ mod tests {
     }
 
     fn ouvrir(racine: &Path, fichier: &Path) -> Preferences {
-        a_ouvrir(lire(fichier), racine, &inventaire(racine).pieces)
+        a_ouvrir(lire(fichier), racine, &inventaire(racine))
     }
 
     #[test]
@@ -204,6 +260,7 @@ mod tests {
             "[]",
             "{\"derniere_piece\": 3}",
             "{\"vues_depliees\": \"oui\"}",
+            "{\"mode_lot_3d\": \"autre\"}",
             "{\"inconnue\": true}",
         ] {
             fs::write(&fichier, texte).unwrap();
@@ -225,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn un_fichier_sans_hauteur_ni_repli_du_terminal_prend_leurs_defauts() {
+    fn un_fichier_sans_nouveaux_champs_prend_leurs_defauts() {
         let racine = dossier_jetable("prefs-ancien");
         let fichier = racine.join(FICHIER);
         fs::write(
@@ -237,13 +294,16 @@ mod tests {
         assert_eq!(lues.derniere_piece.as_deref(), Some("a"));
         assert!(lues.vues_depliees);
         assert_eq!((lues.hauteur_terminal, lues.terminal_replie), (15, false));
+        assert!(lues.lots_deplies.is_empty());
+        assert_eq!(lues.mode_lot_3d, ModeLot3d::Plateau);
         fs::write(
             &fichier,
-            "{\"hauteur_terminal\": 9, \"terminal_replie\": true}",
+            "{\"hauteur_terminal\": 9, \"terminal_replie\": true, \"mode_lot_3d\": \"origine\"}",
         )
         .unwrap();
         let lues = lire(&fichier);
         assert_eq!((lues.hauteur_terminal, lues.terminal_replie), (9, true));
+        assert_eq!(lues.mode_lot_3d, ModeLot3d::Origine);
         assert_eq!(lues.derniere_piece, None);
         for faux in [
             "{\"hauteur_terminal\": -1}",
@@ -315,6 +375,68 @@ mod tests {
     }
 
     #[test]
+    fn a_ouvrir_assainit_lots_deplies_gere_lots_ebauches_et_hybride_en_dernier_recours() {
+        let racine = dossier_jetable("prefs-lots-hybride");
+        piece(&racine, "cadeau/socle", "piece.py", 100);
+        piece(&racine, "cadeau/boulon", "piece.py", 5);
+        piece(&racine, "solo", "piece.py", 50);
+        // Hybride encore plus récente que cadeau/boulon : ignorée tant qu'une entrée saine existe.
+        piece(&racine, "hybride", "piece.py", 1);
+        piece(&racine, "hybride/sous", "piece.py", 1);
+        let inv = inventaire(&racine);
+        let lues = Preferences {
+            derniere_piece: None,
+            lots_deplies: vec![
+                "cadeau".into(),
+                "disparu".into(),
+                "../x".into(),
+                "cadeau".into(),
+                "solo".into(),
+            ],
+            mode_lot_3d: ModeLot3d::Origine,
+            ..Preferences::default()
+        };
+        let ouverte = a_ouvrir(lues, &racine, &inv);
+        assert_eq!(ouverte.derniere_piece.as_deref(), Some("cadeau"));
+        assert_eq!(ouverte.lots_deplies, vec!["cadeau"]);
+        assert_eq!(ouverte.mode_lot_3d, ModeLot3d::Origine);
+
+        // Une sous-pièce notée reste ouverte telle quelle.
+        let sous = a_ouvrir(
+            Preferences {
+                derniere_piece: Some("cadeau/socle".into()),
+                ..Preferences::default()
+            },
+            &racine,
+            &inv,
+        );
+        assert_eq!(sous.derniere_piece.as_deref(), Some("cadeau/socle"));
+
+        // Hybride seule : repli en dernier recours par ordre alphabétique.
+        let seul = dossier_jetable("prefs-hybride-seule");
+        piece(&seul, "hyb_b", "piece.py", 1);
+        piece(&seul, "hyb_b/sous", "piece.py", 1);
+        piece(&seul, "hyb_a", "piece.py", 500);
+        piece(&seul, "hyb_a/sous", "piece.py", 500);
+        assert_eq!(
+            a_ouvrir(Preferences::default(), &seul, &inventaire(&seul)).derniere_piece,
+            Some("hyb_a".into())
+        );
+
+        // Ébauche la plus récente choisie par mtime de NOTES.md.
+        let eb = dossier_jetable("prefs-ebauche");
+        piece(&eb, "ancienne", "piece.py", 500);
+        piece(&eb, "brouillon", "NOTES.md", 2);
+        assert_eq!(
+            a_ouvrir(Preferences::default(), &eb, &inventaire(&eb)).derniere_piece,
+            Some("brouillon".into())
+        );
+        fs::remove_dir_all(racine).unwrap();
+        fs::remove_dir_all(seul).unwrap();
+        fs::remove_dir_all(eb).unwrap();
+    }
+
+    #[test]
     fn la_plus_recente_se_departage_par_le_nom_et_un_depot_vide_ne_rouvre_rien() {
         let racine = dossier_jetable("prefs-egalite");
         let date = SystemTime::now() - Duration::from_secs(60);
@@ -327,12 +449,15 @@ mod tests {
                 .unwrap();
         }
         let lues = Preferences::default();
-        let pieces = inventaire(&racine).pieces;
+        let inv = inventaire(&racine);
         assert_eq!(
-            a_ouvrir(lues.clone(), &racine, &pieces).derniere_piece,
+            a_ouvrir(lues.clone(), &racine, &inv).derniere_piece,
             Some("a".to_owned())
         );
-        assert_eq!(a_ouvrir(lues.clone(), &racine, &[]), lues);
+        assert_eq!(
+            a_ouvrir(lues.clone(), &racine, &Inventaire::default()),
+            lues
+        );
         fs::remove_dir_all(racine).unwrap();
     }
 
@@ -378,7 +503,7 @@ mod tests {
         piece(&racine, "b", "piece.py", 2000);
         fs::create_dir_all(racine.join("pieces/a/scene.py")).unwrap();
         assert_eq!(
-            a_ouvrir(Preferences::default(), &racine, &inventaire(&racine).pieces).derniere_piece,
+            a_ouvrir(Preferences::default(), &racine, &inventaire(&racine)).derniere_piece,
             Some("b".to_owned())
         );
         fs::remove_dir_all(racine).unwrap();

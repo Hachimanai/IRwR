@@ -177,6 +177,7 @@
         },
         "vues_png": "périmé"
       },
+      "cle_terminal": "exemple",
       "cotes": {
         "cotes": [
           {
@@ -197,9 +198,16 @@
       },
       "disparue": false,
       "export": "exemple/exemple.step",
+      "exports": [
+        "exemple/exemple.step"
+      ],
       "filiere": "build123d",
+      "genre": "piece",
       "lancement": null,
+      "libelle": "exemple",
       "nom": "exemple",
+      "pieces": [],
+      "raison_bambu": "Bambu Studio introuvable",
       "terminal": {
         "etat": "aucun",
         "message": null,
@@ -234,6 +242,7 @@
         "vues": null,
         "vues_png": "vide"
       },
+      "cle_terminal": "neuve",
       "cotes": {
         "cotes": [],
         "empreinte": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -241,9 +250,14 @@
       },
       "disparue": false,
       "export": null,
+      "exports": [],
       "filiere": "blender",
+      "genre": "piece",
       "lancement": null,
+      "libelle": "neuve",
       "nom": "neuve",
+      "pieces": [],
+      "raison_bambu": "Bambu Studio introuvable",
       "terminal": {
         "etat": "aucun",
         "message": null,

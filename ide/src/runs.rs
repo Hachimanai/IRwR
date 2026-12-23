@@ -489,6 +489,42 @@ impl Runs {
         })
     }
 
+    /// Demande un run pour chaque cible de `noms` dans l'ordre (un lot enfile ses sous-pièces).
+    pub fn demander_plusieurs(
+        &mut self,
+        noms: &[String],
+        declencheur: Declencheur,
+        maintenant: Instant,
+    ) {
+        for nom in noms {
+            self.demander(nom, declencheur, maintenant);
+        }
+    }
+
+    /// Arrête toutes les cibles de `noms` : réussit dès qu'au moins une sous-pièce est retirée ou
+    /// signalée, sinon rend le premier refus.
+    pub fn arreter_plusieurs(
+        &mut self,
+        noms: &[String],
+        maintenant: Instant,
+        interdits: &[i32],
+    ) -> Result<(), RefusDArret> {
+        let mut premier_refus = None;
+        let mut reussi = false;
+        for nom in noms {
+            match self.arreter(nom, maintenant, interdits) {
+                Ok(()) => reussi = true,
+                Err(refus) if premier_refus.is_none() => premier_refus = Some(refus),
+                Err(_) => {}
+            }
+        }
+        if reussi {
+            Ok(())
+        } else {
+            Err(premier_refus.unwrap_or(RefusDArret::RienEnCours))
+        }
+    }
+
     /// Arrêter : retire le run voulu, termine celui de l'appli, sinon signale le run externe
     /// qu'admet `groupe_a_signaler`, jamais l'un des groupes `interdits`.
     pub fn arreter(
@@ -689,13 +725,13 @@ impl Runs {
         let mut file = FileDesRuns::default();
         for (nom, suivi) in &self.pieces {
             let mut demande = suivi.demande();
-            // Un run voulu qu'un autre précède attend, même demandé avant lui.
+            // Un run voulu qu'un autre précède attend, même demandé ou relancé avant lui.
             let devance = suivi.run.is_none()
                 && suivi
                     .voulu
                     .as_ref()
                     .is_some_and(|v| self.derriere_un_autre_run(nom, v.echeance));
-            if demande == Some(Demande::Lance) && devance {
+            if matches!(demande, Some(Demande::Lance | Demande::Relance)) && devance {
                 demande = Some(Demande::EnAttente);
             }
             if let Some(demande) = demande {
@@ -1540,12 +1576,7 @@ mod tests {
             ..Commande::generer()
         };
         let mut runs = Runs::new(&racine, commande);
-        crate::inventaire::creer_piece(
-            &racine,
-            "neuve",
-            crate::inventaire::FiliereCreation::Build123d,
-        )
-        .unwrap();
+        crate::inventaire::creer_piece(&racine, "neuve").unwrap();
         runs.noter_creation("neuve");
         assert!(runs.sources_changees(Instant::now()).is_empty());
         assert_eq!(runs.file().demande("neuve"), None);
@@ -1554,7 +1585,7 @@ mod tests {
         assert_eq!(runs.sources_changees(Instant::now()), vec!["neuve"]);
         assert!(runs.file().demande("neuve").is_some());
 
-        // Suppression externe puis recréation dans l'autre filière : aucune clé obsolète ne reste.
+        // Suppression externe puis recréation d'ébauche : aucune clé obsolète ne reste.
         let mut runs_bascule = Runs::new(
             &racine,
             Commande {
@@ -1563,15 +1594,62 @@ mod tests {
             },
         );
         fs::remove_dir_all(racine.join("pieces/neuve")).unwrap();
-        crate::inventaire::creer_piece(
-            &racine,
-            "neuve",
-            crate::inventaire::FiliereCreation::Blender,
-        )
-        .unwrap();
+        crate::inventaire::creer_piece(&racine, "neuve").unwrap();
         runs_bascule.noter_creation("neuve");
         assert!(runs_bascule.sources_changees(Instant::now()).is_empty());
         assert_eq!(runs_bascule.file().demande("neuve"), None);
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn sources_changees_ignore_ebauche_et_hybride_et_relance_lot() {
+        let racine = dossier_jetable("runs-lots");
+        fs::create_dir_all(racine.join("pieces/ebauche")).unwrap();
+        fs::write(racine.join("pieces/ebauche/NOTES.md"), "# ebauche\n").unwrap();
+        fs::create_dir_all(racine.join("pieces/hybride/sous")).unwrap();
+        fs::write(racine.join("pieces/hybride/piece.py"), "A = 1\n").unwrap();
+        fs::write(racine.join("pieces/hybride/sous/piece.py"), "B = 1\n").unwrap();
+        fs::create_dir_all(racine.join("pieces/lot/a")).unwrap();
+        fs::create_dir_all(racine.join("pieces/lot/b")).unwrap();
+        fs::write(racine.join("pieces/lot/a/piece.py"), "A = 1\n").unwrap();
+        fs::write(racine.join("pieces/lot/b/piece.py"), "B = 1\n").unwrap();
+
+        let mut runs = Runs::new(
+            &racine,
+            Commande {
+                programme: racine.join("nulle-part/uv"),
+                ..Commande::generer()
+            },
+        );
+        fs::write(racine.join("pieces/hybride/piece.py"), "A = 2\n").unwrap();
+        fs::write(racine.join("pieces/hybride/sous/piece.py"), "B = 2\n").unwrap();
+        assert!(runs.sources_changees(Instant::now()).is_empty());
+
+        fs::write(racine.join("pieces/lot/a/piece.py"), "A = 2\n").unwrap();
+        assert_eq!(runs.sources_changees(Instant::now()), vec!["lot/a"]);
+
+        // Relancer un lot dont la 2e pièce était en cours n'affiche jamais deux pièces Lance/Relance.
+        let t0 = Instant::now();
+        runs.pieces.clear();
+        runs.demander_plusieurs(&["lot/a".into(), "lot/b".into()], Declencheur::Bouton, t0);
+        // Simule lot/b en relance mais devancée par lot/a.
+        runs.pieces
+            .get_mut("lot/b")
+            .unwrap()
+            .voulu
+            .as_mut()
+            .unwrap()
+            .relance = true;
+        let file = runs.file();
+        assert_eq!(file.demande("lot/a"), Some(Demande::Lance));
+        assert_eq!(file.demande("lot/b"), Some(Demande::EnAttente));
+
+        assert_eq!(
+            runs.arreter_plusieurs(&["lot/a".into(), "lot/b".into()], t0, &[]),
+            Ok(())
+        );
+        assert_eq!(runs.file().demande("lot/a"), None);
+        assert_eq!(runs.file().demande("lot/b"), None);
         fs::remove_dir_all(racine).unwrap();
     }
 }

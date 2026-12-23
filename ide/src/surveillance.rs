@@ -1,5 +1,5 @@
-//! Événements de fichiers du dépôt : `pieces/` et `commun/` entiers, les fichiers de `out/` sans
-//! `out/<nom>/`, et la racine. Surveiller des dossiers voit les sauvegardes par renommage.
+//! Événements de fichiers du dépôt : `pieces/`, `commun/` et `out/` (sur 2 niveaux d'état/verrou
+//! seulement), et la racine. Surveiller des dossiers voit les sauvegardes par renommage.
 
 use crate::inventaire::nom_valide;
 use notify_debouncer_full::notify::{self, EventKindMask, RecommendedWatcher, RecursiveMode};
@@ -12,11 +12,11 @@ use std::time::Duration;
 /// Attente qui regroupe la rafale d'événements d'un enregistrement.
 const REGROUPEMENT: Duration = Duration::from_millis(200);
 
-/// Dossiers surveillés et leur mode ; `out/` sans ses sous-dossiers.
+/// Dossiers surveillés et leur mode ; `out/` est filtré par `classer` à 2 niveaux max.
 const DOSSIERS: [(&str, RecursiveMode); 3] = [
     ("pieces", RecursiveMode::Recursive),
     ("commun", RecursiveMode::Recursive),
-    ("out", RecursiveMode::NonRecursive),
+    ("out", RecursiveMode::Recursive),
 ];
 
 /// Ce qu'un événement a touché : `veiller` relit l'état d'une pièce, les sources ou les dossiers
@@ -55,15 +55,22 @@ pub fn classer(racine: &Path, chemin: &Path) -> Option<Cible> {
         {
             Some(Cible::Sources)
         }
-        ["out", fichier] => {
-            if let Some(nom) = fichier.strip_suffix(".json").filter(|n| nom_valide(n)) {
-                Some(Cible::Etat(nom.to_owned()))
-            } else {
-                let nom = fichier.strip_suffix(".lock").filter(|n| nom_valide(n))?;
-                Some(Cible::Verrou(nom.to_owned()))
-            }
-        }
+        ["out", fichier] => classer_fichier_out(None, fichier),
+        ["out", lot, fichier] if nom_valide(lot) => classer_fichier_out(Some(lot), fichier),
         _ => None,
+    }
+}
+
+fn classer_fichier_out(lot: Option<&str>, fichier: &str) -> Option<Cible> {
+    let cible = |nom: &str| match lot {
+        Some(prefixe) => format!("{prefixe}/{nom}"),
+        None => nom.to_owned(),
+    };
+    if let Some(nom) = fichier.strip_suffix(".json").filter(|n| nom_valide(n)) {
+        Some(Cible::Etat(cible(nom)))
+    } else {
+        let nom = fichier.strip_suffix(".lock").filter(|n| nom_valide(n))?;
+        Some(Cible::Verrou(cible(nom)))
     }
 }
 
@@ -181,6 +188,22 @@ mod tests {
             ("/depot/out/gachette.log", None),
             ("/depot/out/gachette", None),
             ("/depot/out/gachette/face.png", None),
+            (
+                "/depot/out/cadeau_didier/boulon.json",
+                Some(Cible::Etat("cadeau_didier/boulon".into())),
+            ),
+            (
+                "/depot/out/cadeau_didier/boulon.lock",
+                Some(Cible::Verrou("cadeau_didier/boulon".into())),
+            ),
+            ("/depot/out/cadeau_didier/boulon.json.tmp", None),
+            ("/depot/out/cadeau_didier/boulon.log", None),
+            ("/depot/out/cadeau_didier/boulon", None),
+            ("/depot/out/cadeau_didier/boulon/face.png", None),
+            ("/depot/out/cadeau_didier/boulon/boulon.stl", None),
+            ("/depot/out/Cadeau/boulon.json", None),
+            ("/depot/out/cadeau_didier/Boulon.json", None),
+            ("/depot/out/cadeau_didier/boulon/extra.json", None),
             ("/depot/out/Gachette.json", None),
             ("/depot/out/.json", None),
             ("/depot/atelier/generer.py", None),

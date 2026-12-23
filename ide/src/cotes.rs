@@ -2,7 +2,7 @@
 //! `class` ou décorateur ; réécrites si le fichier n'a pas changé.
 
 use crate::etat::empreinte;
-use crate::inventaire::FICHIERS;
+use crate::inventaire::{ErreurChemin, FICHIERS, IdPiece};
 use serde::Serialize;
 use std::fmt;
 use std::fs;
@@ -497,14 +497,16 @@ pub fn reecrire(
     )))
 }
 
-/// Le fichier source de la pièce, ni lien symbolique ni doublé d'un autre ; `nom` est déjà
-/// validé par la règle de nom.
+/// Le fichier source de la pièce (`<nom>` ou `<lot>/<piece>`), sans lien symbolique à aucun
+/// segment ni doublé d'un autre.
 fn source_de(racine: &Path, nom: &str) -> Result<(PathBuf, &'static str), RefusDeCote> {
-    let dossier = racine.join("pieces").join(nom);
-    let genre = fs::symlink_metadata(&dossier).map_err(|_| RefusDeCote::SansSource)?;
-    if genre.file_type().is_symlink() {
-        return Err(RefusDeCote::Lien(dossier));
-    }
+    let id = IdPiece::analyser(nom).ok_or(RefusDeCote::SansSource)?;
+    let dossier = id
+        .dossier_dans(&racine.join("pieces"))
+        .map_err(|erreur| match erreur {
+            ErreurChemin::Lien(chemin) => RefusDeCote::Lien(chemin),
+            ErreurChemin::Absent(_) | ErreurChemin::PasUnDossier(_) => RefusDeCote::SansSource,
+        })?;
     let mut trouves = Vec::new();
     for (fichier, _) in FICHIERS {
         let chemin = dossier.join(fichier);
@@ -946,6 +948,35 @@ mod tests {
         );
         assert_eq!(lire(&racine, "exemple"), None);
         assert_eq!(ecrire(&racine, "absente", &d), Err(RefusDeCote::SansSource));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn sous_piece_et_lien_symbolique_sur_le_lot_sont_controles() {
+        let racine = dossier_jetable("cotes-lot");
+        fs::create_dir_all(racine.join("pieces/cadeau/boulon")).unwrap();
+        fs::write(racine.join("pieces/cadeau/boulon/piece.py"), SOURCE).unwrap();
+        let dehors = racine.join("dehors");
+        fs::create_dir_all(dehors.join("boulon")).unwrap();
+        fs::write(dehors.join("boulon/piece.py"), SOURCE).unwrap();
+        symlink(&dehors, racine.join("pieces/lot_lie")).unwrap();
+        symlink(dehors.join("boulon"), racine.join("pieces/cadeau/sous_lie")).unwrap();
+
+        let lecture = lire(&racine, "cadeau/boulon").unwrap();
+        let d = demande(&lecture, "PAS", "16");
+        assert_eq!(
+            ecrire(&racine, "cadeau/boulon", &d).map(|r| r.ecriture),
+            Ok(Ecriture::Ecrite)
+        );
+        assert_eq!(
+            ecrire(&racine, "lot_lie/boulon", &d),
+            Err(RefusDeCote::Lien(racine.join("pieces/lot_lie")))
+        );
+        assert_eq!(
+            ecrire(&racine, "cadeau/sous_lie", &d),
+            Err(RefusDeCote::Lien(racine.join("pieces/cadeau/sous_lie")))
+        );
+        assert_eq!(lire(&racine, "lot_lie/boulon"), None);
         fs::remove_dir_all(racine).unwrap();
     }
 }

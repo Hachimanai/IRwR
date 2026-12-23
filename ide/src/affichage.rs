@@ -2,6 +2,7 @@
 //! son état, de son verrou et de sa demande dans la file des runs.
 
 use crate::etat::{Ecart, Etat, EtatLu, NomEtat, Verrou, Vues};
+use crate::inventaire::GenreEntree;
 use crate::runs::Demande;
 use crate::terminal::{Indisponible, Raison, Vie};
 use serde::Serialize;
@@ -208,6 +209,210 @@ impl Affichage {
     pub fn disparue(mut self) -> Self {
         self.generer = false;
         self
+    }
+
+    /// Une ébauche (`NOTES.md` seul, sans `piece.py` ni `scene.py`).
+    pub fn ebauche() -> Self {
+        let mut a = Affichage::depuis(&EtatLu::Absent, EtatAffiche::Jamais)
+            .marques(Marque::Vide, Marque::Vide);
+        a.detail = Some("ébauche".to_owned());
+        a.generer = false;
+        a.regles()
+    }
+
+    /// Un dossier hybride portant source racine et sous-dossiers pièces.
+    pub fn hybride() -> Self {
+        let mut a = Affichage::depuis(&EtatLu::Absent, EtatAffiche::ErreurUsage)
+            .marques(Marque::Vide, Marque::Vide);
+        a.detail = Some("dossier hybride".to_owned());
+        a.message = Some(
+            "dossier hybride : garder soit piece.py/scene.py à la racine, soit des sous-dossiers pièces, pas les deux"
+                .to_owned(),
+        );
+        a.generer = false;
+        a.regles()
+    }
+}
+
+/// Priorité d'agrégation d'un lot : plus petit rang = état dominant.
+fn priorite_lot(etat: EtatAffiche) -> u8 {
+    match etat {
+        EtatAffiche::EnCours => 0,
+        EtatAffiche::EnAttente => 1,
+        EtatAffiche::Echec => 2,
+        EtatAffiche::ErreurUsage => 3,
+        EtatAffiche::Illisible => 4,
+        EtatAffiche::Interrompu => 5,
+        EtatAffiche::Perime => 6,
+        EtatAffiche::Jamais => 7,
+        EtatAffiche::Avertissement => 8,
+        EtatAffiche::Ok => 9,
+    }
+}
+
+/// Affichage agrégé d'un lot à partir des affichages de ses sous-pièces.
+pub fn lot(sous_pieces: &[Affichage]) -> Affichage {
+    let etat = sous_pieces
+        .iter()
+        .map(|a| a.etat)
+        .min_by_key(|e| priorite_lot(*e))
+        .unwrap_or(EtatAffiche::Jamais);
+    let mut a = Affichage::depuis(&EtatLu::Absent, etat);
+    a.generer = !sous_pieces.is_empty();
+    a.arreter = sous_pieces.iter().any(|s| s.arreter);
+    a.externe = sous_pieces.iter().any(|s| s.externe);
+    a.chrono = sous_pieces
+        .iter()
+        .filter_map(|s| s.chrono.as_deref())
+        .min()
+        .map(str::to_owned);
+    a.fin = sous_pieces
+        .iter()
+        .filter_map(|s| s.fin.as_deref().or(s.age.as_deref()))
+        .max()
+        .map(str::to_owned);
+    a.vues = sous_pieces.iter().find_map(|s| s.vues.clone());
+    a.detail = resume_lot(sous_pieces);
+    let vue_3d = if matches!(etat, EtatAffiche::EnCours | EtatAffiche::EnAttente) {
+        Marque::EnCours
+    } else if sous_pieces.iter().all(|s| s.vue_3d == Marque::Vide) {
+        Marque::Vide
+    } else if sous_pieces
+        .iter()
+        .any(|s| s.vue_3d == Marque::DernierReussi)
+    {
+        Marque::DernierReussi
+    } else if sous_pieces.iter().any(|s| s.vue_3d == Marque::Perime) {
+        Marque::Perime
+    } else {
+        Marque::Nette
+    };
+    let mut a = a.marques(vue_3d, Marque::Vide).regles();
+    // Sur un lot, la trace détaillée vit sur chaque sous-pièce.
+    a.trace_ouverte = false;
+    a
+}
+
+fn resume_lot(sous_pieces: &[Affichage]) -> Option<String> {
+    if sous_pieces.is_empty() {
+        return None;
+    }
+    let total = sous_pieces.len();
+    let ok = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::Ok)
+        .count();
+    let avert = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::Avertissement)
+        .count();
+    let echec = sous_pieces
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.etat,
+                EtatAffiche::Echec | EtatAffiche::ErreurUsage | EtatAffiche::Illisible
+            )
+        })
+        .count();
+    let perime = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::Perime)
+        .count();
+    let jamais = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::Jamais)
+        .count();
+    let cours = sous_pieces
+        .iter()
+        .filter(|s| matches!(s.etat, EtatAffiche::EnCours | EtatAffiche::EnAttente))
+        .count();
+    let interrompu = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::Interrompu)
+        .count();
+
+    if jamais == total {
+        return Some(format!("0/{total} générées"));
+    }
+    if ok == total {
+        return Some(format!("{total} OK"));
+    }
+    let mut morceaux = Vec::new();
+    if cours > 0 {
+        morceaux.push(format!("{cours} en cours"));
+    }
+    if echec > 0 {
+        morceaux.push(format!(
+            "{echec} {}",
+            if echec == 1 { "échec" } else { "échecs" }
+        ));
+    }
+    if ok > 0 {
+        morceaux.push(format!("{ok} OK"));
+    }
+    if avert > 0 {
+        morceaux.push(format!(
+            "{avert} {}",
+            if avert == 1 {
+                "avertissement"
+            } else {
+                "avertissements"
+            }
+        ));
+    }
+    if perime > 0 {
+        morceaux.push(format!(
+            "{perime} {}",
+            if perime == 1 {
+                "périmée"
+            } else {
+                "périmées"
+            }
+        ));
+    }
+    if interrompu > 0 {
+        morceaux.push(format!(
+            "{interrompu} {}",
+            if interrompu == 1 {
+                "interrompue"
+            } else {
+                "interrompues"
+            }
+        ));
+    }
+    if jamais > 0 {
+        let generees = total - jamais;
+        morceaux.push(format!("{generees}/{total} générées"));
+    }
+    (!morceaux.is_empty()).then(|| morceaux.join(" · "))
+}
+
+/// Raison d'indisponibilité du bouton Bambu Studio, décidée par le cœur.
+pub fn raison_bambu(
+    bambu_trouve: bool,
+    genre: GenreEntree,
+    exports_presents: usize,
+    total: usize,
+) -> Option<String> {
+    if !bambu_trouve {
+        return Some("Bambu Studio introuvable".to_owned());
+    }
+    match genre {
+        GenreEntree::Ebauche => Some("ébauche sans export".to_owned()),
+        GenreEntree::Hybride => Some("dossier hybride".to_owned()),
+        GenreEntree::Piece => (exports_presents == 0).then(|| "pas d'export".to_owned()),
+        GenreEntree::Lot => {
+            if total == 0 || exports_presents < total {
+                let manquantes = total.saturating_sub(exports_presents);
+                Some(format!(
+                    "{manquantes}/{total} {} sans export",
+                    if manquantes == 1 { "pièce" } else { "pièces" }
+                ))
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -845,5 +1050,69 @@ mod tests {
                 "{nom} ne correspond à aucun cas"
             );
         }
+    }
+
+    #[test]
+    fn ebauche_hybride_lot_et_raison_bambu() {
+        let eb = Affichage::ebauche();
+        assert_eq!(eb.etat, EtatAffiche::Jamais);
+        assert_eq!(eb.detail.as_deref(), Some("ébauche"));
+        assert!(!eb.generer && !eb.arreter);
+
+        let hyb = Affichage::hybride();
+        assert_eq!(hyb.etat, EtatAffiche::ErreurUsage);
+        assert!(!hyb.generer && !hyb.arreter);
+        assert!(
+            hyb.message
+                .as_deref()
+                .is_some_and(|m| m.contains("hybride"))
+        );
+
+        let ok = affichage(&lu("ok.json", &[]), Verrou::Libre, None);
+        let avert = affichage(&lu("avertissement.json", &[]), Verrou::Libre, None);
+        let echec = affichage(&lu("echec.json", &[]), Verrou::Libre, None);
+        let usage = affichage(&lu("erreur_usage.json", &[]), Verrou::Libre, None);
+        let cours = affichage(
+            &lu("en_cours.json", &[]),
+            Verrou::Tenu,
+            Some(Demande::Lance),
+        );
+
+        let l_ok = lot(&[ok.clone(), avert.clone()]);
+        assert_eq!(l_ok.etat, EtatAffiche::Avertissement);
+        assert_eq!(l_ok.detail.as_deref(), Some("1 OK · 1 avertissement"));
+        assert!(l_ok.vues.is_some());
+        assert!(!l_ok.relancer && !l_ok.arreter && l_ok.age.is_some());
+
+        let l_echec = lot(&[usage, echec]);
+        assert_eq!(l_echec.etat, EtatAffiche::Echec);
+        assert_eq!(l_echec.vue_3d, Marque::DernierReussi);
+
+        let l_cours = lot(&[ok, cours]);
+        assert_eq!(l_cours.etat, EtatAffiche::EnCours);
+        assert!(l_cours.relancer && l_cours.arreter);
+        assert!(l_cours.chrono.is_some() && l_cours.age.is_none());
+
+        assert_eq!(
+            raison_bambu(false, GenreEntree::Lot, 5, 5).as_deref(),
+            Some("Bambu Studio introuvable")
+        );
+        assert_eq!(
+            raison_bambu(true, GenreEntree::Ebauche, 0, 0).as_deref(),
+            Some("ébauche sans export")
+        );
+        assert_eq!(
+            raison_bambu(true, GenreEntree::Hybride, 0, 0).as_deref(),
+            Some("dossier hybride")
+        );
+        assert_eq!(
+            raison_bambu(true, GenreEntree::Lot, 3, 5).as_deref(),
+            Some("2/5 pièces sans export")
+        );
+        assert_eq!(
+            raison_bambu(true, GenreEntree::Lot, 4, 5).as_deref(),
+            Some("1/5 pièce sans export")
+        );
+        assert_eq!(raison_bambu(true, GenreEntree::Lot, 5, 5), None);
     }
 }

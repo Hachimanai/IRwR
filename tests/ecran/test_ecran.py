@@ -69,6 +69,8 @@ def test_le_pont_recoit_les_reponses_de_reference(ecran: Ecran) -> None:
         "vues_depliees": True,
         "hauteur_terminal": 15,
         "terminal_replie": False,
+        "lots_deplies": [],
+        "mode_lot_3d": "plateau",
     }
     assert vu["preferences"]["derniere_piece"] in [p["nom"] for p in vu["atelier"]["pieces"]]
     assert vu["noter"] is None

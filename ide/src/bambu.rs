@@ -3,7 +3,7 @@
 
 use crate::affichage::{Affichage, EtatAffiche};
 use crate::etat::EtatLu;
-use crate::inventaire::Filiere;
+use crate::inventaire::{Filiere, IdPiece};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -93,40 +93,36 @@ pub fn export(lu: &EtatLu, affichage: &Affichage, filiere: Filiere) -> Option<St
     etat.fichier(extension).cloned()
 }
 
-/// Le chemin absolu de l'export `relatif` (`<nom>/<fichier>`), s'il est un fichier régulier
-/// posé directement dans `out/<nom>/`, sans lien symbolique sur le chemin.
+/// Le chemin absolu de l'export `relatif` (`<nom>/<fichier>` ou `<lot>/<piece>/<fichier>`),
+/// fichier régulier sans lien symbolique à aucun segment sous `out/`.
 pub fn valider(sortie: &Path, nom: &str, relatif: &str) -> Result<PathBuf, RefusBambu> {
     let refus = || RefusBambu::HorsDeLaSortie(relatif.to_owned());
+    let id = IdPiece::analyser(nom).ok_or_else(refus)?;
     let fichier = relatif
         .strip_prefix(nom)
         .and_then(|reste| reste.strip_prefix('/'))
         .filter(|f| !f.is_empty() && !f.contains('/') && !f.starts_with('.'))
         .ok_or_else(refus)?;
-    let dossier = sortie.canonicalize().map_err(|_| refus())?.join(nom);
+    let base = sortie.canonicalize().map_err(|_| refus())?;
+    let dossier = id.dossier_dans(&base).map_err(|_| refus())?;
     let chemin = dossier.join(fichier);
-    let regulier = |c: &Path, dossier: bool| {
-        fs::symlink_metadata(c).is_ok_and(|m| {
-            let genre = m.file_type();
-            !genre.is_symlink()
-                && if dossier {
-                    genre.is_dir()
-                } else {
-                    genre.is_file()
-                }
-        })
-    };
-    if !regulier(&dossier, true) || !regulier(&chemin, false) {
+    let regulier = fs::symlink_metadata(&chemin)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file());
+    if !regulier {
         return Err(refus());
     }
     Ok(chemin)
 }
 
-/// Lance Bambu Studio sur `fichier`, sans shell, dans son propre groupe : il survit à l'appli et
-/// à un Ctrl+C. Un fil le récolte à sa sortie.
-pub fn lancer(lanceur: &Lanceur, fichier: &Path) -> Result<(), RefusBambu> {
+/// Lance Bambu Studio sur `fichiers` (1 pour une pièce, N pour un lot), sans shell, dans son
+/// propre groupe : il survit à l'appli et à un Ctrl+C. Un fil le récolte à sa sortie.
+pub fn lancer(lanceur: &Lanceur, fichiers: &[PathBuf]) -> Result<(), RefusBambu> {
+    if fichiers.is_empty() {
+        return Err(RefusBambu::PasDExport);
+    }
     let mut enfant = Command::new(&lanceur.programme)
         .args(&lanceur.arguments)
-        .arg(fichier)
+        .args(fichiers)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -366,19 +362,64 @@ mod tests {
             programme: programme.clone(),
             arguments: vec!["run".to_owned(), FLATPAK.to_owned()],
         };
-        lancer(&lanceur, &fichier).unwrap();
+        lancer(&lanceur, std::slice::from_ref(&fichier)).unwrap();
         assert_eq!(
             attendre(&note),
             format!("run|{FLATPAK}|{}|\n", fichier.display())
         );
+        let second = racine.join("seconde.step");
+        fs::remove_file(&note).unwrap();
+        lancer(&lanceur, &[fichier.clone(), second.clone()]).unwrap();
+        assert_eq!(
+            attendre(&note),
+            format!(
+                "run|{FLATPAK}|{}|{}|\n",
+                fichier.display(),
+                second.display()
+            )
+        );
+        assert_eq!(lancer(&lanceur, &[]), Err(RefusBambu::PasDExport));
         let absent = Lanceur {
             programme: racine.join("absent"),
             arguments: Vec::new(),
         };
         assert!(matches!(
-            lancer(&absent, &fichier),
+            lancer(&absent, &[fichier]),
             Err(RefusBambu::Lancement(_))
         ));
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn valider_gere_deux_segments_et_refuse_symlink_sur_le_lot() {
+        let racine = dossier("valider-lot");
+        let sortie = racine.join("out");
+        let ailleurs = racine.join("ailleurs");
+        fs::create_dir_all(sortie.join("cadeau/boulon")).unwrap();
+        fs::create_dir_all(ailleurs.join("boulon")).unwrap();
+        fs::write(sortie.join("cadeau/boulon/boulon.step"), "step").unwrap();
+        fs::write(ailleurs.join("boulon/boulon.step"), "secret").unwrap();
+        symlink(&ailleurs, sortie.join("lot_lie")).unwrap();
+        symlink(ailleurs.join("boulon"), sortie.join("cadeau/sous_lie")).unwrap();
+
+        assert_eq!(
+            valider(&sortie, "cadeau/boulon", "cadeau/boulon/boulon.step").unwrap(),
+            sortie
+                .canonicalize()
+                .unwrap()
+                .join("cadeau/boulon/boulon.step")
+        );
+        for (id, rel) in [
+            ("lot_lie/boulon", "lot_lie/boulon/boulon.step"),
+            ("cadeau/sous_lie", "cadeau/sous_lie/boulon.step"),
+            ("cadeau/boulon", "cadeau/boulon/../boulon/boulon.step"),
+        ] {
+            assert_eq!(
+                valider(&sortie, id, rel),
+                Err(RefusBambu::HorsDeLaSortie(rel.to_owned())),
+                "{id} : {rel}"
+            );
+        }
         fs::remove_dir_all(racine).unwrap();
     }
 }
