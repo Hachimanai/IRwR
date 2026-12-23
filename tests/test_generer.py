@@ -448,3 +448,35 @@ def test_segment_trop_long_refuse(depot, capsys, cible):
     assert depot.generer(cible) == 2
     assert "invalide" in capsys.readouterr().err
     assert not depot.out.exists()
+
+
+def test_inventaire_du_depot_reconnait_les_quatre_lots_migres():
+    racine = Path(__file__).resolve().parents[1]
+    trouvees, ecartes = generer.inventaire(racine)
+    assert ecartes == []
+    assert set(trouvees) >= {
+        "cadeau_didier/boulon",
+        "cadeau_didier/pion",
+        "cadeau_didier/plaque_bas",
+        "cadeau_didier/plaque_haut",
+        "cadeau_didier/socle",
+        "brique_nuclever/brique",
+        "brique_nuclever/logo",
+        "gachette/corps",
+        "gachette/rondelle",
+        "range_epice/droite",
+        "range_epice/gauche",
+        "rafale",
+        "rafale_m",
+    }
+    for ancien in (
+        "cadeau_didier",
+        "cadeau_didier_boulon",
+        "brique_nuclever",
+        "brique_nuclever_logo",
+        "gachette",
+        "gachette_rondelle",
+        "range_epice_droite",
+        "range_epice_gauche",
+    ):
+        assert ancien not in trouvees

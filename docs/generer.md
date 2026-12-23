@@ -6,7 +6,8 @@ PNG, puis les exports dans `out/<id>/` en miroir de `pieces/` (`out/<nom>/<nom>.
 pour une pièce seule ; `out/<lot>/<piece>/<piece>.step|stl|blend` pour une sous-pièce).
 
 `uv run generer <lot>` génère chaque sous-pièce du lot par ordre alphabétique dans un
-sous-processus isolé (`python -m atelier.generer <lot>/<piece>`) appartenant au même groupe de
+sous-processus Python isolé (appelant `atelier.generer.main` avec la même racine et le même
+dossier de sortie) appartenant au même groupe de
 processus : chaque sous-pièce repart d'un `sys.modules` vierge pour relever exactement ses
 dépendances, et un signal (Ctrl+C, SIGTERM, ou Arrêter dans l'IDE) coupe tout le lot. Si une
 sous-pièce sort en ÉCHEC ou erreur d'usage, la boucle continue les suivantes, affiche le bilan

@@ -72,27 +72,32 @@ def test_un_identifiant_invalide_n_est_pas_enregistre_et_un_fichier_corrompu_se_
     assert json.loads(sessions.read_text(encoding="utf-8")) == {"gachette": "ok-id-42"}
 
 
-def test_un_nom_de_piece_trop_long_est_rejete(tmp_path: Path) -> None:
+def test_nom_piece_suit_le_contrat_racine_et_rejette_sous_pieces(tmp_path: Path) -> None:
+    contrat = json.loads((RACINE / "tests/fixtures/contrat/noms.json").read_text(encoding="utf-8"))
     sessions = tmp_path / "sessions.json"
-    nom_max = "a" * 64
-    sortie = _lancer(
-        json.dumps({"conversationId": "id-64"}),
-        {"IRWR_PIECE": nom_max, "IRWR_SESSIONS": str(sessions)},
-    )
-    assert sortie == {
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": f"Ce terminal travaille pieces/{nom_max}/ (ébauche, pièce ou lot)."
-                }
-            }
-        ]
-    }
-    assert json.loads(sessions.read_text(encoding="utf-8")) == {nom_max: "id-64"}
 
-    sortie_trop_long = _lancer(
-        json.dumps({"conversationId": "id-65"}),
-        {"IRWR_PIECE": "a" * 65, "IRWR_SESSIONS": str(sessions)},
-    )
-    assert sortie_trop_long == {}
-    assert json.loads(sessions.read_text(encoding="utf-8")) == {nom_max: "id-64"}
+    for nom in contrat["valides"]:
+        sortie = _lancer(
+            json.dumps({"conversationId": f"id-{nom}"}),
+            {"IRWR_PIECE": nom, "IRWR_SESSIONS": str(sessions)},
+        )
+        assert sortie == {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": f"Ce terminal travaille pieces/{nom}/ (ébauche, pièce ou lot)."
+                    }
+                }
+            ]
+        }
+
+    enregistres = json.loads(sessions.read_text(encoding="utf-8"))
+    assert enregistres == {nom: f"id-{nom}" for nom in contrat["valides"]}
+
+    for invalide in [*contrat["invalides"], "cadeau_didier/boulon"]:
+        sortie = _lancer(
+            json.dumps({"conversationId": "id-invalide"}),
+            {"IRWR_PIECE": invalide, "IRWR_SESSIONS": str(sessions)},
+        )
+        assert sortie == {}
+    assert json.loads(sessions.read_text(encoding="utf-8")) == enregistres
