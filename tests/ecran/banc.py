@@ -54,10 +54,16 @@ def png(largeur: int, hauteur: int) -> bytes:
     return tampon.getvalue()
 
 
-def pave(x: float, y: float, z: float, origine: tuple[float, float] = (0.0, 0.0)) -> bytes:
-    """STL binaire d'un pavé de `x` × `y` × `z` mm posé sur Z = 0, son coin bas à `origine`."""
-    ox, oy = origine
-    coins = list(itertools.product((ox, ox + x), (oy, oy + y), (0.0, z)))
+def pave(
+    x: float,
+    y: float,
+    z: float,
+    origine: tuple[float, float] | tuple[float, float, float] = (0.0, 0.0),
+) -> bytes:
+    """STL binaire d'un pavé de `x` × `y` × `z` mm, son coin bas à `origine` (z = 0 par défaut)."""
+    ox, oy = origine[0], origine[1]
+    oz = origine[2] if len(origine) == 3 else 0.0
+    coins = list(itertools.product((ox, ox + x), (oy, oy + y), (oz, oz + z)))
     # Deux triangles par face, dans l'ordre direct vu de l'extérieur.
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     triangles = [t for a, b, c, d in faces for t in ((a, b, c), (a, c, d))]
@@ -177,7 +183,7 @@ def hybride(
             "detail": "dossier hybride",
             "message": message,
             "generer": False,
-            "trace_ouverte": True,
+            "trace_ouverte": False,
         },
         **champs,
     }

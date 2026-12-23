@@ -405,6 +405,44 @@ def test_generer_lot_continue_apres_echec_avec_notes_et_chemins_relatifs(depot, 
     assert "lot mon_lot : 2/3 OK" in capsys.readouterr().out
 
 
+def test_generer_lot_continue_sur_crash_signal_et_s_arrete_sur_sigterm(depot, capsys):
+    depot.boite("lot_crash/a", x=20)
+    depot.ecrire(
+        "lot_crash/b",
+        "import os, signal\ndef construire():\n    os.kill(os.getpid(), signal.SIGKILL)\n",
+    )
+    depot.boite("lot_crash/c", x=25)
+    assert depot.generer("lot_crash") == 1
+    sortie = capsys.readouterr().out
+    assert "lot lot_crash : 2/3 OK" in sortie
+    assert "lot_crash/b (signal 9)" in sortie
+    assert depot.etat("lot_crash/a")["etat"] == "OK"
+    assert depot.etat("lot_crash/c")["etat"] == "OK"
+
+    # Un premier code non nul (usage = 2) est conservé devant un crash par signal suivant.
+    depot.ecrire("lot_ordre/a", "PAS = 1\n")  # construire() absent -> code 2
+    depot.ecrire(
+        "lot_ordre/b",
+        "import os, signal\ndef construire():\n    os.kill(os.getpid(), signal.SIGKILL)\n",
+    )
+    assert depot.generer("lot_ordre") == 2
+    sortie_ordre = capsys.readouterr().out
+    assert "lot_ordre/a (code 2)" in sortie_ordre
+    assert "lot_ordre/b (signal 9)" in sortie_ordre
+
+    for nom_lot, sig in (("lot_term", "SIGTERM"), ("lot_int", "SIGINT")):
+        depot.ecrire(
+            f"{nom_lot}/a",
+            "import os, signal\n"
+            "def construire():\n"
+            f"    signal.signal(signal.{sig}, signal.SIG_DFL)\n"
+            f"    os.kill(os.getpid(), signal.{sig})\n",
+        )
+        depot.boite(f"{nom_lot}/b", x=20)
+        assert depot.generer(nom_lot) == 130
+        assert not (depot.out / nom_lot / "b.json").exists()
+
+
 def test_generer_ebauche_hybride_et_sous_piece_en_erreur_sans_out(depot, capsys):
     (depot.racine / "pieces" / "ebauche").mkdir(parents=True)
     (depot.racine / "pieces" / "ebauche" / "NOTES.md").write_text("# ebauche\n", encoding="utf-8")

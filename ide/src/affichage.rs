@@ -217,7 +217,9 @@ impl Affichage {
             .marques(Marque::Vide, Marque::Vide);
         a.detail = Some("ébauche".to_owned());
         a.generer = false;
-        a.regles()
+        let mut a = a.regles();
+        a.trace_ouverte = false;
+        a
     }
 
     /// Un dossier hybride portant source racine et sous-dossiers pièces.
@@ -230,7 +232,9 @@ impl Affichage {
                 .to_owned(),
         );
         a.generer = false;
-        a.regles()
+        let mut a = a.regles();
+        a.trace_ouverte = false;
+        a
     }
 }
 
@@ -1070,7 +1074,7 @@ mod tests {
 
         let hyb = Affichage::hybride();
         assert_eq!(hyb.etat, EtatAffiche::ErreurUsage);
-        assert!(!hyb.generer && !hyb.arreter);
+        assert!(!hyb.generer && !hyb.arreter && !hyb.trace_ouverte);
         assert!(
             hyb.message
                 .as_deref()

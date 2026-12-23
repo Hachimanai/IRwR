@@ -276,10 +276,14 @@ def _generer_lot(lot: str, pieces: list[str], racine: Path, base: Path) -> int:
             )
             code = enfant.wait()
             enfant = None
-            if code == ANNULE or code < 0:
+            if code in (ANNULE, -signal.SIGINT, -signal.SIGTERM):
                 return ANNULE
             if code == 0:
                 reussies += 1
+            elif code < 0:
+                echecs.append(f"{identifiant} (signal {-code})")
+                if premier_echec == 0:
+                    premier_echec = ECHEC_PIECE
             else:
                 echecs.append(f"{identifiant} (code {code})")
                 if premier_echec == 0:

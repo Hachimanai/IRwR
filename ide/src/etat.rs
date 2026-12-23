@@ -670,4 +670,59 @@ mod tests {
             Err(Refus::Chemin(_))
         ));
     }
+
+    #[test]
+    fn lire_ne_bloque_pas_sur_un_tube_nomme_et_refuse_un_dossier() {
+        let racine = dossier_jetable("lire-non-regulier");
+        let sortie = racine.join("out");
+        fs::create_dir_all(&sortie).unwrap();
+
+        let tube = sortie.join("tube.json");
+        let chemin = std::ffi::CString::new(tube.to_str().unwrap()).unwrap();
+        // SAFETY : chemin terminé par un zéro, valide pendant l'appel.
+        assert_eq!(unsafe { libc::mkfifo(chemin.as_ptr(), 0o600) }, 0);
+        let (envoi, reception) = std::sync::mpsc::channel();
+        let (r, s) = (racine.clone(), sortie.clone());
+        std::thread::spawn(move || envoi.send(lire(&r, &s, "tube")).unwrap());
+        let lu = reception
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("lire ne bloque pas sur un tube nommé");
+        assert!(
+            matches!(lu, EtatLu::Illisible(Refus::Lecture(ref m)) if m.contains("pas un fichier régulier")),
+            "reçu : {lu:?}"
+        );
+
+        fs::create_dir_all(sortie.join("dossier.json")).unwrap();
+        let lu_dossier = lire(&racine, &sortie, "dossier");
+        assert!(
+            matches!(lu_dossier, EtatLu::Illisible(Refus::Lecture(ref m)) if m.contains("pas un fichier régulier")),
+            "reçu : {lu_dossier:?}"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn lire_refuse_un_fichier_depassant_la_taille_max() {
+        let racine = dossier_jetable("lire-trop-gros");
+        let sortie = racine.join("out");
+        fs::create_dir_all(&sortie).unwrap();
+        // Borne exacte : acceptée si le JSON est valide.
+        let mut exact = exemple("ok");
+        assert!(exact.len() <= TAILLE_MAX_ETAT as usize);
+        exact.resize(TAILLE_MAX_ETAT as usize, b' ');
+        fs::write(sortie.join("exemple.json"), exact).unwrap();
+        assert!(matches!(
+            lire(&racine, &sortie, "exemple"),
+            EtatLu::Lu { .. }
+        ));
+
+        let gros = vec![b' '; TAILLE_MAX_ETAT as usize + 1];
+        fs::write(sortie.join("gros.json"), gros).unwrap();
+        let lu = lire(&racine, &sortie, "gros");
+        assert!(
+            matches!(lu, EtatLu::Illisible(Refus::Lecture(ref m)) if m.contains("fichier trop gros")),
+            "reçu : {lu:?}"
+        );
+        fs::remove_dir_all(racine).unwrap();
+    }
 }

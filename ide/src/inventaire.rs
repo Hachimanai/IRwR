@@ -78,13 +78,6 @@ impl IdPiece {
         self.feuille.is_some()
     }
 
-    pub fn canonique(&self) -> String {
-        match &self.feuille {
-            Some(feuille) => format!("{}/{feuille}", self.racine),
-            None => self.racine.clone(),
-        }
-    }
-
     /// Résout `base/<racine>[/<feuille>]` en vérifiant `symlink_metadata` sur `base` et chaque
     /// segment, sans jamais suivre de lien symbolique.
     pub fn dossier_dans(&self, base: &Path) -> Result<PathBuf, ErreurChemin> {
@@ -219,15 +212,6 @@ impl Entree {
             | Entree::Piece { nom, .. }
             | Entree::Lot { nom, .. }
             | Entree::Hybride { nom } => nom,
-        }
-    }
-
-    pub fn genre(&self) -> GenreEntree {
-        match self {
-            Entree::Ebauche { .. } => GenreEntree::Ebauche,
-            Entree::Piece { .. } => GenreEntree::Piece,
-            Entree::Lot { .. } => GenreEntree::Lot,
-            Entree::Hybride { .. } => GenreEntree::Hybride,
         }
     }
 }

@@ -1871,6 +1871,7 @@ def test_hybride_affiche_erreur_usage_et_garde_terminal_accessible(ecran: Ecran)
     expect(page.locator("#bambu")).to_have_attribute("title", "dossier hybride")
     expect(page.locator(".texte-3d")).to_contain_text("dossier hybride")
     expect(page.locator("#texte-colonne")).to_contain_text("dossier hybride")
+    assert not page.locator("#trace").evaluate("el => el.open")
     expect(page.get_by_role("button", name="Ouvrir le terminal de boite_mixte")).to_be_visible()
 
 

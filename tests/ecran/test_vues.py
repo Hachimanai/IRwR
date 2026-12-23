@@ -644,6 +644,127 @@ def test_vue_3d_lot_plateau_origine_sans_mutation_et_persistance(ecran: Ecran) -
     assert len(lus) == 2
 
 
+def test_vue_3d_lot_plateau_multi_rangees_et_decalage_z(ecran: Ecran) -> None:
+    # 5 pièces : colonnes = ceil(sqrt(5)) = 3 -> 3 sur rangée 1 (dy max 30), 2 sur rangée 2 (dy max 24).
+    specs = [
+        ("p1", 10.0, 10.0, 8.0, (0.0, 0.0, 0.0)),
+        ("p2", 20.0, 30.0, 12.0, (0.0, 0.0, 0.0)),
+        ("p3", 14.0, 20.0, 6.0, (0.0, 0.0, 0.0)),
+        ("p4", 16.0, 12.0, 10.0, (2.0, -4.0, 3.5)),
+        ("p5", 24.0, 24.0, 14.0, (0.0, 0.0, 0.0)),
+    ]
+    sous = []
+    for nom, dx, dy, dz, orig in specs:
+        chemin = f"lot5/{nom}/{nom}.stl"
+        ecran.sortie[chemin] = pave(dx, dy, dz, origine=orig)
+        sous.append(piece("ok", f"lot5/{nom}", affichage={"stl": chemin}))
+    ouvrir(ecran, banc.lot("lot5", sous))
+    page = ecran.page
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+
+    places = _pieces_lot_3d(page)
+    assert len(places) == 5
+    r1, r2 = places[:3], places[3:]
+
+    # Toutes posées sur Z = 0, géométrie de p4 intacte malgré son décalage Z = 3.5.
+    for item in places:
+        assert item["boite"]["min"][2] == pytest.approx(0.0, abs=1e-4)
+    assert r2[0]["geometrieMin"] == pytest.approx([2.0, -4.0, 3.5], abs=1e-4)
+
+    # Rangée 1 : espacement X de 10 mm, centrée horizontalement, centrée verticalement dans dy = 30.
+    assert r1[1]["boite"]["min"][0] - r1[0]["boite"]["max"][0] == pytest.approx(10.0, abs=1e-4)
+    assert r1[2]["boite"]["min"][0] - r1[1]["boite"]["max"][0] == pytest.approx(10.0, abs=1e-4)
+    assert (r1[0]["boite"]["min"][0] + r1[2]["boite"]["max"][0]) / 2 == pytest.approx(0.0, abs=1e-4)
+    centre_y_r1 = (r1[1]["boite"]["min"][1] + r1[1]["boite"]["max"][1]) / 2
+    for item in r1:
+        assert (item["boite"]["min"][1] + item["boite"]["max"][1]) / 2 == pytest.approx(
+            centre_y_r1, abs=1e-4
+        )
+
+    # Rangée 2 partielle : centrée horizontalement, décalée de 10 mm après rangée 1, centrée dans dy = 24.
+    assert r2[1]["boite"]["min"][0] - r2[0]["boite"]["max"][0] == pytest.approx(10.0, abs=1e-4)
+    assert (r2[0]["boite"]["min"][0] + r2[1]["boite"]["max"][0]) / 2 == pytest.approx(0.0, abs=1e-4)
+    ecart_y = min(p["boite"]["min"][1] for p in r2) - max(p["boite"]["max"][1] for p in r1)
+    assert ecart_y == pytest.approx(10.0, abs=1e-4)
+    centre_y_r2 = (r2[1]["boite"]["min"][1] + r2[1]["boite"]["max"][1]) / 2
+    for item in r2:
+        assert (item["boite"]["min"][1] + item["boite"]["max"][1]) / 2 == pytest.approx(
+            centre_y_r2, abs=1e-4
+        )
+
+
+def test_vue_3d_lot_ignore_reponse_tardive_apres_changement_de_selection(ecran: Ecran) -> None:
+    retenues: list[Route] = []
+    stl_ok = pave(20, 10, 10)
+    ecran.sortie["lot_a/a/a.stl"] = stl_ok
+    ecran.sortie["lot_a/b/b.stl"] = stl_ok
+    ecran.sortie["solo/solo.stl"] = pave(30, 15, 12)
+    ecran.sortie["lot_b/x/x.stl"] = pave(12, 12, 12)
+    ecran.sortie["lot_b/y/y.stl"] = pave(18, 12, 12)
+    motif_b = re.compile(r"lot_a(?:%2F|/)b(?:%2F|/)b\.stl")
+    ecran.page.route(motif_b, lambda route: retenues.append(route))
+
+    lot_a = banc.lot(
+        "lot_a",
+        [
+            piece("ok", "lot_a/a", affichage={"stl": "lot_a/a/a.stl"}),
+            piece("ok", "lot_a/b", affichage={"stl": "lot_a/b/b.stl"}),
+        ],
+    )
+    solo = piece("ok", "solo", affichage={"stl": "solo/solo.stl"})
+    lot_b = banc.lot(
+        "lot_b",
+        [
+            piece("ok", "lot_b/x", affichage={"stl": "lot_b/x/x.stl"}),
+            piece("ok", "lot_b/y", affichage={"stl": "lot_b/y/y.stl"}),
+        ],
+    )
+    page = ecran.page
+    with page.expect_request(motif_b):
+        ouvrir(ecran, lot_a, solo, lot_b)
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("chargement…")
+    assert retenues
+
+    # Bascule vers une pièce seule avant résolution du lot_a : la réponse tardive est ignorée.
+    page.locator('.ligne-piece[data-nom="solo"]').click()
+    charge(page, stl("solo/solo.stl"))
+    expect(page.locator("#zone-3d .bandeau")).to_be_hidden()
+    with page.expect_response(motif_b):
+        retenues.pop(0).fulfill(
+            status=200,
+            body=stl_ok,
+            content_type="model/stl",
+            headers={"Access-Control-Allow-Origin": "*"},
+        )
+    page.evaluate(
+        "() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50))"
+    )
+    charge(page, stl("solo/solo.stl"))
+    assert _pieces_lot_3d(page) == []
+    expect(page.locator("#zone-3d .bandeau")).to_be_hidden()
+
+    # Même garde en basculant d'un lot retenu vers un autre lot, avec réponse tardive illisible.
+    with page.expect_request(motif_b):
+        page.locator('.ligne-piece[data-nom="lot_a"]').click()
+    assert retenues
+    page.locator('.ligne-piece[data-nom="lot_b"]').click()
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", re.compile(r"lot_b"))
+    expect(page.locator("#zone-3d .bandeau")).to_be_hidden()
+    with page.expect_response(motif_b):
+        retenues.pop(0).fulfill(
+            status=200,
+            body=bytes(84),
+            content_type="model/stl",
+            headers={"Access-Control-Allow-Origin": "*"},
+        )
+    page.evaluate(
+        "() => new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 50))"
+    )
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", re.compile(r"lot_b"))
+    assert len(_pieces_lot_3d(page)) == 2
+    expect(page.locator("#zone-3d .bandeau")).to_be_hidden()
+
+
 def test_vue_3d_lot_clic_300ms_vs_dblclick_et_survol(ecran: Ecran) -> None:
     ecran.sortie["lot_test/a/a.stl"] = pave(20, 20, 15, origine=(0.0, 0.0))
     ecran.sortie["lot_test/b/b.stl"] = pave(20, 20, 15, origine=(0.0, 0.0))

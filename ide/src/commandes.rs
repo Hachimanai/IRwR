@@ -136,6 +136,45 @@ fn photographier_piece(
     }
 }
 
+/// Sous-pièces connues d'une racine disparue : clés suivies et fichiers `out/<nom>/*.json`.
+fn sous_pieces_disparues<S: AsRef<str>>(
+    sortie: &Path,
+    nom: &str,
+    cles: impl IntoIterator<Item = S>,
+) -> Vec<String> {
+    if !nom_valide(nom) {
+        return Vec::new();
+    }
+    let mut ids = BTreeSet::new();
+    let prefixe = format!("{nom}/");
+    for cle in cles {
+        let cle = cle.as_ref();
+        if cle.starts_with(&prefixe) && id_valide(cle) {
+            ids.insert(cle.to_owned());
+        }
+    }
+    if let Some(id) = IdPiece::analyser(nom)
+        && let Ok(dossier) = id.dossier_dans(sortie)
+        && let Ok(entrees) = std::fs::read_dir(&dossier)
+    {
+        for entree in entrees.flatten() {
+            if !entree.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let nom_fichier = entree.file_name();
+            let Some(texte) = nom_fichier.to_str() else {
+                continue;
+            };
+            if let Some(feuille) = texte.strip_suffix(".json")
+                && nom_valide(feuille)
+            {
+                ids.insert(format!("{nom}/{feuille}"));
+            }
+        }
+    }
+    ids.into_iter().collect()
+}
+
 /// Lit l'inventaire (`Ebauche`, `Piece`, `Lot`, `Hybride`), l'état et le verrou de chaque pièce
 /// et sous-pièce, et ajoute les racines disparues dont le terminal vit.
 pub fn photographier(
@@ -264,17 +303,77 @@ pub fn photographier(
     for (nom, vie) in &terminaux.vies {
         if vie.vivante() && !trouve.est_racine(nom) {
             let zone = affichage::terminal(Some(vie), terminaux.indisponible.as_ref(), true);
-            pieces.push(photographier_piece(
-                racine,
-                &sortie,
-                file,
-                bambu,
-                nom.clone(),
-                nom.clone(),
-                nom.clone(),
-                None,
-                zone,
-            ));
+            let racine_active = file.demande(nom).is_some()
+                || file.erreur(nom).is_some()
+                || matches!(
+                    etat::lire_avec_verrou(racine, &sortie, nom),
+                    (etat::EtatLu::Lu { etat, .. }, etat::Verrou::Tenu)
+                        if etat.etat == etat::NomEtat::EnCours
+                );
+            let sous_ids = if racine_active {
+                Vec::new()
+            } else {
+                sous_pieces_disparues(
+                    &sortie,
+                    nom,
+                    file.demandes.keys().chain(file.erreurs.keys()),
+                )
+            };
+            if sous_ids.is_empty() {
+                pieces.push(photographier_piece(
+                    racine,
+                    &sortie,
+                    file,
+                    bambu,
+                    nom.clone(),
+                    nom.clone(),
+                    nom.clone(),
+                    None,
+                    zone,
+                ));
+            } else {
+                let sous_pieces: Vec<PieceAffichee> = sous_ids
+                    .into_iter()
+                    .map(|sous_nom| {
+                        let libelle = IdPiece::analyser(&sous_nom)
+                            .map(|id| id.feuille().to_owned())
+                            .unwrap_or_else(|| sous_nom.clone());
+                        photographier_piece(
+                            racine,
+                            &sortie,
+                            file,
+                            bambu,
+                            sous_nom,
+                            libelle,
+                            nom.clone(),
+                            None,
+                            zone.clone(),
+                        )
+                    })
+                    .collect();
+                let affichages: Vec<Affichage> =
+                    sous_pieces.iter().map(|s| s.affichage.clone()).collect();
+                let vu = affichage::lot(&affichages).disparue();
+                let lancement = sous_pieces.iter().find_map(|s| s.lancement.clone());
+                let raison_bambu =
+                    affichage::raison_bambu(bambu, GenreEntree::Lot, 0, sous_pieces.len());
+                pieces.push(PieceAffichee {
+                    libelle: nom.clone(),
+                    cle_terminal: nom.clone(),
+                    nom: nom.clone(),
+                    genre: GenreEntree::Lot,
+                    filiere: None,
+                    disparue: true,
+                    affichage: vu,
+                    lancement,
+                    cotes: None,
+                    export: None,
+                    exports: Vec::new(),
+                    raison_bambu,
+                    pieces: sous_pieces,
+                    terminal: zone,
+                });
+            }
         }
     }
     Atelier {
@@ -581,12 +680,12 @@ pub fn arreter(
                 if id.est_sous_piece() {
                     vec![nom.clone()]
                 } else {
+                    let mut cibles = BTreeSet::new();
+                    cibles.insert(nom.clone());
                     let actives = runs.cibles_de_racine(&nom);
-                    if actives.is_empty() {
-                        vec![nom.clone()]
-                    } else {
-                        actives
-                    }
+                    let sortie = runs.racine().join("out");
+                    cibles.extend(sous_pieces_disparues(&sortie, &nom, actives.iter()));
+                    cibles.into_iter().collect()
                 }
             }
             Some(_) => return Err(ErreurDeCommande::PieceInconnue(nom)),
@@ -801,7 +900,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
         })
     };
     let taille = (colonnes, lignes);
-    if !nom_valide(&nom) && nom.len() <= inventaire::NOM_MAX {
+    if !nom_valide(&nom) {
         return Err(ErreurDeCommande::NomInvalide(nom));
     }
     if colonnes == 0 || lignes == 0 {
@@ -2774,7 +2873,7 @@ mod tests {
         fs::write(racine.join("pieces/brouillon/NOTES.md"), "# brouillon\n").unwrap();
         fs::create_dir_all(racine.join("pieces/hybride/sous")).unwrap();
         fs::write(racine.join("pieces/hybride/piece.py"), "").unwrap();
-        fs::write(racine.join("pieces/hybride/sous/piece.py"), "").unwrap();
+        fs::write(racine.join("pieces/hybride/sous/piece.py"), "PAS = 10.0\n").unwrap();
 
         let app = tauri::test::mock_app();
         let lanceur = faux_bambu(&racine);
@@ -2794,11 +2893,21 @@ mod tests {
         assert_eq!(lot.exports.len(), 2);
         assert_eq!(lot.raison_bambu, None);
 
-        // Ébauche et hybride refusées pour generer/ouvrir_bambu/ecrire_cote, mais admises pour terminal_ouvrir.
+        // Ébauche, hybride et sous-pièce hybride refusées pour generer/arreter/ouvrir_bambu/ecrire_cote.
         for refusee in ["brouillon", "hybride"] {
-            assert!(generer(app.state(), app.state(), refusee.into()).is_err());
-            assert!(ouvrir_bambu(app.state(), refusee.into()).is_err());
-            assert!(
+            assert_eq!(
+                generer(app.state(), app.state(), refusee.into()),
+                Err(ErreurDeCommande::PieceInconnue(refusee.into()))
+            );
+            assert_eq!(
+                arreter(app.state(), app.state(), app.state(), refusee.into()),
+                Err(ErreurDeCommande::PieceInconnue(refusee.into()))
+            );
+            assert_eq!(
+                ouvrir_bambu(app.state(), refusee.into()),
+                Err(ErreurDeCommande::PieceInconnue(refusee.into()))
+            );
+            assert_eq!(
                 ecrire_cote(
                     app.state(),
                     refusee.into(),
@@ -2806,10 +2915,50 @@ mod tests {
                     1,
                     "ab".into(),
                     "12".into()
-                )
-                .is_err()
+                ),
+                Err(ErreurDeCommande::PieceInconnue(refusee.into()))
             );
         }
+        // Garde anti-écriture sur la sous-pièce d'un dossier hybride.
+        let empreinte_hyb = cotes::lire(&racine, "hybride/sous").unwrap().empreinte;
+        assert_eq!(
+            ecrire_cote(
+                app.state(),
+                "hybride/sous".into(),
+                "PAS".into(),
+                1,
+                empreinte_hyb,
+                "12".into()
+            ),
+            Err(ErreurDeCommande::PieceInconnue("hybride/sous".into()))
+        );
+        assert_eq!(
+            fs::read_to_string(racine.join("pieces/hybride/sous/piece.py")).unwrap(),
+            "PAS = 10.0\n"
+        );
+        assert_eq!(
+            generer(app.state(), app.state(), "hybride/sous".into()),
+            Err(ErreurDeCommande::PieceInconnue("hybride/sous".into()))
+        );
+        assert_eq!(
+            arreter(app.state(), app.state(), app.state(), "hybride/sous".into()),
+            Err(ErreurDeCommande::PieceInconnue("hybride/sous".into()))
+        );
+        assert_eq!(
+            ouvrir_bambu(app.state(), "hybride/sous".into()),
+            Err(ErreurDeCommande::PieceInconnue("hybride/sous".into()))
+        );
+        assert_eq!(
+            noter_preferences(
+                app.state(),
+                app.state(),
+                Preferences {
+                    derniere_piece: Some("hybride/sous".into()),
+                    ..Preferences::default()
+                }
+            ),
+            Err(ErreurDeCommande::PieceInconnue("hybride/sous".into()))
+        );
         assert!(
             ecrire_cote(
                 app.state(),
@@ -2840,6 +2989,12 @@ mod tests {
         assert_eq!(ouvert_eb, Ok(()));
         let (ouvert_hyb, _) = ouvrir_terminal(app.handle(), "hybride", (80, 24));
         assert_eq!(ouvert_hyb, Ok(()));
+        for ouverte in ["brouillon", "hybride", "hybride/sous"] {
+            assert_eq!(
+                arreter(app.state(), app.state(), app.state(), ouverte.into()),
+                Err(ErreurDeCommande::Arret(RefusDArret::RienEnCours))
+            );
+        }
         assert!(
             ouvrir_terminal(app.handle(), "cadeau/boulon", (80, 24))
                 .0
@@ -2921,6 +3076,23 @@ mod tests {
             )
             .is_err()
         );
+        for cible in ["brouillon", "cadeau", "hybride"] {
+            noter_preferences(
+                app.state(),
+                app.state(),
+                Preferences {
+                    derniere_piece: Some(cible.into()),
+                    ..Preferences::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                preferences(app.state(), app.state())
+                    .derniere_piece
+                    .as_deref(),
+                Some(cible)
+            );
+        }
         noter_preferences(
             app.state(),
             app.state(),
@@ -2939,7 +3111,7 @@ mod tests {
         assert_eq!(lues.lots_deplies, vec!["cadeau"]);
         assert_eq!(lues.mode_lot_3d, ide::preferences::ModeLot3d::Origine);
 
-        // arreter sur un lot disparu dont le terminal racine vit retire les sous-pièces de Runs.
+        // Lot disparu avec terminal racine vivant : photographier expose l'arrêt et run_en_vue.
         let (ouvert_lot, _) = ouvrir_terminal(app.handle(), "cadeau", (80, 24));
         assert_eq!(ouvert_lot, Ok(()));
         {
@@ -2948,23 +3120,491 @@ mod tests {
             r.demander_plusieurs(
                 &["cadeau/boulon".into(), "cadeau/socle".into()],
                 Declencheur::Enregistrement,
-                Instant::now(),
+                Instant::now() + Duration::from_secs(60),
             );
         }
         fs::remove_dir_all(racine.join("pieces/cadeau")).unwrap();
+        let avant_arret = rafraichir(app.handle());
+        let lot_disparu = avant_arret
+            .pieces
+            .iter()
+            .find(|p| p.nom == "cadeau")
+            .unwrap();
+        assert!(lot_disparu.disparue);
+        assert_eq!(lot_disparu.genre, GenreEntree::Lot);
+        assert!(lot_disparu.affichage.arreter);
+        assert!(!lot_disparu.affichage.generer);
+        assert!(matches!(
+            lot_disparu.affichage.etat,
+            EtatAffiche::EnCours | EtatAffiche::EnAttente
+        ));
+        assert_eq!(lot_disparu.pieces.len(), 2);
+        assert!(avant_arret.run_en_vue());
+        // arreter sur une sous-pièce du lot disparu ne retire qu'elle.
+        assert_eq!(
+            arreter(
+                app.state(),
+                app.state(),
+                app.state(),
+                "cadeau/boulon".into()
+            ),
+            Ok(())
+        );
+        {
+            let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+            assert!(file.demande("cadeau/boulon").is_none());
+            assert!(file.demande("cadeau/socle").is_some());
+        }
         assert_eq!(
             arreter(app.state(), app.state(), app.state(), "cadeau".into()),
+            Ok(())
+        );
+        let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+        assert!(file.demande("cadeau/boulon").is_none());
+        assert!(file.demande("cadeau/socle").is_none());
+        let apres_arret = rafraichir(app.handle());
+        let lot_arrete = apres_arret
+            .pieces
+            .iter()
+            .find(|p| p.nom == "cadeau")
+            .unwrap();
+        assert!(lot_arrete.disparue);
+        assert!(!lot_arrete.affichage.arreter);
+        assert!(!apres_arret.run_en_vue());
+
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn generer_et_arreter_gerent_lot_et_sous_piece_presents() {
+        let racine = depot("lot-generer-arreter");
+        for sous in ["boulon", "socle"] {
+            fs::create_dir_all(racine.join(format!("pieces/cadeau/{sous}"))).unwrap();
+            fs::write(
+                racine.join(format!("pieces/cadeau/{sous}/piece.py")),
+                "PAS = 10.0\n",
+            )
+            .unwrap();
+        }
+        script(&racine.join("faux-generer"), "exec sleep 60");
+        let reg = Reglage {
+            commande: Commande {
+                programme: racine.join("faux-generer"),
+                arguments: Vec::new(),
+            },
+            ..reglage(&racine)
+        };
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reg).unwrap();
+
+        // generer sur un lot enfile ses sous-pièces : la première démarre, la seconde attend.
+        generer(app.state(), app.state(), "cadeau".into()).unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/boulon") == Some(ide::runs::Demande::Lance)
+                    && file.demande("cadeau/socle") == Some(ide::runs::Demande::EnAttente)
+            },
+            "lot enfilé dans Runs",
+        );
+
+        // arreter sur une sous-pièce ne retire qu'elle et laisse la seconde tourner.
+        arreter(
+            app.state(),
+            app.state(),
+            app.state(),
+            "cadeau/boulon".into(),
+        )
+        .unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/boulon").is_none()
+                    && file.demande("cadeau/socle") == Some(ide::runs::Demande::Lance)
+            },
+            "seule la sous-pièce ciblée s'arrête",
+        );
+
+        // arreter sur la seconde sous-pièce vide la file.
+        arreter(app.state(), app.state(), app.state(), "cadeau/socle".into()).unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/socle").is_none()
+            },
+            "seconde sous-pièce arrêtée",
+        );
+
+        // generer sur une sous-pièce seule n'enfile qu'elle.
+        generer(app.state(), app.state(), "cadeau/socle".into()).unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/socle") == Some(ide::runs::Demande::Lance)
+                    && file.demande("cadeau/boulon").is_none()
+            },
+            "sous-pièce seule lancée",
+        );
+        arreter(app.state(), app.state(), app.state(), "cadeau/socle".into()).unwrap();
+        attendre_que(
+            || {
+                verrouiller(&app.state::<Mutex<Runs>>())
+                    .file()
+                    .demande("cadeau/socle")
+                    .is_none()
+            },
+            "file vidée avant test arrêt lot",
+        );
+
+        // arreter sur un lot présent stoppe toutes ses sous-pièces.
+        generer(app.state(), app.state(), "cadeau".into()).unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/boulon") == Some(ide::runs::Demande::Lance)
+                    && file.demande("cadeau/socle") == Some(ide::runs::Demande::EnAttente)
+            },
+            "lot relancé",
+        );
+        arreter(app.state(), app.state(), app.state(), "cadeau".into()).unwrap();
+        attendre_que(
+            || {
+                let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
+                file.demande("cadeau/boulon").is_none() && file.demande("cadeau/socle").is_none()
+            },
+            "toutes les sous-pièces du lot arrêtées",
+        );
+
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn arreter_et_photographier_lot_disparu_avec_run_externe() {
+        let racine = depot("lot-disparu-externe");
+        fs::create_dir_all(racine.join("pieces/cadeau/boulon")).unwrap();
+        fs::write(racine.join("pieces/cadeau/boulon/piece.py"), "PAS = 10.0\n").unwrap();
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+
+        let (ouvert, _) = ouvrir_terminal(app.handle(), "cadeau", (80, 24));
+        assert_eq!(ouvert, Ok(()));
+
+        // Run externe en cours sur out/cadeau/boulon avec groupe interdit (celui du processus).
+        let groupe = unsafe { libc::getpgrp() };
+        let mut en_cours: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixtures().join("en_cours.json")).unwrap()).unwrap();
+        en_cours["log"] = "cadeau/boulon.log".into();
+        en_cours["groupe"] = groupe.into();
+        en_cours["empreintes"] = serde_json::json!({ "pieces/cadeau/boulon/piece.py": "ab" });
+        fs::create_dir_all(racine.join("out/cadeau")).unwrap();
+        fs::write(racine.join("out/cadeau/boulon.json"), en_cours.to_string()).unwrap();
+        let verrou = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(racine.join("out/cadeau/boulon.lock"))
+            .unwrap();
+        verrou.lock().unwrap();
+
+        fs::remove_dir_all(racine.join("pieces/cadeau")).unwrap();
+        let vu = rafraichir(app.handle());
+        let lot = vu.pieces.iter().find(|p| p.nom == "cadeau").unwrap();
+        assert!(lot.disparue);
+        assert_eq!(lot.genre, GenreEntree::Lot);
+        assert_eq!(lot.affichage.etat, EtatAffiche::EnCours);
+        assert!(lot.affichage.externe);
+        assert!(lot.affichage.arreter);
+        assert!(!lot.affichage.generer);
+        assert!(vu.run_en_vue());
+        assert_eq!(lot.pieces.len(), 1);
+        let sous = &lot.pieces[0];
+        assert!(sous.disparue);
+        assert!(!sous.affichage.generer);
+        assert!(sous.export.is_none());
+        assert!(sous.cotes.is_none());
+        assert_eq!(sous.cle_terminal, "cadeau");
+
+        assert_eq!(
+            arreter(
+                app.state(),
+                app.state(),
+                app.state(),
+                "cadeau/boulon".into()
+            ),
+            Err(ErreurDeCommande::Arret(RefusDArret::GroupeInterdit(
+                i64::from(groupe)
+            )))
+        );
+        assert_eq!(
+            arreter(app.state(), app.state(), app.state(), "cadeau".into()),
+            Err(ErreurDeCommande::Arret(RefusDArret::GroupeInterdit(
+                i64::from(groupe)
+            )))
+        );
+
+        drop(verrou);
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn terminal_ouvrir_refuse_noms_trop_longs_et_sous_pieces() {
+        let racine = depot("terminal-nom-long");
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+
+        let cas = [
+            "a".repeat(inventaire::NOM_MAX + 1),
+            "../".repeat(30),
+            format!("{}/{}", "a".repeat(40), "b".repeat(40)),
+            "cadeau/boulon".to_owned(),
+        ];
+        for nom in &cas {
+            for (rattacher, colonnes, lignes) in [(true, 80, 24), (false, 80, 24), (true, 0, 0)] {
+                let (canal_test, _) = canal();
+                let res = tauri::async_runtime::block_on(terminal_ouvrir(
+                    app.handle().clone(),
+                    app.handle().state(),
+                    app.handle().state(),
+                    nom.clone(),
+                    canal_test,
+                    colonnes,
+                    lignes,
+                    rattacher,
+                    None,
+                ));
+                assert_eq!(
+                    res,
+                    Err(ErreurDeCommande::NomInvalide(nom.clone())),
+                    "nom={nom:?} rattacher={rattacher} taille=({colonnes},{lignes})"
+                );
+            }
+        }
+
+        // Même quand les terminaux sont indisponibles, NomInvalide prime.
+        fs::create_dir_all(racine.join("config")).unwrap();
+        let verrou_pris = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(racine.join("config/autre.lock"))
+            .unwrap();
+        verrou_pris.lock().unwrap();
+        let app2 = tauri::test::mock_app();
+        let mut reg2 = reglage(&racine);
+        reg2.verrou = Some(racine.join("config/autre.lock"));
+        preparer(app2.handle(), &racine, reg2).unwrap();
+        let trop_long = "a".repeat(inventaire::NOM_MAX + 1);
+        let (canal_indispo, _) = canal();
+        let res = tauri::async_runtime::block_on(terminal_ouvrir(
+            app2.handle().clone(),
+            app2.handle().state(),
+            app2.handle().state(),
+            trop_long.clone(),
+            canal_indispo,
+            80,
+            24,
+            true,
+            None,
+        ));
+        assert_eq!(res, Err(ErreurDeCommande::NomInvalide(trop_long)));
+
+        fermer(app2.handle());
+        drop(verrou_pris);
+        fermer(app.handle());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn sous_pieces_disparues_filtre_symlinks_dossiers_et_cles_invalides() {
+        let racine = depot("sous-disparues-filtre");
+        let sortie = racine.join("out");
+        let ailleurs = racine.join("ailleurs");
+        fs::create_dir_all(sortie.join("cadeau")).unwrap();
+        fs::create_dir_all(&ailleurs).unwrap();
+        fs::write(ailleurs.join("secret.json"), "{}").unwrap();
+
+        fs::write(sortie.join("cadeau/valide.json"), "{}").unwrap();
+        fs::write(sortie.join("cadeau/Mauvais.json"), "{}").unwrap();
+        fs::write(sortie.join("cadeau/note.txt"), "").unwrap();
+        fs::create_dir_all(sortie.join("cadeau/dir.json")).unwrap();
+        let tube = sortie.join("cadeau/tube.json");
+        let chemin_tube = std::ffi::CString::new(tube.to_str().unwrap()).unwrap();
+        // SAFETY : chemin terminé par un zéro, valide pendant l'appel.
+        assert_eq!(unsafe { libc::mkfifo(chemin_tube.as_ptr(), 0o600) }, 0);
+        symlink(
+            ailleurs.join("secret.json"),
+            sortie.join("cadeau/piege.json"),
+        )
+        .unwrap();
+        symlink(&ailleurs, sortie.join("lot_lie")).unwrap();
+        let sortie_liee = racine.join("out_lien");
+        symlink(&sortie, &sortie_liee).unwrap();
+
+        let cles = [
+            "cadeau",
+            "cadeau/en_file",
+            "cadeau/valide",
+            "cadeau/Mauvais",
+            "cadeau/../x",
+            "cadeau_bis/autre",
+            "autre/x",
+        ];
+        assert_eq!(
+            sous_pieces_disparues(&sortie, "cadeau", cles),
+            vec!["cadeau/en_file", "cadeau/valide"]
+        );
+        assert_eq!(
+            sous_pieces_disparues(&sortie, "cadeau/valide", cles),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sous_pieces_disparues(&sortie_liee, "cadeau", std::iter::empty::<&str>()),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sous_pieces_disparues(&sortie, "lot_lie", std::iter::empty::<&str>()),
+            Vec::<String>::new()
+        );
+
+        // Un lot disparu sans out/<lot>/*.json mais avec une erreur de lancement est vu par photographier.
+        let mut file = FileDesRuns::default();
+        file.erreurs
+            .insert("fantome/boulon".to_owned(), "uv introuvable".to_owned());
+        let mut terminaux = EtatDesTerminaux::default();
+        terminaux
+            .vies
+            .insert("fantome".to_owned(), ide::terminal::Vie::Agy);
+        let vu = photographier(&racine, &file, false, &terminaux);
+        let lot = vu.pieces.iter().find(|p| p.nom == "fantome").unwrap();
+        assert!(lot.disparue);
+        assert_eq!(lot.genre, GenreEntree::Lot);
+        assert_eq!(lot.lancement.as_deref(), Some("uv introuvable"));
+        assert_eq!(lot.pieces.len(), 1);
+        assert_eq!(lot.pieces[0].nom, "fantome/boulon");
+
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn racine_disparue_active_avec_out_lot_residuel_reste_arretable_et_visible() {
+        let racine = depot("racine-active-residuel");
+        fs::create_dir_all(racine.join("pieces/boite")).unwrap();
+        fs::write(racine.join("pieces/boite/piece.py"), "PAS = 10.0\n").unwrap();
+        // Fichier résiduel d'un ancien lot converti en pièce seule.
+        fs::create_dir_all(racine.join("out/boite")).unwrap();
+        fs::write(
+            racine.join("out/boite/ancien.json"),
+            fs::read(fixtures().join("ok.json")).unwrap(),
+        )
+        .unwrap();
+
+        let app = tauri::test::mock_app();
+        preparer(app.handle(), &racine, reglage(&racine)).unwrap();
+        let (ouvert, _) = ouvrir_terminal(app.handle(), "boite", (80, 24));
+        assert_eq!(ouvert, Ok(()));
+        {
+            let etat_runs = app.state::<Mutex<Runs>>();
+            let mut r = verrouiller(&etat_runs);
+            // Clé historique inactive d'un ancien sous-élément + demande active sur la racine.
+            let _ = r.arreter("boite/ancien", Instant::now(), &[]);
+            r.demander(
+                "boite",
+                Declencheur::Enregistrement,
+                Instant::now() + Duration::from_secs(60),
+            );
+        }
+        fs::remove_dir_all(racine.join("pieces/boite")).unwrap();
+
+        let vu = rafraichir(app.handle());
+        let boite = vu.pieces.iter().find(|p| p.nom == "boite").unwrap();
+        assert!(boite.disparue);
+        assert_eq!(boite.genre, GenreEntree::Piece);
+        assert!(matches!(
+            boite.affichage.etat,
+            EtatAffiche::EnCours | EtatAffiche::EnAttente
+        ));
+        assert!(vu.run_en_vue());
+        assert_eq!(
+            arreter(app.state(), app.state(), app.state(), "boite".into()),
             Ok(())
         );
         assert!(
             verrouiller(&app.state::<Mutex<Runs>>())
                 .file()
-                .demande("cadeau/boulon")
+                .demande("boite")
                 .is_none()
         );
 
+        // Erreur de lancement sur racine disparue + out/<nom>/*.json résiduel : reste Piece.
+        let mut file_err = FileDesRuns::default();
+        file_err
+            .erreurs
+            .insert("boite".to_owned(), "uv introuvable".to_owned());
+        let mut terms_err = EtatDesTerminaux::default();
+        terms_err
+            .vies
+            .insert("boite".to_owned(), ide::terminal::Vie::Agy);
+        let vu_err = photographier(&racine, &file_err, false, &terms_err);
+        let b_err = vu_err.pieces.iter().find(|p| p.nom == "boite").unwrap();
+        assert_eq!(b_err.genre, GenreEntree::Piece);
+        assert_eq!(b_err.lancement.as_deref(), Some("uv introuvable"));
+
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();
+
+        // Run externe sur racine disparue absente de Runs.pieces + clé historique et out/<nom>/*.json résiduel.
+        let racine2 = depot("racine-externe-residuel");
+        fs::create_dir_all(racine2.join("pieces/boite")).unwrap();
+        fs::write(racine2.join("pieces/boite/piece.py"), "PAS = 10.0\n").unwrap();
+        fs::create_dir_all(racine2.join("out/boite")).unwrap();
+        fs::write(
+            racine2.join("out/boite/ancien.json"),
+            fs::read(fixtures().join("ok.json")).unwrap(),
+        )
+        .unwrap();
+        let app2 = tauri::test::mock_app();
+        preparer(app2.handle(), &racine2, reglage(&racine2)).unwrap();
+        let (ouvert2, _) = ouvrir_terminal(app2.handle(), "boite", (80, 24));
+        assert_eq!(ouvert2, Ok(()));
+        {
+            let etat_runs = app2.state::<Mutex<Runs>>();
+            let mut r = verrouiller(&etat_runs);
+            let _ = r.arreter("boite/ancien", Instant::now(), &[]);
+        }
+        let groupe = unsafe { libc::getpgrp() };
+        let mut en_cours: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixtures().join("en_cours.json")).unwrap()).unwrap();
+        en_cours["log"] = "boite.log".into();
+        en_cours["groupe"] = groupe.into();
+        en_cours["empreintes"] = serde_json::json!({ "pieces/boite/piece.py": "ab" });
+        fs::write(racine2.join("out/boite.json"), en_cours.to_string()).unwrap();
+        let verrou = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(racine2.join("out/boite.lock"))
+            .unwrap();
+        verrou.lock().unwrap();
+        fs::remove_dir_all(racine2.join("pieces/boite")).unwrap();
+
+        let vu_ext = rafraichir(app2.handle());
+        let b_ext = vu_ext.pieces.iter().find(|p| p.nom == "boite").unwrap();
+        assert!(b_ext.disparue);
+        assert_eq!(b_ext.genre, GenreEntree::Piece);
+        assert_eq!(b_ext.affichage.etat, EtatAffiche::EnCours);
+        assert!(b_ext.affichage.externe);
+        assert!(b_ext.affichage.arreter);
+        assert!(vu_ext.run_en_vue());
+        assert_eq!(
+            arreter(app2.state(), app2.state(), app2.state(), "boite".into()),
+            Err(ErreurDeCommande::Arret(RefusDArret::GroupeInterdit(
+                i64::from(groupe)
+            )))
+        );
+
+        drop(verrou);
+        fermer(app2.handle());
+        fs::remove_dir_all(racine2).unwrap();
     }
 
     #[test]

@@ -119,7 +119,7 @@ pub fn valider(sortie: &Path, nom: &str, relatif: &str) -> Result<PathBuf, Refus
 }
 
 /// Lance Bambu Studio sur `fichiers` (1 pour une pièce, N pour un lot), sans shell, dans son
-/// propre groupe : il survit à l'appli et à un Ctrl+C. Un fil le récolte à sa sortie.
+/// propre groupe récolté par un fil dédié.
 pub fn lancer(lanceur: &Lanceur, fichiers: &[PathBuf]) -> Result<(), RefusBambu> {
     if fichiers.is_empty() {
         return Err(RefusBambu::PasDExport);
@@ -424,6 +424,39 @@ mod tests {
                 "{id} : {rel}"
             );
         }
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn valider_refuse_symlink_ou_fichier_sur_le_dossier_sortie() {
+        let racine = dossier("valider-sortie-lien");
+        let reel = racine.join("out_reel");
+        fs::create_dir_all(reel.join("exemple")).unwrap();
+        fs::create_dir_all(reel.join("cadeau/boulon")).unwrap();
+        fs::write(reel.join("exemple/exemple.step"), "step").unwrap();
+        fs::write(reel.join("cadeau/boulon/boulon.step"), "step").unwrap();
+
+        let lien = racine.join("out_lien");
+        symlink(&reel, &lien).unwrap();
+        for (id, rel) in [
+            ("exemple", "exemple/exemple.step"),
+            ("cadeau/boulon", "cadeau/boulon/boulon.step"),
+        ] {
+            assert_eq!(
+                valider(&lien, id, rel),
+                Err(RefusBambu::HorsDeLaSortie(rel.to_owned())),
+                "symlink sur sortie : {id}"
+            );
+        }
+
+        let fichier = racine.join("out_fichier");
+        fs::write(&fichier, "pas un dossier").unwrap();
+        assert_eq!(
+            valider(&fichier, "exemple", "exemple/exemple.step"),
+            Err(RefusBambu::HorsDeLaSortie(
+                "exemple/exemple.step".to_owned()
+            ))
+        );
         fs::remove_dir_all(racine).unwrap();
     }
 }
