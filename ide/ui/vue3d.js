@@ -18,6 +18,10 @@ const ESPACEMENT_LOT = 10;
 const DELAI_CLIC_LOT = 300;
 // Déplacement maximal du pointeur pour considérer un clic 3D plutôt qu'une rotation, en px.
 const SEUIL_GLISSER = 4;
+// Borne physique maximale des coordonnées d'un STL accepté, en mm.
+const COORD_MAX = 1e5;
+// Nombre maximal de divisions du plateau gradué pour éviter une allocation excessive.
+const SUBDIVISIONS_MAX = 500;
 
 const vue = {
   conteneur: null,
@@ -148,8 +152,9 @@ function poserPlateau(boite) {
   const [y0, y1] = carreaux(boite.min.y, boite.max.y);
   // Nombre pair de carrés, centré sur un multiple de 10 mm : chaque ligne tombe sur un multiple.
   const demi = Math.max(x1 - x0, y1 - y0, 2) / 2 + DEBORD;
-  const n = Math.ceil(demi) * 2;
-  const cote = n * CARREAU;
+  const carreauxCote = Math.ceil(demi) * 2;
+  const cote = carreauxCote * CARREAU;
+  const n = Math.min(carreauxCote, SUBDIVISIONS_MAX);
   const centreX = Math.round((x0 + x1) / 2) * CARREAU;
   const centreY = Math.round((y0 + y1) / 2) * CARREAU;
   const groupe = new THREE.Group();
@@ -235,15 +240,8 @@ function preparer(geometrie, adresse) {
   geometrie.computeVertexNormals();
   geometrie.computeBoundingBox();
   const b = geometrie.boundingBox;
-  if (
-    !b ||
-    !Number.isFinite(b.min.x) ||
-    !Number.isFinite(b.min.y) ||
-    !Number.isFinite(b.min.z) ||
-    !Number.isFinite(b.max.x) ||
-    !Number.isFinite(b.max.y) ||
-    !Number.isFinite(b.max.z)
-  ) {
+  const bornes = b ? [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z] : [];
+  if (!b || !bornes.every((v) => Number.isFinite(v) && Math.abs(v) <= COORD_MAX)) {
     geometrie.dispose();
     throw new Error("STL vide");
   }
@@ -433,11 +431,12 @@ export function brancher(conteneur) {
 export function montrer(piece, adresse, iso, quandLu) {
   if (!vue.rendu) return;
   annulerClic();
+  const etaitLot = vue.cleLot !== null;
   vue.cleLot = null;
   vue.modeLot = null;
   vue.quandCliquer = null;
   vue.quandSurvol = null;
-  if (piece !== vue.piece) {
+  if (piece !== vue.piece || etaitLot) {
     // L'ancienne pièce ne reste pas affichée sous le nom de la nouvelle pendant sa lecture.
     vue.piece = piece;
     vue.depart = true;
@@ -512,8 +511,8 @@ export function montrerLot(lotNom, entrees, mode, iso, rappels = {}) {
     if (vue.depart && recadrer()) vue.depart = false;
     return;
   }
-  const memeLot = lotNom === vue.piece;
-  const changementMode = memeLot && vue.modeLot !== null && vue.modeLot !== mode;
+  const memeLot = lotNom === vue.piece && vue.modeLot !== null;
+  const changementMode = memeLot && vue.modeLot !== mode;
   vue.piece = lotNom;
   vue.adresse = null;
   vue.cleLot = cle;
@@ -531,9 +530,14 @@ export function montrerLot(lotNom, entrees, mode, iso, rappels = {}) {
     return;
   }
   const aCharger = entrees.some((e) => vue.gardes.get(e.nom)?.adresse !== e.adresse);
-  if (aCharger) {
-    rappels.quandEtat?.({ enChargement: true, affichees: 0, illisibles: 0 });
+  if (!aCharger) {
+    const reussis = entrees.map((entree) => ({ entree, garde: vue.gardes.get(entree.nom) }));
+    rappels.quandCharge?.(entrees);
+    poserLot(reussis, mode);
+    rappels.quandEtat?.({ enChargement: false, affichees: reussis.length, illisibles: 0 });
+    return;
   }
+  rappels.quandEtat?.({ enChargement: true, affichees: 0, illisibles: 0 });
   const lectures = entrees.map((entree) => {
     const garde = vue.gardes.get(entree.nom);
     if (garde?.adresse === entree.adresse) {
@@ -585,17 +589,29 @@ export function montrerLot(lotNom, entrees, mode, iso, rappels = {}) {
 
 // Maillages placés dans la vue 3D du lot : lus par le banc d'écran.
 export function piecesLot() {
-  return vue.maillagesLot.map((m) => ({
-    nom: m.userData.nom,
-    libelle: m.userData.libelle,
-    position: m.position.toArray(),
-    boite: {
-      min: m.userData.boite.min.toArray(),
-      max: m.userData.boite.max.toArray(),
-    },
-    geometrieMin: m.geometry.boundingBox.min.toArray(),
-    survolee: m === vue.survole,
-  }));
+  const cadre = vue.rendu?.domElement.getBoundingClientRect();
+  return vue.maillagesLot.map((m) => {
+    const centre = m.userData.boite.getCenter(new THREE.Vector3()).project(vue.camera);
+    const ecran = cadre
+      ? [
+          cadre.left + ((centre.x + 1) / 2) * cadre.width,
+          cadre.top + ((1 - centre.y) / 2) * cadre.height,
+        ]
+      : null;
+    return {
+      nom: m.userData.nom,
+      libelle: m.userData.libelle,
+      position: m.position.toArray(),
+      boite: {
+        min: m.userData.boite.min.toArray(),
+        max: m.userData.boite.max.toArray(),
+      },
+      geometrieMin: m.geometry.boundingBox.min.toArray(),
+      aretesCouleur: `#${m.userData.aretes.material.color.getHexString()}`,
+      ecran,
+      survolee: m === vue.survole,
+    };
+  });
 }
 
 // Direction de regard (de la cible vers la caméra, normée), haut, zoom et cible de la caméra,

@@ -645,44 +645,114 @@ def test_vue_3d_lot_plateau_origine_sans_mutation_et_persistance(ecran: Ecran) -
 
 
 def test_vue_3d_lot_clic_300ms_vs_dblclick_et_survol(ecran: Ecran) -> None:
-    ecran.sortie["lot_test/a/a.stl"] = pave(30, 30, 20, origine=(0.0, 0.0))
-    ecran.sortie["lot_test/b/b.stl"] = pave(30, 30, 20, origine=(0.0, 0.0))
-    ouvrir(ecran, _lot_deux_stl(), mode_lot_3d="origine")
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 20, 15, origine=(0.0, 0.0))
+    ecran.sortie["lot_test/b/b.stl"] = pave(20, 20, 15, origine=(0.0, 0.0))
+    ouvrir(ecran, _lot_deux_stl(), mode_lot_3d="plateau")
     page = ecran.page
-    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "origine")
-    boite = page.locator(".toile-3d").bounding_box()
-    assert boite
-    cx, cy = boite["x"] + boite["width"] / 2, boite["y"] + boite["height"] / 2
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+    depart = camera(page)
+    pieces = _pieces_lot_3d(page)
+    assert len(pieces) == 2 and pieces[1]["ecran"]
+    bx, by = pieces[1]["ecran"]
 
-    # Survol au centre : la légende de survol s'affiche et marque la pièce survolée.
-    page.mouse.move(cx, cy)
-    expect(page.locator("#legende-survol")).to_be_visible()
-    assert any(p["survolee"] for p in _pieces_lot_3d(page))
+    # Survol précis sur la pièce b : légende « b » et arêtes en --texte (#e6e3dc, D3).
+    page.mouse.move(bx, by)
+    expect(page.locator("#legende-survol")).to_have_text("b")
+    etat_survol = _pieces_lot_3d(page)
+    assert etat_survol[1]["survolee"] is True
+    assert etat_survol[1]["aretesCouleur"] == "#e6e3dc"
+    assert etat_survol[0]["aretesCouleur"] == "#15171a"
 
-    # Double-clic : recadre la caméra et annule le minuteur 300 ms (reste sur le lot).
+    # Sortie de la toile : arêtes remises en --fond et légende cachée.
+    page.mouse.move(5, 5)
+    expect(page.locator("#legende-survol")).to_be_hidden()
+    assert _pieces_lot_3d(page)[1]["aretesCouleur"] == "#15171a"
+
+    # Double-clic (même espacé) : recadre la caméra et annule le minuteur 300 ms.
     tourner(page)
-    page.mouse.dblclick(cx, cy)
-    page.wait_for_timeout(400)
+    assert not proche(camera(page)["direction"], depart["direction"], 1e-3)
+    page.mouse.dblclick(bx, by, delay=80)
+    assert proche(camera(page)["direction"], depart["direction"]), camera(page)
+    page.wait_for_timeout(500)
     expect(page.locator("#nom-piece")).to_have_text("lot_test")
 
     # Glisser (> 4 px) : ne déclenche pas d'ouverture de sous-pièce.
     tourner(page, dx=30, dy=10)
-    page.wait_for_timeout(400)
+    page.wait_for_timeout(500)
     expect(page.locator("#nom-piece")).to_have_text("lot_test")
+    page.get_by_role("button", name="recadrer").click()
 
-    # Clic simple : ouvre la sous-pièce après 300 ms et déplie son lot parent.
-    page.mouse.click(cx, cy)
-    expect(page.locator("#nom-piece")).to_have_text(re.compile(r"^lot_test / [ab]$"))
+    # Clic simple sur la pièce b : ouvre précisément « lot_test / b » après 300 ms.
+    bx, by = _pieces_lot_3d(page)[1]["ecran"]
+    page.mouse.click(bx, by)
+    expect(page.locator("#nom-piece")).to_have_text("lot_test / b")
     expect(page.locator("#sous-lot_test")).to_be_visible()
 
 
+def test_vue_3d_lot_cache_gardes_iso_et_etats_en_cours_echec(ecran: Ecran) -> None:
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
+    ecran.sortie["lot_test/b/b.stl"] = pave(15, 10, 10)
+    lus: list[str] = []
+    ecran.page.on("request", lambda r: lus.append(r.url) if ".stl" in r.url else None)
+    vues_iso = {**AFFICHAGES["ok"]["vues"], "iso_avant_droite": AUTRE_ISO}
+    pa = piece("ok", "lot_test/a", affichage={"stl": "lot_test/a/a.stl", "vues": vues_iso})
+    pb = piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl", "vues": vues_iso})
+    lot_initial = banc.lot("lot_test", [pa, pb])
+    ouvrir(ecran, lot_initial, lots_deplies=["lot_test"])
+    page = ecran.page
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+
+    # Caméra de départ calée sur vues.iso_avant_droite fourni par le cœur.
+    assert proche(camera(page)["direction"], unitaire(AUTRE_ISO[0])), camera(page)
+    assert len(lus) == 2
+
+    # Régénération partielle de b seule : seule b.stl est relue (3 requêtes au total).
+    pb_v2 = piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl", "jeton": "v2", "vues": vues_iso})
+    emettre(ecran, banc.lot("lot_test", [pa, pb_v2]))
+    expect(page.locator(ZONE)).to_have_attribute("data-chargee", re.compile(r"jeton=v2"))
+    assert len(lus) == 3
+
+    # Navigation lot -> sous-pièce -> lot : cache vue.gardes réutilisé sans aucune relecture.
+    page.locator('.ligne-piece[data-nom="lot_test/a"]').click()
+    charge(page, stl("lot_test/a/a.stl"))
+    page.locator('.ligne-piece[data-nom="lot_test"]').click()
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+    assert len(lus) == 3
+
+    # Lot en cours puis ÉCHEC (stl=None) : les STL mémorisés restent affichés sous leurs bandeaux.
+    lot_en_cours = banc.lot(
+        "lot_test",
+        [
+            piece("en_cours", "lot_test/a"),
+            piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl", "jeton": "v2", "vues": vues_iso}),
+        ],
+    )
+    emettre(ecran, lot_en_cours)
+    expect(page.locator(".contenu-3d")).to_have_class(re.compile(r"\bgrise\b"))
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("en cours")
+    assert len(_pieces_lot_3d(page)) == 2
+
+    lot_echec = banc.lot(
+        "lot_test",
+        [
+            piece("echec", "lot_test/a"),
+            piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl", "jeton": "v2", "vues": vues_iso}),
+        ],
+    )
+    emettre(ecran, lot_echec)
+    expect(page.locator("#zone-3d .bandeau")).to_have_text(
+        "dernier rendu réussi, pas la version actuelle"
+    )
+    assert len(_pieces_lot_3d(page)) == 2
+
+
 def test_vue_3d_lot_chargement_partiel_illisible_zero_stl_et_stl_vide(ecran: Ecran) -> None:
-    # 1) Chargement initial différé : bandeau « chargement… ».
+    # 1) Chargement initial différé : bandeau « chargement… », puis rejet STL 0 triangle via CORS valide.
     retenues: list[Route] = []
     ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
     ecran.sortie["lot_test/b/b.stl"] = pave(20, 10, 10)
     ecran.page.route(re.compile(r"b\.stl"), lambda route: retenues.append(route))
-    ouvrir(ecran, _lot_deux_stl())
+    ouvrir(ecran, _lot_deux_stl(), piece("ok", "solo_vide", affichage={"stl": "solo_vide/solo.stl"}))
     page = ecran.page
     expect(page.locator("#zone-3d .bandeau")).to_have_text("chargement…")
     for _ in range(200):
@@ -690,19 +760,45 @@ def test_vue_3d_lot_chargement_partiel_illisible_zero_stl_et_stl_vide(ecran: Ecr
             break
         page.wait_for_timeout(10)
     assert retenues
-    # Un STL à 0 triangle (84 octets : en-tête + compteur 0) est rejeté comme illisible.
+    # STL binaire à 0 triangle (84 octets) servi avec CORS valide : rejeté par preparer().
     stl_vide = bytes(84)
-    retenues[0].fulfill(status=200, body=stl_vide)
+    retenues[0].fulfill(
+        status=200,
+        body=stl_vide,
+        content_type="model/stl",
+        headers={"Access-Control-Allow-Origin": "*"},
+    )
     expect(page.locator("#zone-3d .bandeau")).to_have_text("1/2 pièces affichées · 1 STL illisible(s)")
     assert len(_pieces_lot_3d(page)) == 1
 
-    # 2) Lot partiel (1/2 pièces avec STL) : bandeau « 1/2 pièces affichées ».
+    # 2) Lot dont 100 % des STL sont illisibles (ou coordonnées aberrantes) : message régénérer.
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10, origine=(1e7, 0.0))
+    lot_tout_casse = banc.lot(
+        "lot_test",
+        [
+            piece("ok", "lot_test/a", affichage={"stl": "lot_test/a/a.stl", "jeton": "casse"}),
+            piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl", "jeton": "casse"}),
+        ],
+    )
+    ecran.page.unroute(re.compile(r"b\.stl"))
+    ecran.sortie["lot_test/b/b.stl"] = stl_vide
+    emettre(ecran, lot_tout_casse, piece("ok", "solo_vide", affichage={"stl": "solo_vide/solo.stl"}))
+    expect(page.locator(".texte-3d")).to_have_text("STL illisible : régénérer")
+    expect(page.locator("#mode-lot-3d")).to_be_hidden()
+
+    # 3) STL 0 triangle sur pièce seule : rejeté aussi par preparer().
+    ecran.sortie["solo_vide/solo.stl"] = stl_vide
+    page.locator('.ligne-piece[data-nom="solo_vide"]').click()
+    expect(page.locator(".texte-3d")).to_have_text("STL illisible : régénérer")
+
+    # 4) Lot partiel (1/2 pièces avec STL) : bandeau « 1/2 pièces affichées ».
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
     partiel = _lot_deux_stl(stl_a="lot_test/a/a.stl", stl_b=None, cas_a="ok", cas_b="jamais")
     emettre(ecran, partiel)
     expect(page.locator("#zone-3d .bandeau")).to_have_text("1/2 pièces affichées")
     expect(page.locator("#mode-lot-3d")).to_be_visible()
 
-    # 3) Lot avec 0 STL : message explicite et bouton Générer le lot.
+    # 5) Lot avec 0 STL : message explicite et bouton Générer le lot.
     vide = _lot_deux_stl(stl_a=None, stl_b=None, cas_a="jamais", cas_b="jamais")
     emettre(ecran, vide)
     expect(page.locator(".texte-3d")).to_have_text("Aucun STL généré pour ce lot")
@@ -724,6 +820,12 @@ def test_vue_3d_lot_sans_webgl2_affiche_repli_explicite(ecran: Ecran) -> None:
     expect(page.locator("#mode-lot-3d")).to_be_hidden()
     expect(page.locator("#recadrer")).to_be_hidden()
 
+    # Lot déjà généré sans WebGL 2 : masque .generer-3d et ouvrir une sous-pièce montre ses PNG.
+    emettre(ecran, _lot_deux_stl())
+    expect(page.locator(".generer-3d")).to_be_hidden()
+    page.locator('.ligne-piece-lot[data-nom="lot_test/a"]').click()
+    expect(page.locator(".repli-iso")).to_be_visible()
+
 
 def _chevauche(a: dict[str, float], b: dict[str, float]) -> bool:
     return not (
@@ -737,23 +839,43 @@ def _chevauche(a: dict[str, float], b: dict[str, float]) -> bool:
 def test_barre_3d_sans_collision_a_1100_par_480_y_compris_en_grand(ecran: Ecran) -> None:
     ecran.page.set_viewport_size({"width": 1100, "height": 480})
     ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
-    partiel = _lot_deux_stl(stl_a="lot_test/a/a.stl", stl_b=None, cas_a="perime", cas_b="jamais")
-    ouvrir(ecran, partiel)
+    ecran.sortie["lot_test/b/b.stl"] = bytes(84)
+    # Bandeau le plus long : dernier rendu réussi + partiel + illisible.
+    long_bandeau = banc.lot(
+        "lot_test",
+        [
+            piece("ok", "lot_test/a", affichage={"stl": "lot_test/a/a.stl"}),
+            piece("ok", "lot_test/b", affichage={"stl": "lot_test/b/b.stl"}),
+        ],
+        affichage={
+            "vue_3d": "dernier réussi",
+            "bandeau_3d": {
+                "texte": "dernier rendu réussi, pas la version actuelle",
+                "meme_vide": False,
+            },
+        },
+    )
+    ouvrir(ecran, long_bandeau)
     page = ecran.page
-    expect(page.locator("#zone-3d .bandeau")).to_be_visible()
+    expect(page.locator("#zone-3d .bandeau")).to_have_text(
+        "dernier rendu réussi, pas la version actuelle · 1/2 pièces affichées · 1 STL illisible(s)"
+    )
     expect(page.locator("#mode-lot-3d")).to_be_visible()
     expect(page.locator("#recadrer")).to_be_visible()
 
+    b_zone = page.locator("#zone-3d").bounding_box()
     b_bandeau = page.locator("#zone-3d .bandeau").bounding_box()
     b_segment = page.locator("#mode-lot-3d").bounding_box()
     b_recadrer = page.locator("#recadrer").bounding_box()
-    assert b_bandeau and b_segment and b_recadrer
+    assert b_zone and b_bandeau and b_segment and b_recadrer
     assert not _chevauche(b_bandeau, b_segment), (b_bandeau, b_segment)
     assert not _chevauche(b_segment, b_recadrer), (b_segment, b_recadrer)
     assert not _chevauche(b_bandeau, b_recadrer), (b_bandeau, b_recadrer)
+    assert b_recadrer["x"] + b_recadrer["width"] <= b_zone["x"] + b_zone["width"] + 1
 
     # En vue .grand sur une sous-pièce périmée : Plateau|Origine et recadrer masqués,
     # et le bandeau ne recouvre jamais le bouton « ← 3D ».
+    emettre(ecran, _lot_deux_stl(stl_a="lot_test/a/a.stl", stl_b=None, cas_a="perime", cas_b="jamais"))
     page.locator('.ligne-piece-lot[data-nom="lot_test/a"]').click()
     page.get_by_role("button", name="vue dessus").click()
     expect(page.locator(".grand")).to_be_visible()

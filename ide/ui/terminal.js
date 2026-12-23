@@ -441,7 +441,8 @@ function monter(t, [{ Terminal }, { FitAddon }, { WebglAddon }], demande) {
       }
       disposer();
       const actif = document.activeElement;
-      const libre = actif === document.body || $("terminal").contains(actif);
+      const libre =
+        actif === document.body || $("terminal").contains(actif) || actif === $("ouvrir-terminal-3d");
       if (!demande || cleActive() !== nom || !$("fermeture").hidden || !libre) return;
       if ($("terminal").classList.contains("replie")) $("replier").focus();
       else t.xterm.focus();

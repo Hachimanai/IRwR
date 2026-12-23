@@ -1708,7 +1708,36 @@ def test_un_lot_s_affiche_en_arbre_avec_panneau_droit_et_actions_de_lot(ecran: E
     page.locator("#bambu").click()
     assert ecran.appels("ouvrir_bambu") == [{"nom": "cadeau_didier"}]
 
-    # Cliquer une sous-pièce dans le panneau droit l'ouvre et déplie le lot parent.
+    # Cliquer le chevron déplie ; cliquer la ligne du lot ne le replie pas.
+    bascule.click()
+    expect(page.locator("#sous-cadeau_didier")).to_be_visible()
+    expect(ligne_lot.locator(".compte-lot")).to_be_hidden()
+    ligne_lot.click()
+    expect(page.locator("#sous-cadeau_didier")).to_be_visible()
+
+    # Panneau droit : dimensions/volume formatées en .chiffres et focus préservé au rafraîchissement.
+    ligne_socle = page.locator('.ligne-piece-lot[data-nom="cadeau_didier/socle"]')
+    expect(ligne_socle.locator(".meta-piece-lot.chiffres")).to_have_text("20 × 10 × 10 mm · 2.0 cm³")
+    ligne_socle.focus()
+    en_cours = banc.lot(
+        "cadeau_didier",
+        [
+            piece("en_cours", "cadeau_didier/boulon"),
+            piece("ok", "cadeau_didier/socle", export="cadeau_didier/socle/socle.step"),
+        ],
+        bambu=True,
+    )
+    ecran.emettre({**atelier(bambu=True), "pieces": [en_cours]})
+    expect(ligne_socle).to_be_focused()
+    expect(page.locator("#generer")).to_have_text("Relancer le lot")
+    expect(page.locator("#arreter")).to_be_visible()
+    page.locator("#arreter").click()
+    assert ecran.appels("arreter") == [{"nom": "cadeau_didier"}]
+
+    # Replier puis cliquer une sous-pièce dans le panneau droit l'ouvre et déplie le lot parent.
+    bascule.click()
+    expect(page.locator("#sous-cadeau_didier")).to_be_hidden()
+    ecran.emettre({**atelier(bambu=True), "pieces": [lot_item]})
     page.locator('.ligne-piece-lot[data-nom="cadeau_didier/boulon"]').click()
     expect(page.locator("#nom-piece")).to_have_text("cadeau_didier / boulon")
     expect(page.locator("#filiere")).to_have_text("· build123d")
@@ -1717,31 +1746,42 @@ def test_un_lot_s_affiche_en_arbre_avec_panneau_droit_et_actions_de_lot(ecran: E
     expect(page.locator("#vues")).to_be_visible()
     expect(page.locator(".cotes")).to_be_visible()
 
-    # Lot incomplet : Bambu Studio grisé avec sa raison.
+    # Lot incomplet : Bambu Studio grisé avec sa raison, clic sans effet.
     incomplet = _lot_cadeau(bambu=True, complet=False)
     ecran.emettre({**atelier(bambu=True), "pieces": [incomplet]})
     ligne_lot.click()
     expect(page.locator("#bambu")).to_have_attribute("aria-disabled", "true")
     expect(page.locator("#bambu")).to_have_attribute("title", "1/2 pièce sans export")
+    page.locator("#bambu").click(force=True)
+    assert len(ecran.appels("ouvrir_bambu")) == 1
     expect(page.locator('.ligne-piece-lot[data-nom="cadeau_didier/boulon"] .meta-piece-lot')).to_contain_text(
         "ÉCHEC"
     )
 
 
 def test_terminal_partage_par_cle_terminal_entre_lot_et_sous_pieces(ecran: Ecran) -> None:
-    lot_item = _lot_cadeau(bambu=True, complet=True, terminal_etat="aucun")
-    banc.ouvrir(ecran, lot_item, lots_deplies=["cadeau_didier"])
+    # Transition vivante Ebauche -> Hybride -> Lot sans recréation du PTY ni perte de sortie.
+    brouillon = banc.ebauche("cadeau_didier")
+    banc.ouvrir(ecran, brouillon)
     page = ecran.page
 
     page.get_by_role("button", name="Ouvrir le terminal de cadeau_didier").click()
     attendre_appels(ecran, "terminal_ouvrir", 1)
     assert ecran.appels("terminal_ouvrir")[0]["nom"] == "cadeau_didier"
-    lot_agy = _lot_cadeau(bambu=True, complet=True, terminal_etat="agy")
-    emettre(ecran, lot_agy)
+    emettre(ecran, banc.ebauche("cadeau_didier", terminal=banc.TERMINAUX["agy"]))
     ecran.sortir("cadeau_didier", "session partagee\r\n")
     attendre_sortie(ecran, "cadeau_didier", "session partagee")
 
-    # La pastille vit sur la ligne parente du lot, jamais sur les sous-pièces.
+    # Passage transitoire en Hybride : le même terminal reste vivant et lisible.
+    emettre(ecran, banc.hybride("cadeau_didier", terminal=banc.TERMINAUX["agy"]))
+    expect(page.locator("#nom-terminal")).to_have_text("terminal · cadeau_didier")
+    assert ecran.ecrit("cadeau_didier") == "session partagee"
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+
+    # Puis évolution en Lot : même instance xterm, pastille sur le parent seul.
+    lot_agy = _lot_cadeau(bambu=True, complet=True, terminal_etat="agy")
+    emettre(ecran, lot_agy)
+    page.locator('.item-lot[data-lot="cadeau_didier"] .bascule-lot').click()
     expect(page.locator('.ligne-piece[data-nom="cadeau_didier"] .pastille')).to_be_visible()
     expect(page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"] .pastille')).to_be_hidden()
 
@@ -1753,14 +1793,18 @@ def test_terminal_partage_par_cle_terminal_entre_lot_et_sous_pieces(ecran: Ecran
     assert ecran.ecrit("cadeau_didier") == "session partagee"
     assert len(ecran.appels("terminal_ouvrir")) == 1
 
-    # Même si `cle_terminal` diffère d'un split sur '/', terminal.js suit `cle_terminal`.
-    personnalise = {
-        **lot_agy,
+    # Ouverture initiale depuis une sous-pièce avec `cle_terminal` personnalisée : l'IPC suit `cle_terminal`.
+    lot_custom = _lot_cadeau(bambu=True, complet=True, terminal_etat="aucun")
+    lot_custom = {
+        **lot_custom,
         "cle_terminal": "cle_rust",
-        "pieces": [{**s, "cle_terminal": "cle_rust"} for s in lot_agy["pieces"]],
+        "pieces": [{**s, "cle_terminal": "cle_rust"} for s in lot_custom["pieces"]],
     }
-    emettre(ecran, personnalise)
-    expect(page.locator("#nom-terminal")).to_have_text("terminal · cle_rust")
+    emettre(ecran, lot_custom)
+    page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"]').click()
+    page.get_by_role("button", name="Ouvrir le terminal de cle_rust").click()
+    attendre_appels(ecran, "terminal_ouvrir", 2)
+    assert ecran.appels("terminal_ouvrir")[1]["nom"] == "cle_rust"
 
 
 def test_ebauche_montre_etat_vide_contextuel_et_bouton_terminal(ecran: Ecran) -> None:
@@ -1782,10 +1826,12 @@ def test_ebauche_montre_etat_vide_contextuel_et_bouton_terminal(ecran: Ecran) ->
     expect(bouton_term).to_have_class(re.compile(r"\bbouton\b"))
     expect(bouton_term).not_to_have_class(re.compile(r"\baction\b"))
 
-    # Cliquer le bouton ouvre le terminal de l'ébauche.
+    # Cliquer le bouton ouvre le terminal de l'ébauche et y transfère le focus.
+    bouton_term.focus()
     bouton_term.click()
     attendre_appels(ecran, "terminal_ouvrir", 1)
     assert ecran.appels("terminal_ouvrir")[0]["nom"] == "support_neuf"
+    expect(xterm(ecran, "support_neuf").locator("textarea")).to_be_focused()
 
     # Terminal ouvert : message contextuel sans bouton redondant.
     emettre(ecran, banc.ebauche("support_neuf", terminal=banc.TERMINAUX["agy"]))
@@ -1794,11 +1840,23 @@ def test_ebauche_montre_etat_vide_contextuel_et_bouton_terminal(ecran: Ecran) ->
     )
     expect(bouton_term).to_be_hidden()
 
-    # Autre fenêtre : bouton visible mais aria-disabled avec la raison.
-    emettre(ecran, banc.ebauche("support_neuf", terminal=banc.TERMINAUX["autre_fenetre"]))
+    # Ouverture en cours : bouton grisé « ouverture… » et clic sans effet.
+    ecran.sortir("support_neuf", "")
+    emettre(ecran, banc.ebauche("support_neuf", terminal=banc.TERMINAUX["ouverture"]))
     expect(bouton_term).to_be_visible()
     expect(bouton_term).to_have_attribute("aria-disabled", "true")
-    expect(page.locator("#raison-terminal-3d")).to_be_visible()
+    expect(page.locator("#raison-terminal-3d")).to_have_text("ouverture…")
+    bouton_term.click(force=True)
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+
+    # Autre fenêtre : bouton grisé avec raison exacte et clic sans effet.
+    autre_fenetre = banc.TERMINAUX["autre_fenetre"]
+    emettre(ecran, banc.ebauche("support_neuf", terminal=autre_fenetre))
+    expect(bouton_term).to_be_visible()
+    expect(bouton_term).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#raison-terminal-3d")).to_have_text(autre_fenetre["message"])
+    bouton_term.click(force=True)
+    assert len(ecran.appels("terminal_ouvrir")) == 1
 
 
 def test_hybride_affiche_erreur_usage_et_garde_terminal_accessible(ecran: Ecran) -> None:

@@ -1586,7 +1586,8 @@ def test_replier_lot_avec_sous_piece_selectionnee_transfere_selection_et_tabinde
         "tabindex", "0"
     )
 
-    # Cliquer le chevron replie le lot et transfère sélection + tabindex=0 au parent.
+    # Focaliser explicitement la sous-pièce avant le clic chevron (déterministe WebKit/Chromium).
+    page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"]').focus()
     page.locator('.item-lot[data-lot="cadeau_didier"] .bascule-lot').click()
     expect(page.locator("#sous-cadeau_didier")).to_be_hidden()
     expect(page.locator("#nom-piece")).to_have_text("cadeau_didier")
@@ -1595,6 +1596,10 @@ def test_replier_lot_avec_sous_piece_selectionnee_transfere_selection_et_tabinde
     expect(ligne_lot).to_have_attribute("tabindex", "0")
     expect(ligne_lot).to_be_focused()
     assert page.locator(".ligne-piece[tabindex='0']").count() == 1
+    # La liste reste atteignable par Tab depuis l'extérieur.
+    page.locator("#nouvelle").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(ligne_lot).to_be_focused()
 
 
 def test_sous_piece_edite_cote_et_generer_fonctionne(ecran: Ecran) -> None:

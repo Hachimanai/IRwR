@@ -152,12 +152,20 @@ function memoireDe(nom) {
   return ecran.memoire.get(nom);
 }
 
-// Sous la marque `vide`, la mémoire de la pièce s'efface ; les PNG gardés sont ceux du dernier run
-// qui en a rendu.
+// Sous la marque `vide`, la mémoire de la pièce s'efface ; les entrées retirées sont purgées.
 function retenir(atelier) {
-  for (const p of toutesLesPieces(atelier)) {
+  const toutes = toutesLesPieces(atelier);
+  const presentes = new Set(toutes.map((p) => p.nom));
+  for (const [nom, garde] of [...ecran.memoire.entries()]) {
+    if (presentes.has(nom)) continue;
+    oublierPngs(garde);
+    ecran.memoire.delete(nom);
+    if (webgl) vue3d.oublierPiece(nom);
+  }
+  for (const p of toutes) {
     const garde = memoireDe(p.nom);
     const a = p.affichage;
+    if (estLot(p) && webgl) vue3d.oublierPiece(p.nom);
     if (a.vue_3d === "vide") {
       garde.stl = null;
       garde.vues = null;
@@ -890,7 +898,8 @@ function dessinerVue3d(p) {
         for (const e of charges) memoireDe(e.nom).stl = e.montre;
       },
       quandEtat(etat) {
-        if (ecran.choisie !== p.nom) return;
+        const courant = piece();
+        if (!estLot(courant) || courant.nom !== p.nom) return;
         const avant = ecran.lot3d;
         if (
           avant.nom === p.nom &&
@@ -901,7 +910,7 @@ function dessinerVue3d(p) {
           return;
         }
         ecran.lot3d = { nom: p.nom, ...etat };
-        mettreAJourZoneLot(p);
+        mettreAJourZoneLot(courant);
       },
       quandCliquer: ouvrirSousPiece,
       quandSurvol(libelle) {
@@ -967,33 +976,56 @@ function resumeDimensions(a) {
   return `${cotes} mm${vol}`;
 }
 
+function itemDePieceDuLot(nom) {
+  const item = document.createElement("li");
+  item.className = "item-piece-lot";
+  const bouton = document.createElement("button");
+  bouton.type = "button";
+  bouton.className = "ligne-piece-lot";
+  bouton.dataset.nom = nom;
+  const entete = document.createElement("span");
+  entete.className = "entete-piece-lot";
+  const symbole = document.createElement("span");
+  symbole.className = "symbole";
+  symbole.setAttribute("aria-hidden", "true");
+  const libelle = document.createElement("span");
+  libelle.className = "nom-piece-lot";
+  const lecteur = document.createElement("span");
+  lecteur.className = "lecteur";
+  entete.append(symbole, libelle, lecteur);
+  const meta = document.createElement("span");
+  meta.className = "meta-piece-lot";
+  bouton.append(entete, meta);
+  bouton.addEventListener("click", () => ouvrirSousPiece(bouton.dataset.nom));
+  item.append(bouton);
+  return item;
+}
+
 function dessinerPiecesDuLot(p) {
   texte($("titre-pieces-lot"), `Pièces du lot (${p.pieces.length})`);
   const liste = $("liste-pieces-lot");
-  const items = p.pieces.map((s) => {
+  const structure = [p.nom, ...p.pieces.map((s) => s.nom)].join("\0");
+  if (liste.dataset.structure !== structure) {
+    const focusNom =
+      document.activeElement?.closest?.("#liste-pieces-lot .ligne-piece-lot")?.dataset.nom ?? null;
+    liste.dataset.structure = structure;
+    liste.replaceChildren(...p.pieces.map((s) => itemDePieceDuLot(s.nom)));
+    if (focusNom) {
+      const cible = [...liste.querySelectorAll(".ligne-piece-lot")].find(
+        (b) => b.dataset.nom === focusNom,
+      );
+      cible?.focus();
+    }
+  }
+  const boutons = [...liste.querySelectorAll(".ligne-piece-lot")];
+  for (const [i, s] of p.pieces.entries()) {
     const a = s.affichage;
-    const item = document.createElement("li");
-    item.className = "item-piece-lot";
-    const bouton = document.createElement("button");
-    bouton.type = "button";
-    bouton.className = "ligne-piece-lot";
-    bouton.dataset.nom = s.nom;
+    const bouton = boutons[i];
     bouton.dataset.etat = a.etat;
-    const entete = document.createElement("span");
-    entete.className = "entete-piece-lot";
-    const symbole = document.createElement("span");
-    symbole.className = "symbole";
-    symbole.setAttribute("aria-hidden", "true");
-    texte(symbole, a.symbole);
-    const nom = document.createElement("span");
-    nom.className = "nom-piece-lot";
-    texte(nom, s.libelle ?? s.nom);
-    const lecteur = document.createElement("span");
-    lecteur.className = "lecteur";
-    texte(lecteur, ` ${a.mot}`);
-    entete.append(symbole, nom, lecteur);
-
-    const meta = document.createElement("span");
+    texte(bouton.querySelector(".symbole"), a.symbole);
+    texte(bouton.querySelector(".nom-piece-lot"), s.libelle ?? s.nom);
+    texte(bouton.querySelector(".lecteur"), ` ${a.mot}`);
+    const meta = bouton.querySelector(".meta-piece-lot");
     const enEchec = ["ÉCHEC", "erreur d'usage", "illisible"].includes(a.etat);
     const dims = !enEchec ? resumeDimensions(a) : null;
     meta.className = dims ? "meta-piece-lot chiffres" : "meta-piece-lot";
@@ -1001,13 +1033,7 @@ function dessinerPiecesDuLot(p) {
       ? [a.mot, a.message || a.ecarts?.[0]?.message || a.detail].filter(Boolean).join(" · ")
       : dims || a.detail || a.mot;
     texte(meta, texteMeta);
-
-    bouton.append(entete, meta);
-    bouton.addEventListener("click", () => ouvrirSousPiece(s.nom));
-    item.append(bouton);
-    return item;
-  });
-  liste.replaceChildren(...items);
+  }
 }
 
 function dessinerColonne(p) {

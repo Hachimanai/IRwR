@@ -131,13 +131,17 @@ def piece(
 
 
 def ebauche(
-    nom: str, terminal: dict[str, Any] | None = None, **champs: Any
+    nom: str,
+    terminal: dict[str, Any] | None = None,
+    *,
+    bambu: bool | None = None,
+    **champs: Any,
 ) -> dict[str, Any]:
     """Une ébauche (`NOTES.md` seul, sans source)."""
     return {
         **piece("jamais", nom, filiere=None, cotes=None),
         "genre": "ebauche",
-        "raison_bambu": "ébauche sans export",
+        "raison_bambu": "Bambu Studio introuvable" if bambu is False else "ébauche sans export",
         "terminal": terminal or TERMINAUX["aucun"],
         "affichage": {
             **AFFICHAGES["jamais"],
@@ -149,7 +153,11 @@ def ebauche(
 
 
 def hybride(
-    nom: str, terminal: dict[str, Any] | None = None, **champs: Any
+    nom: str,
+    terminal: dict[str, Any] | None = None,
+    *,
+    bambu: bool | None = None,
+    **champs: Any,
 ) -> dict[str, Any]:
     """Un dossier hybride portant source racine et sous-dossiers pièces."""
     message = (
@@ -159,7 +167,7 @@ def hybride(
     return {
         **piece("jamais", nom, filiere=None, cotes=None),
         "genre": "hybride",
-        "raison_bambu": "dossier hybride",
+        "raison_bambu": "Bambu Studio introuvable" if bambu is False else "dossier hybride",
         "terminal": terminal or TERMINAUX["aucun"],
         "affichage": {
             **AFFICHAGES["jamais"],
@@ -208,6 +216,43 @@ _BANDEAUX = {
 }
 
 
+def _resume_lot(etats: list[str]) -> str | None:
+    """Résumé court d'un lot, aligné sur `affichage::resume_lot`."""
+    if not etats:
+        return None
+    total = len(etats)
+    ok = sum(e == "OK" for e in etats)
+    avert = sum(e == "AVERTISSEMENT" for e in etats)
+    echec = sum(e in ("ÉCHEC", "erreur d'usage", "illisible") for e in etats)
+    perime = sum(e == "périmé" for e in etats)
+    jamais = sum(e == "jamais" for e in etats)
+    cours = sum(e == "en cours" for e in etats)
+    attente = sum(e == "en attente" for e in etats)
+    interrompu = sum(e == "interrompu" for e in etats)
+    if jamais == total:
+        return f"0/{total} générées"
+    if ok == total:
+        return f"{total} OK"
+    morceaux: list[str] = []
+    if cours:
+        morceaux.append(f"{cours} en cours")
+    if attente:
+        morceaux.append(f"{attente} en attente")
+    if echec:
+        morceaux.append(f"{echec} {'échec' if echec == 1 else 'échecs'}")
+    if ok:
+        morceaux.append(f"{ok} OK")
+    if avert:
+        morceaux.append(f"{avert} {'avertissement' if avert == 1 else 'avertissements'}")
+    if perime:
+        morceaux.append(f"{perime} {'périmée' if perime == 1 else 'périmées'}")
+    if interrompu:
+        morceaux.append(f"{interrompu} {'interrompue' if interrompu == 1 else 'interrompues'}")
+    if jamais:
+        morceaux.append(f"{total - jamais}/{total} générées")
+    return " · ".join(morceaux) if morceaux else None
+
+
 def lot(
     nom: str,
     sous_pieces: list[dict[str, Any]],
@@ -220,7 +265,16 @@ def lot(
     """Un lot et ses sous-pièces, dans la forme renvoyée par `commandes::photographier`."""
     zone = terminal or TERMINAUX["aucun"]
     enfants = [
-        {**s, "cle_terminal": nom, "terminal": zone}
+        {
+            **s,
+            "cle_terminal": nom,
+            "terminal": zone,
+            **(
+                {"raison_bambu": "Bambu Studio introuvable"}
+                if bambu is False
+                else {}
+            ),
+        }
         for s in sous_pieces
     ]
     etats = [s["affichage"]["etat"] for s in enfants]
@@ -243,6 +297,9 @@ def lot(
         s["affichage"]["arreter"] or s["affichage"]["etat"] == "en attente"
         for s in enfants
     )
+    externe = any(s["affichage"].get("externe") for s in enfants)
+    chronos = [s["affichage"]["chrono"] for s in enfants if s["affichage"].get("chrono")]
+    ages = [s["affichage"]["age"] for s in enfants if s["affichage"].get("age")]
     presents = [s["export"] for s in enfants if s.get("export")]
     total = len(enfants)
     exports = presents if total > 0 and len(presents) == total else []
@@ -258,8 +315,11 @@ def lot(
         "etat": etat,
         "symbole": symbole,
         "mot": mot,
-        "detail": f"{total} OK" if all(e == "OK" for e in etats) and total else None,
+        "detail": _resume_lot(etats),
+        "externe": externe,
         "arreter": arreter,
+        "chrono": min(chronos) if chronos else None,
+        "age": None if relancer else (max(ages) if ages else None),
         "relancer": relancer,
         "generer": total > 0,
         "vue_3d": vue_3d,
