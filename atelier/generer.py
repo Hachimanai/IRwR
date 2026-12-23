@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import termios
@@ -30,11 +31,16 @@ from atelier.dependances import relever
 from atelier.rendu import VUES, composer, rendre
 
 RACINE = Path(__file__).resolve().parents[1]
-NOM = re.compile(r"[a-z][a-z0-9_]*")
+NOM = re.compile(r"[a-z][a-z0-9_]{0,63}")
+ID_PIECE = re.compile(r"[a-z][a-z0-9_]{0,63}(/[a-z][a-z0-9_]{0,63})?")
 USAGE, ECHEC_PIECE, ANNULE = 2, 1, 130
 FICHIERS = ("piece.py", "scene.py")  # build123d, Blender
 # Dossiers du dépôt dont une pièce peut dépendre ; `atelier/` et `.venv/` restent hors du relevé.
 DOSSIERS_DEPENDANCES = ("pieces", "commun")
+_LANCEUR_SOUS_PIECE = (
+    "import sys; from pathlib import Path; from atelier.generer import main; "
+    "sys.exit(main([sys.argv[1]], racine=Path(sys.argv[2]), sortie=Path(sys.argv[3])))"
+)
 
 # Forme de `out/<nom>.json` : la changer, c'est relever ce numéro (.agents/rules/contrat.md).
 VERSION_ETAT = 1
@@ -42,10 +48,76 @@ EN_COURS, OK, INTERROMPU, ERREUR_USAGE = "en cours", "OK", "interrompu", "erreur
 ETAT_FINAL = {ECHEC_PIECE: ECHEC, USAGE: ERREUR_USAGE, ANNULE: INTERROMPU}
 
 
+def id_valide(identifiant: str) -> bool:
+    """Valide `<nom>` ou `<lot>/<piece>`, chaque segment sur `[a-z][a-z0-9_]{0,63}`."""
+    return bool(ID_PIECE.fullmatch(identifiant))
+
+
+def _sources(dossier: Path) -> list[Path]:
+    return [dossier / f for f in FICHIERS if (dossier / f).is_file()]
+
+
+def _sous_pieces_brutes(dossier: Path) -> list[str]:
+    if not dossier.is_dir():
+        return []
+    return sorted(
+        sous.name
+        for sous in dossier.iterdir()
+        if sous.is_dir() and any((sous / f).is_file() for f in FICHIERS)
+    )
+
+
+def _est_hybride(dossier: Path) -> bool:
+    return dossier.is_dir() and bool(_sources(dossier)) and bool(_sous_pieces_brutes(dossier))
+
+
+def _est_ebauche(dossier: Path) -> bool:
+    return (
+        dossier.is_dir()
+        and not _sources(dossier)
+        and not _sous_pieces_brutes(dossier)
+        and (dossier / "NOTES.md").is_file()
+    )
+
+
+def _lots(disponibles: list[str]) -> dict[str, list[str]]:
+    lots: dict[str, list[str]] = {}
+    for identifiant in disponibles:
+        if "/" in identifiant:
+            lot = identifiant.split("/", 1)[0]
+            lots.setdefault(lot, []).append(identifiant)
+    return lots
+
+
 def inventaire(racine: Path) -> tuple[list[str], list[str]]:
-    """Les pièces générables, et les dossiers écartés parce que leur nom n'est pas conforme."""
-    noms = sorted({p.parent.name for f in FICHIERS for p in (racine / "pieces").glob(f"*/{f}") if p.is_file()})
-    return [n for n in noms if NOM.fullmatch(n)], [n for n in noms if not NOM.fullmatch(n)]
+    """Identifiants canoniques générables (`<nom>` ou `<lot>/<piece>`) et dossiers écartés."""
+    pieces = racine / "pieces"
+    if not pieces.is_dir():
+        return [], []
+    disponibles: list[str] = []
+    ecartes: list[str] = []
+    for dossier in sorted(pieces.iterdir()):
+        if not dossier.is_dir():
+            continue
+        racine_sources = _sources(dossier)
+        enfants = _sous_pieces_brutes(dossier)
+        if not racine_sources and not enfants:
+            continue
+        if not NOM.fullmatch(dossier.name):
+            ecartes.append(dossier.name)
+            continue
+        if racine_sources and enfants:
+            continue  # dossier hybride : refusé explicitement à l'appel
+        if racine_sources:
+            disponibles.append(dossier.name)
+        else:
+            for sous in enfants:
+                identifiant = f"{dossier.name}/{sous}"
+                if NOM.fullmatch(sous):
+                    disponibles.append(identifiant)
+                else:
+                    ecartes.append(identifiant)
+    return sorted(disponibles), sorted(ecartes)
 
 
 def _interactif() -> bool:
@@ -136,8 +208,8 @@ def _echec(etat: dict, message: str) -> int:
     return ECHEC_PIECE
 
 
-def _charger(chemin: Path):
-    spec = importlib.util.spec_from_file_location(f"piece_{chemin.parent.name}", chemin)
+def _charger(nom: str, chemin: Path):
+    spec = importlib.util.spec_from_file_location(f"piece_{nom.replace('/', '__')}", chemin)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return getattr(module, "construire", None)
@@ -162,6 +234,61 @@ def _noter_dependances(etat: dict, racine: Path, chemin: Path, charges: dict[str
     etat["empreintes"].update(sorted(dependances.items()))
 
 
+def _choix_du_menu(disponibles: list[str]) -> list:
+    """Pièces seules, et pour chaque lot l'entrée `<lot> (tout le lot)` puis ses sous-pièces."""
+    lots = _lots(disponibles)
+    if not lots:
+        return disponibles
+    entrees: list = []
+    lots_vus: set[str] = set()
+    for identifiant in disponibles:
+        if "/" in identifiant:
+            lot = identifiant.split("/", 1)[0]
+            if lot not in lots_vus:
+                lots_vus.add(lot)
+                entrees.append(questionary.Choice(f"{lot} (tout le lot)", value=lot))
+        entrees.append(identifiant)
+    return entrees
+
+
+def _generer_lot(lot: str, pieces: list[str], racine: Path, base: Path) -> int:
+    """Génère les sous-pièces du lot en sous-processus isolés dans le même groupe de processus."""
+    precedents = _intercepter_les_signaux()
+    premier_echec = 0
+    reussies = 0
+    echecs: list[str] = []
+    try:
+        for identifiant in pieces:
+            enfant = subprocess.Popen(
+                [sys.executable, "-c", _LANCEUR_SOUS_PIECE, identifiant, str(racine), str(base)],
+                cwd=racine,
+            )
+            try:
+                code = enfant.wait()
+            except KeyboardInterrupt:
+                try:
+                    enfant.terminate()
+                except OSError:
+                    pass
+                enfant.wait()
+                return ANNULE
+            if code == ANNULE or code < 0:
+                return ANNULE
+            if code == 0:
+                reussies += 1
+            else:
+                echecs.append(f"{identifiant} (code {code})")
+                if premier_echec == 0:
+                    premier_echec = code
+    finally:
+        _restaurer_les_signaux(precedents)
+    resume = f"lot {lot} : {reussies}/{len(pieces)} OK"
+    if echecs:
+        resume += f" — échecs : {', '.join(echecs)}"
+    print(resume)
+    return premier_echec
+
+
 def main(argv: list[str] | None = None, racine: Path = RACINE, sortie: Path | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     disponibles, ecartes = inventaire(racine)
@@ -170,26 +297,54 @@ def main(argv: list[str] | None = None, racine: Path = RACINE, sortie: Path | No
     if len(args) > 1:
         return _erreur("une seule pièce à la fois — usage : uv run generer <nom>")
     if args:
-        nom = args[0]
+        cible = args[0]
     elif disponibles and _interactif():
-        nom = _choisir(disponibles)
-        if nom is None:
+        cible = _choisir(_choix_du_menu(disponibles))
+        if cible is None:
             return ANNULE
     else:
         # Hors terminal (script, tuyau), un menu attendrait une saisie qui ne viendra pas.
         print("Pièces disponibles :", ", ".join(disponibles) or "aucune")
         return 0
-    if not NOM.fullmatch(nom):
-        return _erreur(f"nom de pièce invalide « {nom} » (attendu : minuscules, chiffres, _)")
-    sources = [racine / "pieces" / nom / f for f in FICHIERS if (racine / "pieces" / nom / f).is_file()]
-    if not sources:
-        return _erreur(f"pièce inconnue « {nom} » — disponibles : {', '.join(disponibles) or 'aucune'}")
-    if len(sources) > 1:
-        return _erreur(f"pieces/{nom} a piece.py et scene.py : une pièce = une filière, en garder un")
-    chemin = sources[0]
+    if not id_valide(cible):
+        return _erreur(f"nom de pièce invalide « {cible} » (attendu : minuscules, chiffres, _)")
+
+    base = sortie or racine / "out"
+    if "/" in cible:
+        lot, _feuille = cible.split("/", 1)
+        if _est_hybride(racine / "pieces" / lot):
+            return _erreur(
+                f"pieces/{lot} est hybride : garder soit piece.py/scene.py à la racine, "
+                "soit des sous-dossiers pièces, pas les deux"
+            )
+        sources = _sources(racine / "pieces" / cible)
+        if not sources:
+            return _erreur(f"pièce inconnue « {cible} » — disponibles : {', '.join(disponibles) or 'aucune'}")
+        if len(sources) > 1:
+            return _erreur(f"pieces/{cible} a piece.py et scene.py : une pièce = une filière, en garder un")
+        chemin = sources[0]
+    else:
+        dossier = racine / "pieces" / cible
+        if _est_hybride(dossier):
+            return _erreur(
+                f"pieces/{cible} est hybride : garder soit piece.py/scene.py à la racine, "
+                "soit des sous-dossiers pièces, pas les deux"
+            )
+        if _est_ebauche(dossier):
+            return _erreur(f"pieces/{cible} est une ébauche sans source (piece.py ou scene.py)")
+        lots = _lots(disponibles)
+        if cible in lots:
+            return _generer_lot(cible, lots[cible], racine, base)
+        sources = _sources(dossier)
+        if not sources:
+            return _erreur(f"pièce inconnue « {cible} » — disponibles : {', '.join(disponibles) or 'aucune'}")
+        if len(sources) > 1:
+            return _erreur(f"pieces/{cible} a piece.py et scene.py : une pièce = une filière, en garder un")
+        chemin = sources[0]
+
     precedents = _intercepter_les_signaux()
     try:
-        return _sous_verrou(nom, chemin, racine, sortie or racine / "out")
+        return _sous_verrou(cible, chemin, racine, base)
     except KeyboardInterrupt:  # Ctrl+C ou SIGTERM, y compris pendant l'attente du verrou
         return ANNULE
     finally:
@@ -225,8 +380,9 @@ def _restaurer_les_signaux(precedents: dict) -> None:
 
 def _sous_verrou(nom: str, chemin: Path, racine: Path, base: Path) -> int:
     """Un run à la fois par pièce : le verrou `base/<nom>.lock` se relâche à la fermeture."""
-    base.mkdir(parents=True, exist_ok=True)
-    with open(base / f"{nom}.lock", "a") as verrou:  # en écriture : sa fermeture se voit (inotify)
+    verrou_chemin = base / f"{nom}.lock"
+    verrou_chemin.parent.mkdir(parents=True, exist_ok=True)
+    with open(verrou_chemin, "a") as verrou:  # en écriture : sa fermeture se voit (inotify)
         try:
             fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -295,6 +451,7 @@ def _ecrire_etat(base: Path, nom: str, etat: dict) -> None:
     jamais un fichier à moitié écrit. Un texte hors UTF-8 y devient « ? »."""
     document = {**etat, "fichiers": [f.relative_to(base).as_posix() for f in etat["fichiers"]]}
     temporaire = base / f"{nom}.json.tmp"
+    temporaire.parent.mkdir(parents=True, exist_ok=True)
     texte = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     temporaire.write_text(texte, encoding="utf-8", errors="replace")
     os.replace(temporaire, base / f"{nom}.json")
@@ -400,7 +557,7 @@ def _generer_build123d(nom: str, chemin: Path, racine: Path, dossier: Path, etat
     charges = {}
     try:
         with relever(charges, _dossiers_releves(racine)):
-            construire = _charger(chemin)
+            construire = _charger(nom, chemin)
             if not callable(construire):
                 return _erreur(f"{chemin} doit exposer une fonction construire() qui rend un Part", etat)
             piece = construire()
@@ -428,7 +585,8 @@ def _generer_build123d(nom: str, chemin: Path, racine: Path, dossier: Path, etat
             print(f"generer : imprimabilité non mesurée ({type(erreur).__name__} : {erreur})", file=sys.stderr)
 
     def exporter():
-        step, stl = dossier / f"{nom}.step", dossier / f"{nom}.stl"
+        feuille = nom.rsplit("/", 1)[-1]
+        step, stl = dossier / f"{feuille}.step", dossier / f"{feuille}.stl"
         export_step(piece, step)
         export_stl(piece, stl)
         return [step, stl]
@@ -440,7 +598,9 @@ def _generer_blender(nom: str, chemin: Path, racine: Path, executable: str, doss
     with tempfile.TemporaryDirectory(prefix="generer-") as travail:
         travail = Path(travail)
         try:
-            reponse = blender.executer(executable, chemin, _directions(), _dossiers_releves(racine), travail)
+            reponse = blender.executer(
+                executable, chemin, _directions(), _dossiers_releves(racine), travail, racine=racine
+            )
         except blender.BlenderEchoue as erreur:
             return _echec(etat, str(erreur))
         _noter_dependances(etat, racine, chemin, reponse.get("dependances", {}))
@@ -473,7 +633,8 @@ def _generer_blender(nom: str, chemin: Path, racine: Path, executable: str, doss
             ecarts += _imprimabilite(mesures["imprimabilite"])
 
         def exporter():
-            stl, blend = dossier / f"{nom}.stl", dossier / f"{nom}.blend"
+            feuille = nom.rsplit("/", 1)[-1]
+            stl, blend = dossier / f"{feuille}.stl", dossier / f"{feuille}.blend"
             shutil.copyfile(travail / "piece.stl", stl)
             shutil.copyfile(travail / "piece.blend", blend)
             return [stl, blend]

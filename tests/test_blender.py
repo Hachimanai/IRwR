@@ -331,3 +331,39 @@ def test_reel_sys_exit_dans_une_scene_garde_les_dependances(depot, capsys):
     assert etat["message"].endswith("a levé une exception")
     assert "commun/jeux.py" in etat["empreintes"]
     assert "SystemExit" in depot.log("cube")
+
+
+def test_sous_piece_blender_en_miroir(depot, faux_blender):
+    depot.scene("mon_lot/gauche", {"mesures": CUBE, "rendre": True})
+    assert depot.generer("mon_lot/gauche") == 0
+    assert depot.fichiers("mon_lot/gauche") == sorted(PNG + ["gauche.stl", "gauche.blend"])
+    etat = depot.etat("mon_lot/gauche")
+    assert (etat["etat"], etat["code"]) == ("OK", 0)
+    assert etat["log"] == "mon_lot/gauche.log"
+    assert "mon_lot/gauche/gauche.stl" in etat["fichiers"]
+    assert "mon_lot/gauche/gauche.blend" in etat["fichiers"]
+
+
+@REEL
+def test_reel_blender_profondeur_2_importe_lot_et_commun(depot, capsys):
+    commun = depot.commun()
+    kit = depot.racine / "pieces" / "mon_lot" / "kit.py"
+    kit.parent.mkdir(parents=True)
+    kit.write_text("from commun.jeux import jeu\nTAILLE = 20 + jeu('PLA', 'libre')\n", encoding="utf-8")
+    depot.scene(
+        "mon_lot/gauche",
+        source=textwrap.dedent("""
+            import bpy
+            from pieces.mon_lot.kit import TAILLE
+
+            def construire():
+                bpy.ops.mesh.primitive_cube_add(size=TAILLE, location=(0, 0, TAILLE / 2))
+                return bpy.context.object
+        """),
+    )
+    assert depot.generer("mon_lot/gauche") == 0, capsys.readouterr().err
+    etat = depot.etat("mon_lot/gauche")
+    assert etat["etat"] == "OK"
+    assert etat["dimensions"][0] == pytest.approx(20.3, abs=0.01)
+    assert etat["empreintes"]["pieces/mon_lot/kit.py"] == hashlib.sha256(kit.read_bytes()).hexdigest()
+    assert etat["empreintes"]["commun/jeux.py"] == hashlib.sha256((commun / "jeux.py").read_bytes()).hexdigest()

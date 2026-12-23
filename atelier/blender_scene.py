@@ -36,11 +36,17 @@ def _vider_la_scene() -> None:
     unites.system, unites.scale_length, unites.length_unit = "METRIC", 0.001, "MILLIMETERS"
 
 
-def _charger(chemin: Path):
-    racine = str(chemin.resolve().parents[2])
-    if racine not in sys.path:
-        sys.path.insert(0, racine)  # `from commun.jeux import ...` depuis une scène
-    spec = importlib.util.spec_from_file_location(f"scene_{chemin.parent.name}", chemin)
+def _charger(chemin: Path, racine: Path | None = None):
+    racine_path = (racine if racine is not None else chemin.resolve().parents[2]).resolve()
+    racine_str = str(racine_path)
+    if racine_str not in sys.path:
+        sys.path.insert(0, racine_str)  # `from commun.jeux import ...` et `from pieces.<lot>....`
+    try:
+        relatif = chemin.resolve().parent.relative_to(racine_path / "pieces").parts
+        nom_module = "scene_" + "__".join(relatif)
+    except ValueError:
+        nom_module = f"scene_{chemin.parent.name}"
+    spec = importlib.util.spec_from_file_location(nom_module, chemin)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return getattr(module, "construire", None)
@@ -205,9 +211,10 @@ def traiter(demande: dict, charges: dict[str, str]) -> dict:
         return {"erreur_usage": f"Blender {bpy.app.version_string} trop ancien : {'.'.join(map(str, VERSION_MIN))} au moins"}
     _vider_la_scene()
     chemin = Path(demande["scene"])
+    racine = Path(demande["racine"]) if "racine" in demande else None
     try:
         with relever(charges, demande["dossiers"]):
-            construire = _charger(chemin)
+            construire = _charger(chemin, racine)
             if not callable(construire):
                 return {"erreur_usage": f"{chemin} doit exposer une fonction construire() qui rend un objet maillé"}
             objet = construire()

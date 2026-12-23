@@ -114,10 +114,16 @@ def test_exemples_de_meme_forme_entre_eux():
 def test_noms_valides_et_invalides():
     noms = json.loads((FIXTURES / "noms.json").read_text(encoding="utf-8"))
     assert noms["valides"] and noms["invalides"]
+    assert noms["ids_valides"] and noms["ids_invalides"]
     for nom in noms["valides"]:
         assert NOM.fullmatch(nom), nom
     for nom in noms["invalides"]:
         assert not NOM.fullmatch(nom), nom
+    assert not NOM.fullmatch("a" * 65)
+    for identifiant in noms["ids_valides"]:
+        assert generer.id_valide(identifiant), identifiant
+    for identifiant in noms["ids_invalides"]:
+        assert not generer.id_valide(identifiant), identifiant
 
 
 def test_ok_comme_l_exemple(depot):
@@ -720,3 +726,48 @@ def test_signal_pendant_l_attente_du_verrou_ne_touche_a_rien(depot, tmp_path):
     finally:
         arreter(premier)
     assert depot.etat("piece")["etat"] == "OK"
+
+
+def test_generer_lot_isole_sys_modules_et_empreintes(depot):
+    commun = depot.commun()
+    kit = depot.racine / "pieces" / "mon_lot" / "kit.py"
+    kit.parent.mkdir(parents=True)
+    kit.write_text("from commun.jeux import jeu\nVAL = 20 + jeu('PLA', 'libre')\n", encoding="utf-8")
+    source_a = depot.ecrire(
+        "mon_lot/a",
+        "from build123d import Align, Box\nfrom pieces.mon_lot.kit import VAL\n"
+        "def construire():\n    return Box(VAL, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))\n",
+    )
+    source_b = depot.ecrire(
+        "mon_lot/b",
+        "from build123d import Align, Box\nfrom pieces.mon_lot.kit import VAL\n"
+        "def construire():\n    return Box(VAL + 5, 10, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))\n",
+    )
+    assert depot.generer("mon_lot") == 0
+    for identifiant, source in [("mon_lot/a", source_a), ("mon_lot/b", source_b)]:
+        etat = depot.etat(identifiant)
+        assert_comme_l_exemple(etat, "ok")
+        assert etat["empreintes"][f"pieces/{identifiant}/piece.py"] == sha(source)
+        assert etat["empreintes"]["pieces/mon_lot/kit.py"] == sha(kit)
+        assert etat["empreintes"]["commun/jeux.py"] == sha(commun / "jeux.py")
+
+
+def test_generer_lot_sigterm_meme_pgid_interrompt_en_130(depot, tmp_path):
+    depot.ecrire("mon_lot/a", SYNCHRONISEE)
+    depot.boite("mon_lot/b")
+    synchro = fifos(tmp_path / "synchro")
+    run = lancer(depot, "mon_lot", synchro)
+    try:
+        attendre_pret(synchro, run)
+        en_cours = depot.etat("mon_lot/a")
+        assert en_cours["etat"] == "en cours"
+        # Même PGID : le signal envoyé au groupe du lot arrête la sous-pièce et la boucle parente.
+        assert en_cours["groupe"] == os.getpgid(run.pid)
+        os.killpg(run.pid, signal.SIGTERM)
+        assert run.wait(DELAI) == 130
+    finally:
+        arreter(run)
+    etat_a = depot.etat("mon_lot/a")
+    assert (etat_a["etat"], etat_a["code"]) == ("interrompu", 130)
+    assert depot.verrou_libre("mon_lot/a")
+    assert not (depot.out / "mon_lot" / "b.json").exists(), "la sous-pièce suivante ne doit pas partir"

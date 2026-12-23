@@ -37,11 +37,14 @@ def executable() -> str:
 
 
 def executer(blender: str, scene: Path, vues: dict, dossiers: list[str], travail: Path,
-             delai: float = DELAI) -> dict:
+             delai: float = DELAI, racine: Path | None = None) -> dict:
     """Construit, mesure, exporte et rend `scene` dans `travail`, en relevant les modules importés
     de `dossiers`. Rend la réponse de Blender."""
+    scene_resolue = scene.resolve()
+    racine_resolue = (racine if racine is not None else scene_resolue.parents[2]).resolve()
     demande = {
-        "scene": str(scene.resolve()),
+        "scene": str(scene_resolue),
+        "racine": str(racine_resolue),
         "dossiers": dossiers,
         "stl": str(travail / "piece.stl"),
         "blend": str(travail / "piece.blend"),
