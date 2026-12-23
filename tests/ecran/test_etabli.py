@@ -195,7 +195,16 @@ def test_l_ouverture_reprend_la_derniere_piece_sans_rien_relancer(ecran: Ecran) 
     page.get_by_role("button", name="ok OK").click()
     assert page.locator("#nom-piece").inner_text() == "ok"
     assert ecran.appels("noter_preferences") == [
-        {"preferences": {"derniere_piece": "ok", "vues_depliees": True, "hauteur_terminal": 15, "terminal_replie": False}}
+        {
+            "preferences": {
+                "derniere_piece": "ok",
+                "vues_depliees": True,
+                "hauteur_terminal": 15,
+                "terminal_replie": False,
+                "lots_deplies": [],
+                "mode_lot_3d": "plateau",
+            }
+        }
     ]
 
 
@@ -295,10 +304,7 @@ def _atelier_avec(pieces: list[dict[str, Any]], revision: int = 1) -> dict[str, 
     return {**atelier(), "revision": revision, "pieces": pieces}
 
 
-@pytest.mark.parametrize(("filiere", "attendue"), [("build123d", "build123d"), ("blender", "blender")])
-def test_nouvelle_piece_cree_selectionne_et_ouvre_le_terminal(
-    ecran: Ecran, filiere: str, attendue: str
-) -> None:
+def test_nouvelle_piece_cree_selectionne_et_ouvre_le_terminal(ecran: Ecran) -> None:
     ecran.page.add_init_script(
         "window.__COPIES__ = 0;"
         "Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => "
@@ -306,7 +312,7 @@ def test_nouvelle_piece_cree_selectionne_et_ouvre_le_terminal(
     )
     ouvrir(ecran, "ok")
     page = ecran.page
-    neuve = piece("jamais", "support_x", filiere=attendue)
+    neuve = banc.ebauche("support_x")
     ecran.repondre("creer_piece", {"retour": _atelier_avec([piece("ok"), neuve], revision=2)})
     avant_prefs = len(ecran.appels("noter_preferences"))
 
@@ -314,20 +320,20 @@ def test_nouvelle_piece_cree_selectionne_et_ouvre_le_terminal(
     expect(page.locator("#nouvelle")).to_be_hidden()
     expect(page.locator("#formulaire-nouvelle")).to_be_visible()
     expect(page.locator("#nom-nouvelle")).to_be_focused()
+    assert page.locator('input[name="filiere-nouvelle"]').count() == 0
+    expect(page.locator(".aide-nouvelle")).to_have_text("agy choisit la filière et le découpage")
     expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "true")
     expect(page.locator("#erreur-nouvelle")).to_be_hidden()
 
     page.locator("#nom-nouvelle").fill("support_x")
-    if filiere == "blender":
-        page.get_by_role("radio", name="Blender").check()
     expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "false")
     page.keyboard.press("Enter")
 
     attendre_appels(ecran, "creer_piece", 1)
-    assert ecran.appels("creer_piece") == [{"nom": "support_x", "filiere": attendue}]
+    assert ecran.appels("creer_piece") == [{"nom": "support_x"}]
     expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
     expect(page.locator("#nom-piece")).to_have_text("support_x")
-    assert ligne(ecran) == "○ jamais généré"
+    assert ligne(ecran) == "○ jamais généré · ébauche"
     assert len(ecran.appels("noter_preferences")) == avant_prefs + 1
     assert ecran.appels("noter_preferences")[-1]["preferences"]["derniere_piece"] == "support_x"
     attendre_appels(ecran, "terminal_ouvrir", 1)
@@ -1202,6 +1208,8 @@ def test_la_hauteur_et_le_repli_notes_se_relisent_et_se_notent_au_choix(ecran: E
                 "vues_depliees": True,
                 "hauteur_terminal": 20,
                 "terminal_replie": False,
+                "lots_deplies": [],
+                "mode_lot_3d": "plateau",
             }
         }
     ]
@@ -1645,3 +1653,205 @@ def test_une_sortie_finie_dont_la_piece_quitte_la_liste_se_retire(ecran: Ecran) 
     expect(xterm(ecran, "gachette")).to_have_count(1)
     emettre(ecran, pieces[1])
     expect(page.locator(".ecran-terminal")).to_have_count(0)
+
+
+def _lot_cadeau(*, bambu: bool = True, complet: bool = True, terminal_etat: str = "aucun") -> dict[str, Any]:
+    socle = piece(
+        "ok",
+        "cadeau_didier/socle",
+        export="cadeau_didier/socle/socle.step",
+        affichage={"stl": "cadeau_didier/socle/socle.stl"},
+    )
+    boulon = piece(
+        "ok" if complet else "echec",
+        "cadeau_didier/boulon",
+        export="cadeau_didier/boulon/boulon.step" if complet else None,
+        affichage={"stl": "cadeau_didier/boulon/boulon.stl" if complet else None},
+    )
+    return banc.lot(
+        "cadeau_didier",
+        [boulon, socle],
+        bambu=bambu,
+        terminal=banc.TERMINAUX[terminal_etat],
+    )
+
+
+def test_un_lot_s_affiche_en_arbre_avec_panneau_droit_et_actions_de_lot(ecran: Ecran) -> None:
+    lot_item = _lot_cadeau(bambu=True, complet=True)
+    ouvrir(ecran, lot_item, piece("ok", "rafale"), bambu=True)
+    page = ecran.page
+
+    # Deux boutons frères, jamais imbriqués ; compteur visible replié, masqué déplié.
+    assert page.locator(".item-lot button button").count() == 0
+    bascule = page.locator('.item-lot[data-lot="cadeau_didier"] .bascule-lot')
+    ligne_lot = page.locator('.ligne-piece[data-nom="cadeau_didier"]')
+    expect(bascule).to_have_attribute("tabindex", "-1")
+    expect(bascule).to_have_attribute("aria-expanded", "false")
+    expect(bascule).to_have_attribute("aria-controls", "sous-cadeau_didier")
+    expect(ligne_lot.locator(".compte-lot")).to_have_text("(2)")
+    expect(page.locator("#sous-cadeau_didier")).to_be_hidden()
+
+    # En-tête, boutons et panneau droit du lot.
+    expect(page.locator("#nom-piece")).to_have_text("cadeau_didier")
+    expect(page.locator("#filiere")).to_have_text("· lot · 2 pièces")
+    expect(page.locator("#generer")).to_have_text("Générer le lot")
+    expect(page.locator("#bambu")).to_have_text("Bambu Studio (2)")
+    expect(page.locator("#bambu")).to_have_attribute("aria-disabled", "false")
+    expect(page.locator("#pieces-lot")).to_be_visible()
+    expect(page.locator("#titre-pieces-lot")).to_have_text("Pièces du lot (2)")
+    expect(page.locator("#vues")).to_be_hidden()
+    expect(page.locator(".cotes")).to_be_hidden()
+
+    # Actions Générer le lot et Bambu Studio (2).
+    page.locator("#generer").click()
+    assert ecran.appels("generer") == [{"nom": "cadeau_didier"}]
+    page.locator("#bambu").click()
+    assert ecran.appels("ouvrir_bambu") == [{"nom": "cadeau_didier"}]
+
+    # Cliquer une sous-pièce dans le panneau droit l'ouvre et déplie le lot parent.
+    page.locator('.ligne-piece-lot[data-nom="cadeau_didier/boulon"]').click()
+    expect(page.locator("#nom-piece")).to_have_text("cadeau_didier / boulon")
+    expect(page.locator("#filiere")).to_have_text("· build123d")
+    expect(page.locator("#sous-cadeau_didier")).to_be_visible()
+    expect(ligne_lot.locator(".compte-lot")).to_be_hidden()
+    expect(page.locator("#vues")).to_be_visible()
+    expect(page.locator(".cotes")).to_be_visible()
+
+    # Lot incomplet : Bambu Studio grisé avec sa raison.
+    incomplet = _lot_cadeau(bambu=True, complet=False)
+    ecran.emettre({**atelier(bambu=True), "pieces": [incomplet]})
+    ligne_lot.click()
+    expect(page.locator("#bambu")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#bambu")).to_have_attribute("title", "1/2 pièce sans export")
+    expect(page.locator('.ligne-piece-lot[data-nom="cadeau_didier/boulon"] .meta-piece-lot')).to_contain_text(
+        "ÉCHEC"
+    )
+
+
+def test_terminal_partage_par_cle_terminal_entre_lot_et_sous_pieces(ecran: Ecran) -> None:
+    lot_item = _lot_cadeau(bambu=True, complet=True, terminal_etat="aucun")
+    banc.ouvrir(ecran, lot_item, lots_deplies=["cadeau_didier"])
+    page = ecran.page
+
+    page.get_by_role("button", name="Ouvrir le terminal de cadeau_didier").click()
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    assert ecran.appels("terminal_ouvrir")[0]["nom"] == "cadeau_didier"
+    lot_agy = _lot_cadeau(bambu=True, complet=True, terminal_etat="agy")
+    emettre(ecran, lot_agy)
+    ecran.sortir("cadeau_didier", "session partagee\r\n")
+    attendre_sortie(ecran, "cadeau_didier", "session partagee")
+
+    # La pastille vit sur la ligne parente du lot, jamais sur les sous-pièces.
+    expect(page.locator('.ligne-piece[data-nom="cadeau_didier"] .pastille')).to_be_visible()
+    expect(page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"] .pastille')).to_be_hidden()
+
+    # Naviguer sur une sous-pièce garde la même instance xterm et la même clé IPC.
+    page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"]').click()
+    expect(page.locator("#nom-terminal")).to_have_text("terminal · cadeau_didier")
+    expect(xterm(ecran, "cadeau_didier")).to_have_count(1)
+    expect(xterm(ecran, "cadeau_didier")).not_to_have_class(re.compile(r"\bcache\b"))
+    assert ecran.ecrit("cadeau_didier") == "session partagee"
+    assert len(ecran.appels("terminal_ouvrir")) == 1
+
+    # Même si `cle_terminal` diffère d'un split sur '/', terminal.js suit `cle_terminal`.
+    personnalise = {
+        **lot_agy,
+        "cle_terminal": "cle_rust",
+        "pieces": [{**s, "cle_terminal": "cle_rust"} for s in lot_agy["pieces"]],
+    }
+    emettre(ecran, personnalise)
+    expect(page.locator("#nom-terminal")).to_have_text("terminal · cle_rust")
+
+
+def test_ebauche_montre_etat_vide_contextuel_et_bouton_terminal(ecran: Ecran) -> None:
+    brouillon = banc.ebauche("support_neuf")
+    ouvrir(ecran, brouillon, bambu=True)
+    page = ecran.page
+
+    expect(page.locator("#filiere")).to_have_text("· ébauche")
+    expect(page.locator("#generer")).to_be_disabled()
+    expect(page.locator("#bambu")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#bambu")).to_have_attribute("title", "ébauche sans export")
+    expect(page.locator("#vues")).to_be_hidden()
+    expect(page.locator(".cotes")).to_be_hidden()
+    expect(page.locator(".texte-3d")).to_have_text(
+        "En conception — ouvrir le terminal agy pour choisir la filière et créer la pièce ou le lot"
+    )
+    bouton_term = page.locator("#ouvrir-terminal-3d")
+    expect(bouton_term).to_be_visible()
+    expect(bouton_term).to_have_class(re.compile(r"\bbouton\b"))
+    expect(bouton_term).not_to_have_class(re.compile(r"\baction\b"))
+
+    # Cliquer le bouton ouvre le terminal de l'ébauche.
+    bouton_term.click()
+    attendre_appels(ecran, "terminal_ouvrir", 1)
+    assert ecran.appels("terminal_ouvrir")[0]["nom"] == "support_neuf"
+
+    # Terminal ouvert : message contextuel sans bouton redondant.
+    emettre(ecran, banc.ebauche("support_neuf", terminal=banc.TERMINAUX["agy"]))
+    expect(page.locator(".texte-3d")).to_have_text(
+        "En conception — décrire la pièce ou le lot dans le terminal agy ci-dessous"
+    )
+    expect(bouton_term).to_be_hidden()
+
+    # Autre fenêtre : bouton visible mais aria-disabled avec la raison.
+    emettre(ecran, banc.ebauche("support_neuf", terminal=banc.TERMINAUX["autre_fenetre"]))
+    expect(bouton_term).to_be_visible()
+    expect(bouton_term).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#raison-terminal-3d")).to_be_visible()
+
+
+def test_hybride_affiche_erreur_usage_et_garde_terminal_accessible(ecran: Ecran) -> None:
+    conflit = banc.hybride("boite_mixte")
+    ouvrir(ecran, conflit, bambu=True)
+    page = ecran.page
+
+    expect(page.locator("#filiere")).to_have_text("· hybride")
+    assert ligne(ecran) == "✗ erreur d'usage · dossier hybride"
+    expect(page.locator("#generer")).to_be_disabled()
+    expect(page.locator("#bambu")).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#bambu")).to_have_attribute("title", "dossier hybride")
+    expect(page.locator(".texte-3d")).to_contain_text("dossier hybride")
+    expect(page.locator("#texte-colonne")).to_contain_text("dossier hybride")
+    expect(page.get_by_role("button", name="Ouvrir le terminal de boite_mixte")).to_be_visible()
+
+
+def test_contraste_et_densite_lot_a_1100_par_480(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    nom_long = "cadeau_didier_tres_long_nom_de_lot_tronque"
+    lot_long = banc.lot(
+        nom_long,
+        [
+            piece("ok", f"{nom_long}/socle", affichage={"stl": "exemple/exemple.stl"}),
+            piece("ok", f"{nom_long}/boulon", affichage={"stl": "exemple/exemple.stl"}),
+        ],
+        bambu=True,
+    )
+    ouvrir(ecran, lot_long, bambu=True)
+    page = ecran.page
+    expect(page.locator("#mode-lot-3d")).to_be_visible()
+
+    # Troncature dans 190 px sans débordement horizontal de la page.
+    assert page.evaluate("document.documentElement.scrollWidth") == 1100
+    nom_el = page.locator(f'.ligne-piece[data-nom="{nom_long}"] .nom')
+    expect(nom_el).to_have_attribute("title", nom_long)
+    assert nom_el.evaluate("e => e.scrollWidth > e.clientWidth")
+
+    # Segment actif sur --bordure/--texte non écrasé au survol, contraste >= 6:1.
+    plateau = page.locator("#mode-plateau")
+    origine = page.locator("#mode-origine")
+    fond_actif_avant = plateau.evaluate("e => getComputedStyle(e).backgroundColor")
+    plateau.hover()
+    assert plateau.evaluate("e => getComputedStyle(e).backgroundColor") == fond_actif_avant
+    for bouton in (plateau, origine):
+        texte_c = bouton.evaluate("e => getComputedStyle(e).color")
+        fond_c = bouton.evaluate(
+            """(el) => {
+              for (let n = el; n; n = n.parentElement) {
+                const c = getComputedStyle(n).backgroundColor;
+                if (c !== "rgba(0, 0, 0, 0)" && c !== "transparent") return c;
+              }
+              return getComputedStyle(document.body).backgroundColor;
+            }"""
+        )
+        assert contraste(texte_c, fond_c) >= SEUIL_DE_CONTRASTE, (texte_c, fond_c)

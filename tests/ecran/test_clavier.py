@@ -1497,15 +1497,14 @@ def test_formulaire_nouvelle_piece_clavier_et_en_vol(ecran: Ecran) -> None:
     expect(page.locator("#formulaire-nouvelle")).to_be_hidden()
     expect(page.locator("#nouvelle")).to_be_focused()
 
-    # En vol : champs/radios désactivés, focus maintenu dans le bloc, Enter/Escape/clic ignorés.
+    # En vol : champ désactivé, focus maintenu dans le bloc, Enter/Escape/clic ignorés.
     ecran.retenir("creer_piece")
     page.locator("#nouvelle").click()
+    assert page.locator('input[name="filiere-nouvelle"]').count() == 0
     page.locator("#nom-nouvelle").fill("support_x")
     page.keyboard.press("Enter")
     attendre_appels(ecran, "creer_piece", 1)
     expect(page.locator("#nom-nouvelle")).to_be_disabled()
-    for radio in page.locator('input[name="filiere-nouvelle"]').all():
-        expect(radio).to_be_disabled()
     expect(page.locator("#creer-nouvelle")).to_have_attribute("aria-disabled", "true")
     expect(page.locator("#annuler-nouvelle")).to_have_attribute("aria-disabled", "true")
     expect(page.locator("#creer-nouvelle")).to_be_focused()
@@ -1522,3 +1521,101 @@ def test_formulaire_nouvelle_piece_clavier_et_en_vol(ecran: Ecran) -> None:
     # Défaut de creer_piece sans support_x : ne le sélectionne pas ni n'ouvre son terminal.
     expect(page.locator("#nom-piece")).to_have_text("gachette")
     assert ecran.appels("terminal_ouvrir") == []
+
+
+def test_arbre_lot_fleches_droite_gauche_haut_bas_et_roving_tabindex(ecran: Ecran) -> None:
+    lot_item = banc.lot(
+        "cadeau_didier",
+        [piece("ok", "cadeau_didier/boulon"), piece("ok", "cadeau_didier/socle")],
+    )
+    ouvrir(ecran, lot_item, piece("ok", "rafale"))
+    page = ecran.page
+    ligne_lot = page.locator('.ligne-piece[data-nom="cadeau_didier"]')
+    ligne_lot.focus()
+
+    # Lot replié : ArrowDown saute les sous-pièces cachées vers rafale.
+    page.keyboard.press("ArrowDown")
+    expect(page.locator('.ligne-piece[data-nom="rafale"]')).to_be_focused()
+    expect(page.locator("#nom-piece")).to_have_text("rafale")
+
+    # Retour sur le lot puis ArrowRight : déplie le lot et enregistre lots_deplies.
+    page.keyboard.press("ArrowUp")
+    expect(ligne_lot).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#sous-cadeau_didier")).to_be_visible()
+    expect(ligne_lot).to_have_attribute("aria-expanded", "true")
+    expect(ligne_lot).to_be_focused()
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["lots_deplies"] == ["cadeau_didier"]
+
+    # ArrowDown parcourt les sous-pièces puis rafale.
+    page.keyboard.press("ArrowDown")
+    expect(page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"]')).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(page.locator('.ligne-piece[data-nom="cadeau_didier/socle"]')).to_be_focused()
+    assert page.locator(".ligne-piece[tabindex='0']").evaluate_all(
+        "(b) => b.map((x) => x.dataset.nom)"
+    ) == ["cadeau_didier/socle"]
+
+    # ArrowLeft depuis une sous-pièce remonte au lot parent.
+    page.keyboard.press("ArrowLeft")
+    expect(ligne_lot).to_be_focused()
+    expect(page.locator("#nom-piece")).to_have_text("cadeau_didier")
+
+    # ArrowLeft sur un lot déplié le replie.
+    page.keyboard.press("ArrowLeft")
+    expect(page.locator("#sous-cadeau_didier")).to_be_hidden()
+    expect(ligne_lot).to_have_attribute("aria-expanded", "false")
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["lots_deplies"] == []
+
+
+def test_replier_lot_avec_sous_piece_selectionnee_transfere_selection_et_tabindex(ecran: Ecran) -> None:
+    lot_item = banc.lot(
+        "cadeau_didier",
+        [piece("ok", "cadeau_didier/boulon"), piece("ok", "cadeau_didier/socle")],
+    )
+    banc.ouvrir(
+        ecran,
+        lot_item,
+        piece("ok", "rafale"),
+        choisie="cadeau_didier/boulon",
+        lots_deplies=["cadeau_didier"],
+    )
+    page = ecran.page
+    expect(page.locator("#nom-piece")).to_have_text("cadeau_didier / boulon")
+    expect(page.locator('.ligne-piece[data-nom="cadeau_didier/boulon"]')).to_have_attribute(
+        "tabindex", "0"
+    )
+
+    # Cliquer le chevron replie le lot et transfère sélection + tabindex=0 au parent.
+    page.locator('.item-lot[data-lot="cadeau_didier"] .bascule-lot').click()
+    expect(page.locator("#sous-cadeau_didier")).to_be_hidden()
+    expect(page.locator("#nom-piece")).to_have_text("cadeau_didier")
+    ligne_lot = page.locator('.ligne-piece[data-nom="cadeau_didier"]')
+    expect(ligne_lot).to_have_attribute("aria-current", "true")
+    expect(ligne_lot).to_have_attribute("tabindex", "0")
+    expect(ligne_lot).to_be_focused()
+    assert page.locator(".ligne-piece[tabindex='0']").count() == 1
+
+
+def test_sous_piece_edite_cote_et_generer_fonctionne(ecran: Ecran) -> None:
+    lot_item = banc.lot(
+        "cadeau_didier",
+        [piece("ok", "cadeau_didier/boulon"), piece("ok", "cadeau_didier/socle")],
+    )
+    banc.ouvrir(
+        ecran,
+        lot_item,
+        choisie="cadeau_didier/boulon",
+        lots_deplies=["cadeau_didier"],
+    )
+    page = ecran.page
+    champ = page.locator("#cote-0")
+    champ.fill("16")
+    champ.press("Enter")
+    attendre_appels(ecran, "ecrire_cote", 1)
+    assert ecran.appels("ecrire_cote")[0]["nom"] == "cadeau_didier/boulon"
+    assert ecran.appels("ecrire_cote")[0]["saisie"] == "16"
+
+    page.locator("#ligne-etat").focus()
+    page.keyboard.press("Control+Enter")
+    assert ecran.appels("generer") == [{"nom": "cadeau_didier/boulon"}]

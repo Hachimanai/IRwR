@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+import banc
 from banc import (
     AFFICHAGES,
     SORTIE,
@@ -227,12 +228,28 @@ def test_plus_six_vues_deplie_et_se_memorise(ecran: Ecran) -> None:
     moins = page.get_by_role("button", name="−6 vues")
     expect(moins).to_have_attribute("aria-expanded", "true")
     assert ecran.appels("noter_preferences") == [
-        {"preferences": {"derniere_piece": "ok", "vues_depliees": True, "hauteur_terminal": 15, "terminal_replie": False}}
+        {
+            "preferences": {
+                "derniere_piece": "ok",
+                "vues_depliees": True,
+                "hauteur_terminal": 15,
+                "terminal_replie": False,
+                "lots_deplies": [],
+                "mode_lot_3d": "plateau",
+            }
+        }
     ]
     moins.click()
     assert len(vignettes(page)) == 4
     assert ecran.appels("noter_preferences")[-1] == {
-        "preferences": {"derniere_piece": "ok", "vues_depliees": False, "hauteur_terminal": 15, "terminal_replie": False}
+        "preferences": {
+            "derniere_piece": "ok",
+            "vues_depliees": False,
+            "hauteur_terminal": 15,
+            "terminal_replie": False,
+            "lots_deplies": [],
+            "mode_lot_3d": "plateau",
+        }
     }
 
 
@@ -570,3 +587,180 @@ def test_les_png_charges_reviennent_apres_un_detour_meme_sans_cache(ecran: Ecran
         ".every((i) => !i.closest('figure').hidden && i.src.startsWith('blob:')"
         " && i.complete && i.naturalWidth > 0)"
     )
+
+
+def _pieces_lot_3d(page: Page) -> list[dict[str, Any]]:
+    return page.evaluate("import('./vue3d.js').then((m) => m.piecesLot())")
+
+
+def _lot_deux_stl(
+    stl_a: str | None = "lot_test/a/a.stl",
+    stl_b: str | None = "lot_test/b/b.stl",
+    cas_a: str = "ok",
+    cas_b: str = "ok",
+) -> dict[str, Any]:
+    pa = piece(cas_a, "lot_test/a", affichage={"stl": stl_a})
+    pb = piece(cas_b, "lot_test/b", affichage={"stl": stl_b})
+    return banc.lot("lot_test", [pa, pb])
+
+
+def test_vue_3d_lot_plateau_origine_sans_mutation_et_persistance(ecran: Ecran) -> None:
+    # Deux pavés qui se chevauchent aux coordonnées d'origine, élevés ou décalés.
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10, origine=(0.0, 0.0))
+    ecran.sortie["lot_test/b/b.stl"] = pave(15, 10, 10, origine=(5.0, 0.0))
+    lus: list[str] = []
+    ecran.page.on("request", lambda r: lus.append(r.url) if ".stl" in r.url else None)
+    ouvrir(ecran, _lot_deux_stl())
+    page = ecran.page
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+    expect(page.locator("#mode-plateau")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#mode-origine")).to_have_attribute("aria-pressed", "false")
+
+    # Mode Plateau : zéro chevauchement, espacement 10 mm, min.z = 0, géométrie non mutée.
+    en_plateau = _pieces_lot_3d(page)
+    assert len(en_plateau) == 2
+    a, b = en_plateau
+    assert abs(a["boite"]["min"][2]) < 1e-6 and abs(b["boite"]["min"][2]) < 1e-6
+    ecart_x = b["boite"]["min"][0] - a["boite"]["max"][0]
+    assert ecart_x == pytest.approx(10.0, abs=1e-4)
+    assert a["geometrieMin"] == pytest.approx([0.0, 0.0, 0.0], abs=1e-4)
+    assert b["geometrieMin"] == pytest.approx([5.0, 0.0, 0.0], abs=1e-4)
+    assert len(lus) == 2
+
+    # Bascule vers Origine : coordonnées brutes, aucune relecture STL, préférence enregistrée.
+    page.locator("#mode-origine").click()
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "origine")
+    expect(page.locator("#mode-origine")).to_have_attribute("aria-pressed", "true")
+    assert ecran.appels("noter_preferences")[-1]["preferences"]["mode_lot_3d"] == "origine"
+    en_origine = _pieces_lot_3d(page)
+    assert en_origine[0]["position"] == [0, 0, 0]
+    assert en_origine[1]["position"] == [0, 0, 0]
+    assert en_origine[1]["boite"]["min"] == pytest.approx([5.0, 0.0, 0.0], abs=1e-4)
+    assert len(lus) == 2
+
+    # Retour en Plateau : toujours aucune relecture STL.
+    page.locator("#mode-plateau").click()
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "plateau")
+    assert len(lus) == 2
+
+
+def test_vue_3d_lot_clic_300ms_vs_dblclick_et_survol(ecran: Ecran) -> None:
+    ecran.sortie["lot_test/a/a.stl"] = pave(30, 30, 20, origine=(0.0, 0.0))
+    ecran.sortie["lot_test/b/b.stl"] = pave(30, 30, 20, origine=(0.0, 0.0))
+    ouvrir(ecran, _lot_deux_stl(), mode_lot_3d="origine")
+    page = ecran.page
+    expect(page.locator(ZONE)).to_have_attribute("data-mode-lot", "origine")
+    boite = page.locator(".toile-3d").bounding_box()
+    assert boite
+    cx, cy = boite["x"] + boite["width"] / 2, boite["y"] + boite["height"] / 2
+
+    # Survol au centre : la légende de survol s'affiche et marque la pièce survolée.
+    page.mouse.move(cx, cy)
+    expect(page.locator("#legende-survol")).to_be_visible()
+    assert any(p["survolee"] for p in _pieces_lot_3d(page))
+
+    # Double-clic : recadre la caméra et annule le minuteur 300 ms (reste sur le lot).
+    tourner(page)
+    page.mouse.dblclick(cx, cy)
+    page.wait_for_timeout(400)
+    expect(page.locator("#nom-piece")).to_have_text("lot_test")
+
+    # Glisser (> 4 px) : ne déclenche pas d'ouverture de sous-pièce.
+    tourner(page, dx=30, dy=10)
+    page.wait_for_timeout(400)
+    expect(page.locator("#nom-piece")).to_have_text("lot_test")
+
+    # Clic simple : ouvre la sous-pièce après 300 ms et déplie son lot parent.
+    page.mouse.click(cx, cy)
+    expect(page.locator("#nom-piece")).to_have_text(re.compile(r"^lot_test / [ab]$"))
+    expect(page.locator("#sous-lot_test")).to_be_visible()
+
+
+def test_vue_3d_lot_chargement_partiel_illisible_zero_stl_et_stl_vide(ecran: Ecran) -> None:
+    # 1) Chargement initial différé : bandeau « chargement… ».
+    retenues: list[Route] = []
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
+    ecran.sortie["lot_test/b/b.stl"] = pave(20, 10, 10)
+    ecran.page.route(re.compile(r"b\.stl"), lambda route: retenues.append(route))
+    ouvrir(ecran, _lot_deux_stl())
+    page = ecran.page
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("chargement…")
+    for _ in range(200):
+        if retenues:
+            break
+        page.wait_for_timeout(10)
+    assert retenues
+    # Un STL à 0 triangle (84 octets : en-tête + compteur 0) est rejeté comme illisible.
+    stl_vide = bytes(84)
+    retenues[0].fulfill(status=200, body=stl_vide)
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("1/2 pièces affichées · 1 STL illisible(s)")
+    assert len(_pieces_lot_3d(page)) == 1
+
+    # 2) Lot partiel (1/2 pièces avec STL) : bandeau « 1/2 pièces affichées ».
+    partiel = _lot_deux_stl(stl_a="lot_test/a/a.stl", stl_b=None, cas_a="ok", cas_b="jamais")
+    emettre(ecran, partiel)
+    expect(page.locator("#zone-3d .bandeau")).to_have_text("1/2 pièces affichées")
+    expect(page.locator("#mode-lot-3d")).to_be_visible()
+
+    # 3) Lot avec 0 STL : message explicite et bouton Générer le lot.
+    vide = _lot_deux_stl(stl_a=None, stl_b=None, cas_a="jamais", cas_b="jamais")
+    emettre(ecran, vide)
+    expect(page.locator(".texte-3d")).to_have_text("Aucun STL généré pour ce lot")
+    expect(page.locator(".generer-3d")).to_be_visible()
+    expect(page.locator(".generer-3d")).to_have_text("Générer le lot")
+    expect(page.locator("#mode-lot-3d")).to_be_hidden()
+    expect(page.locator("#recadrer")).to_be_hidden()
+
+
+def test_vue_3d_lot_sans_webgl2_affiche_repli_explicite(ecran: Ecran) -> None:
+    ecran.page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
+    lot_vide = _lot_deux_stl(stl_a=None, stl_b=None, cas_a="jamais", cas_b="jamais")
+    ouvrir(ecran, lot_vide)
+    page = ecran.page
+    expect(page.locator(".texte-3d")).to_have_text(
+        "Vue 3D combinée indisponible sans WebGL 2 — ouvrir une pièce du lot pour ses vues PNG"
+    )
+    expect(page.locator(".generer-3d")).to_be_visible()
+    expect(page.locator("#mode-lot-3d")).to_be_hidden()
+    expect(page.locator("#recadrer")).to_be_hidden()
+
+
+def _chevauche(a: dict[str, float], b: dict[str, float]) -> bool:
+    return not (
+        a["x"] + a["width"] <= b["x"]
+        or b["x"] + b["width"] <= a["x"]
+        or a["y"] + a["height"] <= b["y"]
+        or b["y"] + b["height"] <= a["y"]
+    )
+
+
+def test_barre_3d_sans_collision_a_1100_par_480_y_compris_en_grand(ecran: Ecran) -> None:
+    ecran.page.set_viewport_size({"width": 1100, "height": 480})
+    ecran.sortie["lot_test/a/a.stl"] = pave(20, 10, 10)
+    partiel = _lot_deux_stl(stl_a="lot_test/a/a.stl", stl_b=None, cas_a="perime", cas_b="jamais")
+    ouvrir(ecran, partiel)
+    page = ecran.page
+    expect(page.locator("#zone-3d .bandeau")).to_be_visible()
+    expect(page.locator("#mode-lot-3d")).to_be_visible()
+    expect(page.locator("#recadrer")).to_be_visible()
+
+    b_bandeau = page.locator("#zone-3d .bandeau").bounding_box()
+    b_segment = page.locator("#mode-lot-3d").bounding_box()
+    b_recadrer = page.locator("#recadrer").bounding_box()
+    assert b_bandeau and b_segment and b_recadrer
+    assert not _chevauche(b_bandeau, b_segment), (b_bandeau, b_segment)
+    assert not _chevauche(b_segment, b_recadrer), (b_segment, b_recadrer)
+    assert not _chevauche(b_bandeau, b_recadrer), (b_bandeau, b_recadrer)
+
+    # En vue .grand sur une sous-pièce périmée : Plateau|Origine et recadrer masqués,
+    # et le bandeau ne recouvre jamais le bouton « ← 3D ».
+    page.locator('.ligne-piece-lot[data-nom="lot_test/a"]').click()
+    page.get_by_role("button", name="vue dessus").click()
+    expect(page.locator(".grand")).to_be_visible()
+    expect(page.locator("#mode-lot-3d")).to_be_hidden()
+    expect(page.locator("#recadrer")).to_be_hidden()
+    expect(page.locator("#zone-3d .bandeau")).to_be_visible()
+    b_retour = page.locator("#retour-3d").bounding_box()
+    b_bandeau_grand = page.locator("#zone-3d .bandeau").bounding_box()
+    assert b_retour and b_bandeau_grand
+    assert not _chevauche(b_retour, b_bandeau_grand), (b_retour, b_bandeau_grand)

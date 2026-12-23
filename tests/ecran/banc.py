@@ -82,25 +82,207 @@ def atelier(
 ) -> dict[str, Any]:
     """Réponse de `atelier` : l'enveloppe de référence, une pièce par cas d'affichage nommée comme
     lui ; `exports` : l'export de chaque pièce que Bambu Studio peut ouvrir."""
-    modele = ENVELOPPE["pieces"][0]
     exports = exports or {}
     return {
         **ENVELOPPE,
         "bambu": bambu,
         "pieces": [
-            {**modele, "nom": nom, "affichage": AFFICHAGES[nom], "export": exports.get(nom)}
+            piece(nom, export=exports.get(nom), bambu=bambu)
             for nom in cas
         ],
     }
 
 
 def piece(
-    cas: str, nom: str | None = None, affichage: dict[str, Any] | None = None, **champs: Any
+    cas: str,
+    nom: str | None = None,
+    affichage: dict[str, Any] | None = None,
+    *,
+    bambu: bool | None = None,
+    **champs: Any,
 ) -> dict[str, Any]:
     """Une pièce nommée `nom` (sinon `cas`), affichée comme le cas `cas` aux champs d'`affichage`
     près ; ses cotes : PAS = 14.0, TOTAL = 2 * PAS."""
-    p = atelier(cas)["pieces"][0]
-    return {**p, "nom": nom or cas, **champs, "affichage": {**p["affichage"], **(affichage or {})}}
+    modele = ENVELOPPE["pieces"][0]
+    identifiant = nom or cas
+    export = champs.pop("export", None)
+    exports = champs.pop("exports", [export] if export else [])
+    raison_defaut = (
+        "Bambu Studio introuvable"
+        if bambu is False
+        else (None if exports else "pas d'export")
+    )
+    raison_bambu = champs.pop("raison_bambu", raison_defaut)
+    libelle = champs.pop("libelle", identifiant.rsplit("/", 1)[-1])
+    cle_terminal = champs.pop("cle_terminal", identifiant.split("/", 1)[0])
+    return {
+        **modele,
+        "nom": identifiant,
+        "libelle": libelle,
+        "genre": "piece",
+        "cle_terminal": cle_terminal,
+        "export": export,
+        "exports": exports,
+        "raison_bambu": raison_bambu,
+        "pieces": [],
+        **champs,
+        "affichage": {**AFFICHAGES[cas], **(affichage or {})},
+    }
+
+
+def ebauche(
+    nom: str, terminal: dict[str, Any] | None = None, **champs: Any
+) -> dict[str, Any]:
+    """Une ébauche (`NOTES.md` seul, sans source)."""
+    return {
+        **piece("jamais", nom, filiere=None, cotes=None),
+        "genre": "ebauche",
+        "raison_bambu": "ébauche sans export",
+        "terminal": terminal or TERMINAUX["aucun"],
+        "affichage": {
+            **AFFICHAGES["jamais"],
+            "detail": "ébauche",
+            "generer": False,
+        },
+        **champs,
+    }
+
+
+def hybride(
+    nom: str, terminal: dict[str, Any] | None = None, **champs: Any
+) -> dict[str, Any]:
+    """Un dossier hybride portant source racine et sous-dossiers pièces."""
+    message = (
+        "dossier hybride : garder soit piece.py/scene.py à la racine, "
+        "soit des sous-dossiers pièces, pas les deux"
+    )
+    return {
+        **piece("jamais", nom, filiere=None, cotes=None),
+        "genre": "hybride",
+        "raison_bambu": "dossier hybride",
+        "terminal": terminal or TERMINAUX["aucun"],
+        "affichage": {
+            **AFFICHAGES["jamais"],
+            "etat": "erreur d'usage",
+            "symbole": "✗",
+            "mot": "erreur d'usage",
+            "detail": "dossier hybride",
+            "message": message,
+            "generer": False,
+            "trace_ouverte": True,
+        },
+        **champs,
+    }
+
+
+_PRIORITE_LOT = {
+    "en cours": 0,
+    "en attente": 1,
+    "ÉCHEC": 2,
+    "erreur d'usage": 3,
+    "illisible": 4,
+    "interrompu": 5,
+    "périmé": 6,
+    "jamais": 7,
+    "AVERTISSEMENT": 8,
+    "OK": 9,
+}
+
+_SYMB_MOT = {
+    "jamais": ("○", "jamais généré"),
+    "en cours": ("↻", "en cours"),
+    "en attente": ("…", "en attente"),
+    "OK": ("✓", "OK"),
+    "AVERTISSEMENT": ("!", "AVERTISSEMENT"),
+    "ÉCHEC": ("✗", "ÉCHEC"),
+    "erreur d'usage": ("✗", "erreur d'usage"),
+    "interrompu": ("■", "interrompu"),
+    "périmé": ("△", "périmé"),
+    "illisible": ("?", "état illisible"),
+}
+
+_BANDEAUX = {
+    "en cours": {"texte": "en cours", "meme_vide": True},
+    "dernier réussi": {"texte": "dernier rendu réussi, pas la version actuelle", "meme_vide": False},
+    "périmé": {"texte": "périmé", "meme_vide": False},
+}
+
+
+def lot(
+    nom: str,
+    sous_pieces: list[dict[str, Any]],
+    *,
+    affichage: dict[str, Any] | None = None,
+    terminal: dict[str, Any] | None = None,
+    bambu: bool | None = None,
+    **champs: Any,
+) -> dict[str, Any]:
+    """Un lot et ses sous-pièces, dans la forme renvoyée par `commandes::photographier`."""
+    zone = terminal or TERMINAUX["aucun"]
+    enfants = [
+        {**s, "cle_terminal": nom, "terminal": zone}
+        for s in sous_pieces
+    ]
+    etats = [s["affichage"]["etat"] for s in enfants]
+    etat = min(etats, key=lambda e: _PRIORITE_LOT[e]) if etats else "jamais"
+    symbole, mot = _SYMB_MOT[etat]
+    marques = [s["affichage"]["vue_3d"] for s in enfants]
+    if etat in ("en cours", "en attente"):
+        vue_3d = "en cours"
+    elif all(m == "vide" for m in marques):
+        vue_3d = "vide"
+    elif any(m == "dernier réussi" for m in marques):
+        vue_3d = "dernier réussi"
+    elif any(m == "périmé" for m in marques):
+        vue_3d = "périmé"
+    else:
+        vue_3d = "nette"
+    vues = next((s["affichage"]["vues"] for s in enfants if s["affichage"].get("vues")), None)
+    relancer = etat in ("en cours", "en attente")
+    arreter = any(
+        s["affichage"]["arreter"] or s["affichage"]["etat"] == "en attente"
+        for s in enfants
+    )
+    presents = [s["export"] for s in enfants if s.get("export")]
+    total = len(enfants)
+    exports = presents if total > 0 and len(presents) == total else []
+    if bambu is False:
+        raison = "Bambu Studio introuvable"
+    elif len(presents) < total or total == 0:
+        manquantes = total - len(presents)
+        raison = f"{manquantes}/{total} {'pièce' if manquantes == 1 else 'pièces'} sans export"
+    else:
+        raison = None
+    aff_lot = {
+        **AFFICHAGES["jamais"],
+        "etat": etat,
+        "symbole": symbole,
+        "mot": mot,
+        "detail": f"{total} OK" if all(e == "OK" for e in etats) and total else None,
+        "arreter": arreter,
+        "relancer": relancer,
+        "generer": total > 0,
+        "vue_3d": vue_3d,
+        "vues_png": "vide",
+        "bandeau_3d": _BANDEAUX.get(vue_3d),
+        "bandeau_png": None,
+        "vues": vues,
+        "trace_ouverte": False,
+        **(affichage or {}),
+    }
+    return {
+        **piece("jamais", nom, filiere=None, cotes=None),
+        "genre": "lot",
+        "cle_terminal": nom,
+        "export": None,
+        "exports": exports,
+        "raison_bambu": raison,
+        "lancement": next((s["lancement"] for s in enfants if s.get("lancement")), None),
+        "pieces": enfants,
+        "terminal": zone,
+        "affichage": aff_lot,
+        **champs,
+    }
 
 
 def ouvrir(
@@ -108,19 +290,24 @@ def ouvrir(
     *pieces: str | dict[str, Any],
     choisie: str | None = None,
     depliees: bool = False,
+    lots_deplies: list[str] | None = None,
+    mode_lot_3d: str = "plateau",
     bambu: bool = False,
     exports: dict[str, str] | None = None,
 ) -> None:
     """Ouvre l'Établi sur `pieces` (cas de référence ou pièces bâties par `piece`), la pièce
     `choisie` (sinon la première) affichée ; `exports` : l'export des cas nommés."""
     faites = [
-        p if isinstance(p, dict) else piece(p, export=(exports or {}).get(p)) for p in pieces
+        p if isinstance(p, dict) else piece(p, export=(exports or {}).get(p), bambu=bambu)
+        for p in pieces
     ]
     reponses = reponses_par_defaut()
     reponses["atelier"] = {**atelier(bambu=bambu), "pieces": faites}
     reponses["preferences"] = {
         "derniere_piece": choisie or faites[0]["nom"],
         "vues_depliees": depliees,
+        "lots_deplies": lots_deplies or [],
+        "mode_lot_3d": mode_lot_3d,
     }
     ecran.ouvrir(reponses)
 

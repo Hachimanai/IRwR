@@ -12,6 +12,12 @@ const DEBORD = 2;
 const MARGE = 1.15;
 // Au-delà de cet angle entre deux faces, en degrés, l'arête est soulignée.
 const ARETE_VIVE = 30;
+// Espacement entre deux pièces d'un lot en mode Plateau, en mm.
+const ESPACEMENT_LOT = 10;
+// Délai avant ouverture d'une sous-pièce cliquée en 3D, pour distinguer un double-clic, en ms.
+const DELAI_CLIC_LOT = 300;
+// Déplacement maximal du pointeur pour considérer un clic 3D plutôt qu'une rotation, en px.
+const SEUIL_GLISSER = 4;
 
 const vue = {
   conteneur: null,
@@ -23,9 +29,20 @@ const vue = {
   demi: 1,
   piece: null,
   adresse: null,
+  // Clé du dernier lot affiché (nom, mode et adresses) et mode 3D courant.
+  cleLot: null,
+  modeLot: null,
   // Direction et haut de départ de la pièce montrée : `vues.iso_avant_droite` de son état.
   iso: null,
   maillage: null,
+  // Maillages interactifs du lot affiché et maillage actuellement survolé.
+  maillagesLot: [],
+  survole: null,
+  rayon: new THREE.Raycaster(),
+  departPointeur: null,
+  minuteurClic: null,
+  quandCliquer: null,
+  quandSurvol: null,
   plateau: null,
   boite: null,
   // Par pièce, la géométrie du dernier STL lu et son adresse : generer vide out/<nom>/ à
@@ -155,22 +172,57 @@ function poserPlateau(boite) {
   return groupe;
 }
 
+function annulerClic() {
+  if (vue.minuteurClic === null) return;
+  clearTimeout(vue.minuteurClic);
+  vue.minuteurClic = null;
+}
+
+function poserSurvol(cible) {
+  if (cible === vue.survole) return;
+  if (vue.survole) vue.survole.userData.aretes.material.color.set(couleur("--fond"));
+  vue.survole = cible;
+  if (cible) {
+    cible.userData.aretes.material.color.set(couleur("--texte"));
+    if (vue.rendu) vue.rendu.domElement.style.cursor = "pointer";
+    vue.quandSurvol?.(cible.userData.libelle);
+  } else {
+    if (vue.rendu) vue.rendu.domElement.style.cursor = "";
+    vue.quandSurvol?.(null);
+  }
+  rendre();
+}
+
+function sousPointeur(evenement) {
+  if (!vue.maillagesLot.length || !vue.camera || !vue.rendu) return null;
+  const cadre = vue.rendu.domElement.getBoundingClientRect();
+  if (!cadre.width || !cadre.height) return null;
+  const x = ((evenement.clientX - cadre.left) / cadre.width) * 2 - 1;
+  const y = -((evenement.clientY - cadre.top) / cadre.height) * 2 + 1;
+  vue.rayon.setFromCamera({ x, y }, vue.camera);
+  return vue.rayon.intersectObjects(vue.maillagesLot, false)[0]?.object ?? null;
+}
+
 // Retire de la scène la pièce et son plateau ; les géométries de la pièce, gardées par pièce,
 // restent.
 function vider() {
-  vue.maillage?.traverse((o) => o.material.dispose());
+  annulerClic();
+  poserSurvol(null);
+  vue.maillage?.traverse((o) => o.material?.dispose());
   vue.plateau?.traverse((o) => {
     o.geometry?.dispose();
     o.material?.dispose();
   });
   vue.scene.remove(...[vue.maillage, vue.plateau].filter(Boolean));
   vue.maillage = null;
+  vue.maillagesLot = [];
   vue.plateau = null;
   vue.boite = null;
   delete vue.conteneur.dataset.chargee;
+  delete vue.conteneur.dataset.modeLot;
 }
 
-function oublier(piece) {
+export function oublierPiece(piece) {
   const garde = vue.gardes.get(piece);
   garde?.geometrie.dispose();
   garde?.aretes.dispose();
@@ -178,15 +230,27 @@ function oublier(piece) {
 }
 
 // Lit un STL : normales recalculées depuis l'ordre des sommets (certains STL les écrivent
-// nulles), boîte et arêtes vives calculées une fois.
+// nulles), boîte et arêtes vives calculées une fois ; rejette un STL à 0 triangle.
 function preparer(geometrie, adresse) {
   geometrie.computeVertexNormals();
   geometrie.computeBoundingBox();
+  const b = geometrie.boundingBox;
+  if (
+    !b ||
+    !Number.isFinite(b.min.x) ||
+    !Number.isFinite(b.min.y) ||
+    !Number.isFinite(b.min.z) ||
+    !Number.isFinite(b.max.x) ||
+    !Number.isFinite(b.max.y) ||
+    !Number.isFinite(b.max.z)
+  ) {
+    geometrie.dispose();
+    throw new Error("STL vide");
+  }
   return { adresse, geometrie, aretes: new THREE.EdgesGeometry(geometrie, ARETE_VIVE) };
 }
 
-function poser(garde) {
-  vider();
+function creerMaillage(garde) {
   const matiere = new THREE.MeshStandardMaterial({
     color: couleur("--secondaire"),
     roughness: 1,
@@ -197,9 +261,17 @@ function poser(garde) {
     polygonOffsetUnits: 1,
   });
   const maillage = new THREE.Mesh(garde.geometrie, matiere);
-  maillage.add(
-    new THREE.LineSegments(garde.aretes, new THREE.LineBasicMaterial({ color: couleur("--fond") })),
+  const aretes = new THREE.LineSegments(
+    garde.aretes,
+    new THREE.LineBasicMaterial({ color: couleur("--fond") }),
   );
+  maillage.add(aretes);
+  return { maillage, aretes };
+}
+
+function poser(garde) {
+  vider();
+  const { maillage } = creerMaillage(garde);
   vue.maillage = maillage;
   vue.boite = garde.geometrie.boundingBox.clone();
   vue.plateau = poserPlateau(vue.boite);
@@ -212,6 +284,79 @@ function poser(garde) {
     eloigner();
     rendre();
   }
+}
+
+// Calcule la position de chaque pièce du lot sans muter les géométries gardées.
+function positionsDuLot(reussis, mode) {
+  if (mode === "origine") return reussis.map(() => [0, 0, 0]);
+  const colonnes = Math.ceil(Math.sqrt(reussis.length));
+  const rangees = [];
+  for (let i = 0; i < reussis.length; i += colonnes) {
+    rangees.push(reussis.slice(i, i + colonnes));
+  }
+  const tailles = (item) => {
+    const b = item.garde.geometrie.boundingBox;
+    return { b, dx: b.max.x - b.min.x, dy: b.max.y - b.min.y };
+  };
+  const metas = rangees.map((rangee) => {
+    const mesurees = rangee.map(tailles);
+    const largeur =
+      mesurees.reduce((s, m) => s + m.dx, 0) + ESPACEMENT_LOT * Math.max(0, mesurees.length - 1);
+    const profondeur = mesurees.reduce((s, m) => Math.max(s, m.dy), 0);
+    return { mesurees, largeur, profondeur };
+  });
+  const profondeurTotale =
+    metas.reduce((s, r) => s + r.profondeur, 0) + ESPACEMENT_LOT * Math.max(0, metas.length - 1);
+  const positions = [];
+  let y = -profondeurTotale / 2;
+  for (const rangee of metas) {
+    let x = -rangee.largeur / 2;
+    for (const m of rangee.mesurees) {
+      const decalageY = y + (rangee.profondeur - m.dy) / 2;
+      positions.push([x - m.b.min.x, decalageY - m.b.min.y, -m.b.min.z]);
+      x += m.dx + ESPACEMENT_LOT;
+    }
+    y += rangee.profondeur + ESPACEMENT_LOT;
+  }
+  return positions;
+}
+
+function poserLot(reussis, mode) {
+  vider();
+  const groupe = new THREE.Group();
+  const boite = new THREE.Box3();
+  const positions = positionsDuLot(reussis, mode);
+  const maillages = [];
+  for (const [i, { entree, garde }] of reussis.entries()) {
+    const { maillage, aretes } = creerMaillage(garde);
+    const [px, py, pz] = positions[i];
+    maillage.position.set(px, py, pz);
+    const boiteMonde = garde.geometrie.boundingBox.clone().translate(maillage.position);
+    boite.union(boiteMonde);
+    maillage.userData = { nom: entree.nom, libelle: entree.libelle, aretes, boite: boiteMonde };
+    groupe.add(maillage);
+    maillages.push(maillage);
+  }
+  vue.maillage = groupe;
+  vue.maillagesLot = maillages;
+  vue.boite = boite;
+  vue.plateau = poserPlateau(vue.boite);
+  vue.scene.add(vue.plateau, groupe);
+  vue.conteneur.dataset.chargee = reussis.map((r) => r.garde.adresse).join("\n");
+  vue.conteneur.dataset.modeLot = mode;
+  if (vue.depart && recadrer()) {
+    vue.depart = false;
+  } else {
+    eloigner();
+    rendre();
+  }
+}
+
+// Charge un STL via STLLoader en promesse.
+function chargerStl(adresse) {
+  return new Promise((resoudre, rejeter) => {
+    new STLLoader().load(adresse, resoudre, undefined, rejeter);
+  });
 }
 
 // Crée la vue dans `conteneur` ; rend faux si le contexte WebGL ne se crée pas.
@@ -237,7 +382,48 @@ export function brancher(conteneur) {
   vue.camera.add(lampe, lampe.target);
   vue.scene.add(vue.camera);
   controler([0, 0, 1]);
-  vue.rendu.domElement.addEventListener("dblclick", recadrer);
+  const toile = vue.rendu.domElement;
+  toile.addEventListener("dblclick", () => {
+    annulerClic();
+    recadrer();
+  });
+  toile.addEventListener("pointerdown", (evenement) => {
+    if (evenement.button === 0) {
+      vue.departPointeur = { x: evenement.clientX, y: evenement.clientY };
+    }
+  });
+  toile.addEventListener("pointermove", (evenement) => {
+    if (!vue.maillagesLot.length) return;
+    if (evenement.buttons !== 0) {
+      poserSurvol(null);
+      return;
+    }
+    poserSurvol(sousPointeur(evenement));
+  });
+  toile.addEventListener("pointerleave", () => poserSurvol(null));
+  toile.addEventListener("click", (evenement) => {
+    if (evenement.detail > 1) {
+      annulerClic();
+      return;
+    }
+    if (!vue.maillagesLot.length) return;
+    const depart = vue.departPointeur;
+    vue.departPointeur = null;
+    if (
+      depart &&
+      Math.hypot(evenement.clientX - depart.x, evenement.clientY - depart.y) >= SEUIL_GLISSER
+    ) {
+      return;
+    }
+    const cible = sousPointeur(evenement);
+    if (!cible) return;
+    annulerClic();
+    const nom = cible.userData.nom;
+    vue.minuteurClic = setTimeout(() => {
+      vue.minuteurClic = null;
+      vue.quandCliquer?.(nom);
+    }, DELAI_CLIC_LOT);
+  });
   new ResizeObserver(redimensionner).observe(conteneur);
   return true;
 }
@@ -246,6 +432,11 @@ export function brancher(conteneur) {
 // reste. `quandLu` reçoit null une fois posé, sinon l'erreur.
 export function montrer(piece, adresse, iso, quandLu) {
   if (!vue.rendu) return;
+  annulerClic();
+  vue.cleLot = null;
+  vue.modeLot = null;
+  vue.quandCliquer = null;
+  vue.quandSurvol = null;
   if (piece !== vue.piece) {
     // L'ancienne pièce ne reste pas affichée sous le nom de la nouvelle pendant sa lecture.
     vue.piece = piece;
@@ -257,7 +448,7 @@ export function montrer(piece, adresse, iso, quandLu) {
   vue.iso = iso;
   if (!adresse) {
     // Marque vide : la pièce n'a plus de rendu, sa géométrie gardée part avec.
-    oublier(piece);
+    oublierPiece(piece);
     vue.adresse = null;
     vue.demande++;
     vider();
@@ -284,8 +475,16 @@ export function montrer(piece, adresse, iso, quandLu) {
         geometrie.dispose();
         return;
       }
-      oublier(piece);
-      const lue = preparer(geometrie, adresse);
+      let lue;
+      try {
+        lue = preparer(geometrie, adresse);
+      } catch (erreur) {
+        vider();
+        rendre();
+        quandLu(erreur);
+        return;
+      }
+      oublierPiece(piece);
       vue.gardes.set(piece, lue);
       poser(lue);
       quandLu(null);
@@ -298,6 +497,105 @@ export function montrer(piece, adresse, iso, quandLu) {
       quandLu(erreur);
     },
   );
+}
+
+// Montre la vue combinée d'un lot : charge les STL disponibles en parallèle, tolère les STL
+// illisibles, dispose en Plateau ou Origine sans muter les géométries gardées.
+export function montrerLot(lotNom, entrees, mode, iso, rappels = {}) {
+  if (!vue.rendu) return;
+  annulerClic();
+  vue.quandCliquer = rappels.quandCliquer ?? null;
+  vue.quandSurvol = rappels.quandSurvol ?? null;
+  const cle = `${lotNom}\0${mode}\0${entrees.map((e) => `${e.nom}\0${e.adresse}`).join("\0")}`;
+  vue.iso = iso;
+  if (cle === vue.cleLot) {
+    if (vue.depart && recadrer()) vue.depart = false;
+    return;
+  }
+  const memeLot = lotNom === vue.piece;
+  const changementMode = memeLot && vue.modeLot !== null && vue.modeLot !== mode;
+  vue.piece = lotNom;
+  vue.adresse = null;
+  vue.cleLot = cle;
+  vue.modeLot = mode;
+  if (!memeLot || changementMode) vue.depart = true;
+  if (!memeLot) {
+    vider();
+    rendre();
+  }
+  const demande = ++vue.demande;
+  if (!entrees.length) {
+    vider();
+    rendre();
+    rappels.quandEtat?.({ enChargement: false, affichees: 0, illisibles: 0 });
+    return;
+  }
+  const aCharger = entrees.some((e) => vue.gardes.get(e.nom)?.adresse !== e.adresse);
+  if (aCharger) {
+    rappels.quandEtat?.({ enChargement: true, affichees: 0, illisibles: 0 });
+  }
+  const lectures = entrees.map((entree) => {
+    const garde = vue.gardes.get(entree.nom);
+    if (garde?.adresse === entree.adresse) {
+      return Promise.resolve({ entree, garde, neuf: false });
+    }
+    return chargerStl(entree.adresse).then((geometrie) => {
+      const lue = preparer(geometrie, entree.adresse);
+      return { entree, garde: lue, neuf: true };
+    });
+  });
+  Promise.allSettled(lectures).then((resultats) => {
+    if (demande !== vue.demande) {
+      for (const r of resultats) {
+        if (r.status === "fulfilled" && r.value.neuf) {
+          r.value.garde.geometrie.dispose();
+          r.value.garde.aretes.dispose();
+        }
+      }
+      return;
+    }
+    const reussis = [];
+    let illisibles = 0;
+    for (const r of resultats) {
+      if (r.status === "fulfilled") {
+        const { entree, garde, neuf } = r.value;
+        if (neuf) {
+          oublierPiece(entree.nom);
+          vue.gardes.set(entree.nom, garde);
+        }
+        reussis.push({ entree, garde });
+      } else {
+        illisibles++;
+      }
+    }
+    if (reussis.length) {
+      rappels.quandCharge?.(reussis.map((r) => r.entree));
+      poserLot(reussis, mode);
+    } else {
+      vider();
+      rendre();
+    }
+    rappels.quandEtat?.({
+      enChargement: false,
+      affichees: reussis.length,
+      illisibles,
+    });
+  });
+}
+
+// Maillages placés dans la vue 3D du lot : lus par le banc d'écran.
+export function piecesLot() {
+  return vue.maillagesLot.map((m) => ({
+    nom: m.userData.nom,
+    libelle: m.userData.libelle,
+    position: m.position.toArray(),
+    boite: {
+      min: m.userData.boite.min.toArray(),
+      max: m.userData.boite.max.toArray(),
+    },
+    geometrieMin: m.geometry.boundingBox.min.toArray(),
+    survolee: m === vue.survole,
+  }));
 }
 
 // Direction de regard (de la cible vers la caméra, normée), haut, zoom et cible de la caméra,

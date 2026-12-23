@@ -479,10 +479,61 @@ body {
 }
 
 .ligne-piece .nom {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rangee-lot {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.bascule-lot {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--secondaire);
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  cursor: pointer;
+}
+
+.bascule-lot:hover {
+  background: var(--survol);
+  color: var(--texte);
+}
+
+.bascule-lot:active {
+  background: var(--appui);
+}
+
+.rangee-lot .ligne-piece {
+  flex: 1;
+  min-width: 0;
+  padding-left: 6px;
+}
+
+.compte-lot {
+  flex: none;
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.sous-liste {
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+
+.sous-liste .ligne-piece {
+  padding-left: 10px;
 }
 
 /* Lu par le lecteur d'écran, caché à l'œil : le mot de l'état de chaque pièce. */
@@ -534,27 +585,10 @@ body {
   border-color: var(--echec);
 }
 
-.filieres-nouvelle {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.aide-nouvelle {
   margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.choix-filiere {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--texte);
-  font-size: var(--taille-texte);
-  cursor: pointer;
-}
-
-.choix-filiere input {
-  margin: 0;
-  accent-color: var(--action);
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
 }
 
 .erreur-nouvelle {
@@ -658,12 +692,95 @@ body {
   height: 100%;
 }
 
+/* Barre haute de la zone 3D : bandeau à gauche, basculeur de lot et recadrer à droite. */
+.barre-3d {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.barre-3d > :not(.espace) {
+  pointer-events: auto;
+}
+
+/* En vue agrandie, le bandeau passe à droite pour laisser libre le bouton retour. */
+.zone-3d.en-grand .barre-3d .espace {
+  display: none;
+}
+
+.zone-3d.en-grand .barre-3d .bandeau {
+  margin-left: auto;
+}
+
+.segment-3d {
+  flex: none;
+  display: inline-flex;
+  border: 1px solid var(--bordure);
+  border-radius: 6px;
+  background: var(--panneau);
+}
+
+.bouton-segment {
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  color: var(--secondaire);
+  background: transparent;
+  border: 0;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bouton-segment:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.bouton-segment:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.bouton-segment + .bouton-segment {
+  border-left: 1px solid var(--bordure);
+}
+
+.bouton-segment:not([aria-pressed="true"]):hover {
+  background: var(--survol);
+  color: var(--texte);
+}
+
+.bouton-segment:not([aria-pressed="true"]):active {
+  background: var(--appui);
+}
+
+.bouton-segment[aria-pressed="true"] {
+  background: var(--bordure);
+  color: var(--texte);
+  font-weight: 600;
+}
+
 /* Posé sur la toile : un fond opaque garde son contraste quand la pièce passe dessous. */
 .recadrer {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
+  flex: none;
   background: var(--panneau);
+}
+
+.legende-survol {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--bordure);
+  border-radius: 6px;
+  background: var(--panneau);
+  color: var(--texte);
+  font-size: var(--taille-meta);
+  pointer-events: none;
 }
 
 /* Vue PNG en grand, à la place de la 3D : à sa taille réelle, la zone défile. */
@@ -708,10 +825,12 @@ body {
 }
 
 .zone-3d .bandeau {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  min-width: 0;
+}
+
+.raison-terminal-3d {
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
 }
 
 .message-3d {
@@ -908,6 +1027,69 @@ body {
 
 .retour-cote [aria-hidden="true"] {
   color: var(--ok);
+}
+
+.liste-pieces-lot {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ligne-piece-lot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--bordure);
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--texte);
+  font-family: var(--police);
+  font-size: var(--taille-texte);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ligne-piece-lot:hover {
+  background: var(--survol);
+  border-left-color: var(--bordure);
+}
+
+.ligne-piece-lot:active {
+  background: var(--appui);
+}
+
+.entete-piece-lot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ligne-piece-lot .symbole {
+  flex: none;
+  color: var(--ton);
+}
+
+.nom-piece-lot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-piece-lot {
+  color: var(--secondaire);
+  font-size: var(--taille-meta);
+  overflow-wrap: anywhere;
+}
+
+.texte-colonne {
+  margin: 0;
+  color: var(--echec);
+  overflow-wrap: anywhere;
 }
 
 /* Sous 1400 px de large, les 4 vues passent en une rangée au-dessus des cotes. */

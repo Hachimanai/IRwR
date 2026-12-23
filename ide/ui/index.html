@@ -15,11 +15,7 @@
     <div id="formulaire-nouvelle" class="formulaire-nouvelle" role="region" aria-label="nouvelle pièce" hidden>
       <label for="nom-nouvelle" class="etiquette-nouvelle">Nom</label>
       <input id="nom-nouvelle" class="champ-nouvelle" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="erreur-nouvelle">
-      <fieldset class="filieres-nouvelle">
-        <legend class="lecteur">Filière</legend>
-        <label class="choix-filiere"><input type="radio" name="filiere-nouvelle" value="build123d" checked> build123d</label>
-        <label class="choix-filiere"><input type="radio" name="filiere-nouvelle" value="blender"> Blender</label>
-      </fieldset>
+      <p class="aide-nouvelle">agy choisit la filière et le découpage</p>
       <p id="erreur-nouvelle" class="erreur-nouvelle" role="alert" hidden></p>
       <div class="actions-nouvelle">
         <button id="creer-nouvelle" class="bouton" type="button" aria-disabled="true" aria-describedby="erreur-nouvelle">Créer</button>
@@ -40,13 +36,23 @@
       <div class="message-3d" hidden>
         <p class="texte-3d"></p>
         <button class="bouton action generer-3d" type="button" hidden>Générer</button>
+        <button id="ouvrir-terminal-3d" class="bouton" type="button" aria-describedby="raison-terminal-3d" hidden>Ouvrir le terminal</button>
+        <span id="raison-terminal-3d" class="raison-terminal-3d" hidden></span>
       </div>
-      <button id="recadrer" class="bouton recadrer" type="button" title="revenir à l'angle de départ (double-clic)" hidden>recadrer</button>
       <div class="grand" hidden>
         <p class="tete-grand"><button id="retour-3d" class="bouton" type="button" title="Échap">← 3D</button> <span class="legende-grand"></span></p>
         <div class="cadre-grand" role="group" tabindex="0" aria-label="vue en grand"><img class="vue image-grand" alt=""></div>
       </div>
-      <p class="bandeau" hidden></p>
+      <div class="barre-3d">
+        <p class="bandeau" hidden></p>
+        <span class="espace"></span>
+        <div id="mode-lot-3d" class="segment-3d" role="group" aria-label="Disposition 3D du lot" hidden>
+          <button id="mode-plateau" class="bouton-segment" type="button" data-mode="plateau" aria-pressed="true">Plateau</button>
+          <button id="mode-origine" class="bouton-segment" type="button" data-mode="origine" aria-pressed="false">Origine</button>
+        </div>
+        <button id="recadrer" class="bouton recadrer" type="button" title="revenir à l'angle de départ (double-clic)" hidden>recadrer</button>
+      </div>
+      <p id="legende-survol" class="legende-survol" hidden></p>
     </section>
     <details id="trace" class="trace" hidden>
       <summary class="resume"></summary>
@@ -75,6 +81,13 @@
     <section class="cotes" aria-label="cotes">
       <h2 class="intitule">Cotes</h2>
       <dl id="cotes" class="liste-cotes"></dl>
+    </section>
+    <section id="pieces-lot" class="pieces-lot" aria-label="pièces du lot" hidden>
+      <h2 id="titre-pieces-lot" class="intitule"></h2>
+      <ul id="liste-pieces-lot" class="liste-pieces-lot"></ul>
+    </section>
+    <section id="message-colonne" class="message-colonne" aria-label="détail" hidden>
+      <p id="texte-colonne" class="texte-colonne"></p>
     </section>
   </aside>
   <section id="terminal" class="zone-terminal" aria-label="terminal" hidden>
