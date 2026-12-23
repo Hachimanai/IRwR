@@ -2,7 +2,7 @@
 
 Le design du kit « Yet another Spice Rack V2 » tel quel (voir `pieces/range_epice/kit.py`) :
 module milieu + module droit fusionnés. Le flanc gauche garde la queue d'aronde du kit et se
-glisse dans `range_epice_gauche`. Boîte ouverte sur l'avant : fond, dos, côté droit, dessus.
+glisse dans `range_epice/gauche`. Boîte ouverte sur l'avant : fond, dos, côté droit, dessus.
 """
 
 from pieces.range_epice.kit import (
@@ -14,7 +14,7 @@ from pieces.range_epice.kit import (
     boite,
     rails_amincis,
 )
-from pieces.range_epice_gauche.scene import HAUT_BOITE, PAROI
+from pieces.range_epice.gauche.scene import HAUT_BOITE, PAROI
 
 RANGEES = 4
 # Amincissement des rails de la glissière, par face. Le kit ne laisse que 0,08 mm (queue

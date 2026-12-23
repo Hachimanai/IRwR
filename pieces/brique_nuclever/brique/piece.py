@@ -1,7 +1,7 @@
 """Brique 2×4 type Lego à l'échelle 3, logo Nuclever en relief sur un grand flanc.
 
 Elle s'imprime couchée, logo vers le haut : le dessous porte huit logements ronds, un par tenon.
-Le logo est une pièce à part, `brique_nuclever_logo`, pour recevoir sa propre couleur dans Bambu
+Le logo est une pièce à part, `brique_nuclever/logo`, pour recevoir sa propre couleur dans Bambu
 Studio : ses lettres, traits d'épaisseur constante à bouts ronds relevés sur
 `photos/logo_nuclever.png`, s'ancrent dans le flanc et une barre cachée sous sa surface les relie
 en un seul solide.

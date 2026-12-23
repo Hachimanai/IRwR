@@ -8,7 +8,7 @@ en plein, surplombs 9,4 cm² (Z 4,7 à 43,2 : tenons et logements). Six briques 
 
 ## S'assemble avec
 
-- **`brique_nuclever_logo`** : le logo, à part pour sa couleur, aux mêmes coordonnées.
+- **`brique_nuclever/logo`** : le logo, à part pour sa couleur, aux mêmes coordonnées.
 - **Les autres briques de la série** : chacun des 8 tenons ronds entre dans un logement rond du
   dessous, en face. Pas compatible avec de vrais Lego (échelle 3, pas de tubes).
 
@@ -35,7 +35,7 @@ Logo redessiné en traits à bouts ronds sur `photos/logo_nuclever.png` (164 × 
 
 ## Impression
 
-1. Charger `brique_nuclever.step` et `brique_nuclever_logo.step` ensemble dans Bambu Studio, comme
+1. Charger `brique.step` et `logo.step` ensemble dans Bambu Studio, comme
    un seul objet à plusieurs parties, pour que le logo reste en place. Garder la pose du fichier.
 2. Attribuer un filament à chaque partie, puis dupliquer l'objet en 6. Buse 0,4, couches de 0,2.
 

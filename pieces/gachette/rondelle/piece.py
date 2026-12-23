@@ -2,7 +2,7 @@
 
 Le bossage d'origine dépasse des deux flancs ; imprimée à plat, la détente ne garde que celui
 du dessus, et cette rondelle, enfilée sur l'axe côté dessous, rend l'encombrement d'origine.
-Cotes reprises de `pieces/gachette/piece.py` : les changer ensemble.
+Cotes reprises de `pieces/gachette/corps/piece.py` : les changer ensemble.
 """
 
 from build123d import Align, BuildPart, Cylinder, Mode, Part

@@ -1,23 +1,37 @@
 # `uv run generer`
 
-`uv run generer <nom>` : contrôles, dix vues PNG, puis les exports dans `out/<nom>/`
-(build123d : STEP + STL ; Blender : STL + `.blend`).
+`uv run generer <cible>` accepte une pièce seule (`<nom>`), une sous-pièce d'un lot
+(`<lot>/<piece>`) ou un lot entier (`<lot>`). Pour chaque pièce générée : contrôles, dix vues
+PNG, puis les exports dans `out/<id>/` en miroir de `pieces/` (`out/<nom>/<nom>.step|stl|blend`
+pour une pièce seule ; `out/<lot>/<piece>/<piece>.step|stl|blend` pour une sous-pièce).
 
-`uv run generer` sans nom ouvre un menu dans un terminal (flèches, frappe pour filtrer, Entrée
-pour générer, Échap ou Ctrl-C pour annuler) ; hors terminal, il liste les pièces. Quand le filtre ne
-correspond à aucune pièce, la liste se vide et Entrée reste sans effet. Un dossier de `pieces/`
-au nom non conforme est écarté et signalé.
+`uv run generer <lot>` génère chaque sous-pièce du lot par ordre alphabétique dans un
+sous-processus isolé (`python -m atelier.generer <lot>/<piece>`) appartenant au même groupe de
+processus : chaque sous-pièce repart d'un `sys.modules` vierge pour relever exactement ses
+dépendances, et un signal (Ctrl+C, SIGTERM, ou Arrêter dans l'IDE) coupe tout le lot. Si une
+sous-pièce sort en ÉCHEC ou erreur d'usage, la boucle continue les suivantes, affiche le bilan
+du lot et rend le premier code non nul (0 si toutes réussissent) ; sur SIGINT/SIGTERM, elle
+s'arrête aussitôt en code 130.
+
+`uv run generer` sans argument ouvre un menu dans un terminal (pièces seules, `<lot> (tout le
+lot)` et `<lot>/<piece>` ; flèches, frappe pour filtrer, Entrée pour générer, Échap ou Ctrl-C
+pour annuler) ; hors terminal, il affiche la liste plate triée des identifiants canoniques
+(`<nom>`, `<lot>/<piece>`). Quand le filtre ne correspond à rien, la liste se vide et Entrée
+reste sans effet. Un dossier de `pieces/` (ou un sous-dossier pièce d'un lot) au nom non
+conforme est écarté et signalé ; les dossiers à profondeur ≥ 3 sont ignorés.
 
 ## Codes de sortie
 
-0 pièce exportée (ou liste affichée), 1 la pièce échoue (contrôle en ÉCHEC ou exception dans
-`construire()`, Blender planté ou bloqué plus de 600 s), 2 erreur d'usage (nom inconnu ou
-invalide, `construire()` absent, `piece.py` et `scene.py` dans le même dossier, Blender
-introuvable ou `BLENDER` invalide), 130 menu quitté sans choix (annulation, collage) ou run
-interrompu (Ctrl+C, SIGTERM).
+0 pièce ou lot exporté (ou liste affichée), 1 la pièce échoue (contrôle en ÉCHEC ou exception dans
+`construire()`, Blender planté ou bloqué plus de 600 s), 2 erreur d'usage (nom ou identifiant
+inconnu ou invalide, ébauche sans source, dossier hybride mélangeant source racine et
+sous-dossiers pièces, `construire()` absent, `piece.py` et `scene.py` dans le même dossier,
+Blender introuvable ou `BLENDER` invalide), 130 menu quitté sans choix (annulation, collage) ou
+run interrompu (Ctrl+C, SIGTERM).
 
-`out/<nom>/` est vidé à chaque run : après un échec il ne contient que les PNG, jamais un
-export d'une version précédente.
+`out/<id>/` est vidé à chaque run : après un échec il ne contient que les PNG, jamais un
+export d'une version précédente. Sur une ébauche ou un dossier hybride, `generer` sort en
+code 2 avant de prendre un verrou ou d'écrire dans `out/`.
 
 Ctrl+C et SIGTERM arrêtent un run de la même façon : « generer : interrompu » sur stderr,
 état « interrompu », code 130. Seul le premier signal compte : `uv run` relaie au processus le
@@ -27,13 +41,14 @@ imports) arrête `generer` sans état ni message, code 143.
 
 ## Verrou, état et trace : le contrat avec l'IDE
 
-Une fois le nom résolu (pièce connue, une seule filière), `generer` écrit trois fichiers à côté
-du dossier de la pièce, dans `out/` (ou dans le dossier `sortie` de `main()`, celui des tests) :
+Une fois l'identifiant résolu (`<id>` = `<nom>` ou `<lot>/<piece>`, pièce connue, une seule
+filière), `generer` écrit trois fichiers à côté du dossier de la pièce, dans `out/` (en créant
+`out/<lot>/` si besoin, ou dans le dossier `sortie` de `main()`, celui des tests) :
 
 ```
-out/<nom>.lock   verrou flock, ouvert en écriture, jamais supprimé
-out/<nom>.log    stdout et stderr du run, remplacé à chaque run
-out/<nom>.json   état du run : « en cours » au début, puis l'état final
+out/<id>.lock   verrou flock, ouvert en écriture, jamais supprimé
+out/<id>.log    stdout et stderr du run, remplacé à chaque run
+out/<id>.json   état du run : « en cours » au début, puis l'état final
 ```
 
 Ordre d'un run : verrou pris, `.log` ouvert, état « en cours », contrôle de Blender, génération,
@@ -59,7 +74,7 @@ filières sortent avant : code 2, aucun de ces fichiers.
   l'arrêt. Un signal reçu pendant l'écriture de l'état final laisse « en cours » et le verrou
   libre, donc « interrompu » à la lecture, comme un `kill -9`.
 
-### `out/<nom>.json`, version 1
+### `out/<id>.json`, version 1
 
 Les mêmes champs dans tous les états, `null` quand ils n'ont pas de valeur. Un exemple par état
 dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `version`
@@ -73,11 +88,11 @@ dans `tests/fixtures/contrat/etats/` ; changer cette forme, c'est relever `versi
 | `debut`, `fin` | ISO 8601 avec fuseau, à la seconde ; `fin` est `null` en cours |
 | `groupe` | groupe de processus du run (`os.getpgid(0)`), pour l'arrêter en entier |
 | `empreintes` | chemin relatif à la racine du dépôt → sha256 : la source, puis ses dépendances triées (voir plus bas) ; « en cours » : la source seule |
-| `log` | le `.log`, relatif au dossier de l'état (`<nom>.log`) |
+| `log` | le `.log`, relatif au dossier de l'état (`<id>.log`, ex. `cadeau_didier/boulon.log`) |
 | `message` | le message de `generer` sur un ÉCHEC ou une erreur d'usage, sans « generer : ÉCHEC — », sinon `null` |
 | `ecarts` | `[{niveau, message}]`, les écarts des contrôles |
 | `dimensions`, `volume` | `[x, y, z]` en mm et volume en mm³, `null` sans pièce mesurée ; une mesure non finie (maillage dégénéré) vaut `null` |
-| `fichiers` | PNG et exports écrits, relatifs au dossier de l'état (`<nom>/face.png`) |
+| `fichiers` | PNG et exports écrits, relatifs au dossier de l'état (`<id>/face.png`, `<id>/<feuille>.step`) |
 | `vues` | `{vue: [direction, haut]}` tiré de `VUES` (`atelier/rendu.py`) ; `null` en cours |
 
 Champs qui peuvent valoir `null`, et les seuls : `code`, `fin` et `vues` (en cours) ; `message`

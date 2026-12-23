@@ -1,11 +1,12 @@
 # IDE de l'atelier
 
-Une fenêtre pour travailler une pièce sans quitter des yeux ses vues : la liste des pièces,
-la vue 3D du STL et les vues PNG rechargées à chaque run, l'état du rendu, les cotes
-littérales éditables, Générer et l'ouverture dans Bambu Studio. La conversation avec l'agent
-a lieu dans le terminal de la pièce, sous ses vues : un `agy` par pièce, sur la conversation de
-la pièce. Règles de code : `ide/AGENTS.md` ; contrat avec
-`generer` : `.agents/rules/contrat.md`.
+Une fenêtre pour travailler une pièce ou un lot sans quitter des yeux ses vues : la liste
+dépliable des pièces et lots, la vue 3D du STL (ou combinée d'un lot) et les vues PNG
+rechargées à chaque run, l'état du rendu, les cotes littérales éditables, Générer et
+l'ouverture dans Bambu Studio (pièce seule ou lot complet). La conversation avec l'agent a lieu
+dans le terminal du projet, sous ses vues : un seul `agy` par dossier racine `pieces/<nom>/`
+(partagé entre ébauche, pièce seule ou lot et ses sous-pièces). Règles de code : `ide/AGENTS.md` ;
+contrat avec `generer` : `.agents/rules/contrat.md`.
 
 Maquettes : https://claude.ai/artifact/GcRG6x8f4BZDfBCbUzFRfz (écran D : disposition
 retenue). Plan et décisions des revues du 2026-12-08 :
@@ -57,15 +58,15 @@ ce que lance le terminal : il donne le nom, la taille, les frappes et les octets
 
 | Module | Rôle |
 | --- | --- |
-| `inventaire` | les pièces et leur filière, même règle de nom que `generer` |
-| `surveillance` | événements de fichiers sur les dossiers `pieces/`, `commun/` et `out/` |
-| `etat` | lecture de `out/<nom>.json` (version 1 seule) et sonde du verrou ; « périmé » quand une empreinte diffère du fichier actuel |
-| `runs` | lancement de `generer` en groupe de processus, file des runs (un run de l'appli à la fois), annulation et relance, Arrêter (jamais le groupe du chef d'un terminal vivant), journal des runs |
-| `affichage` | seule source de l'écran : ce que montre une pièce, déduit de son état, de son verrou et de sa demande dans la file des runs ; l'état de son terminal (`terminal` : `etat`, `message`, `pastille`) |
-| `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
-| `preferences` | dernière pièce affichée, dépli « +6 vues », hauteur (`hauteur_terminal`, en lignes) et repli (`terminal_replie`) du terminal communs à toutes les pièces, dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
-| `bambu` | Bambu Studio trouvé au démarrage, et l'export à lui ouvrir validé dans `out/<nom>/` |
-| `terminal` | le terminal d'une pièce : pseudo-terminal, `agy` sur la conversation de la pièce puis le shell, registre `sessions.json`, sortie par lots retenue sans acquittement, fermeture au groupe, verrou d'une seule fenêtre à terminaux, `PATH` du shell interactif |
+| `inventaire` | les entrées racine de `pieces/` (`Ebauche`, `Piece`, `Lot`, `Hybride`), `IdPiece` (1 ou 2 segments) et `creer_piece(nom)` (ébauche `NOTES.md`) |
+| `surveillance` | événements de fichiers sur `pieces/`, `commun/` et `out/` (2 niveaux filtrés sur `.json`/`.lock` dans `out/`) |
+| `etat` | lecture de `out/<id>.json` (version 1 seule) et sonde du verrou ; « périmé » quand une empreinte diffère du fichier actuel |
+| `runs` | lancement de `generer` en groupe de processus, file des runs (un run de l'appli à la fois, y compris enfilage/arrêt d'un lot), annulation et relance, Arrêter (jamais le groupe du chef d'un terminal vivant), journal des runs |
+| `affichage` | seule source de l'écran : ce que montre chaque entrée (ébauche, pièce, lot agrégé avec `LotAffiche`, sous-pièce ou hybride), `cle_terminal`, `vues` du lot et état du terminal (`terminal` : `etat`, `message`, `pastille`) |
+| `cotes` | lecture et réécriture vérifiée des lignes `NOM = nombre` d'une pièce ou sous-pièce ; seules les constantes avant le premier `def`, `class` ou décorateur sont éditables dans l'IDE |
+| `preferences` | dernière cible affichée (`derniere_piece`), lots dépliés (`lots_deplies`), disposition 3D de lot (`mode_lot_3d` : `plateau` ou `origine`), dépli « +6 vues », hauteur (`hauteur_terminal`, en lignes) et repli (`terminal_replie`) du terminal communs, dans `preferences.json` du dossier de configuration de l'appli (`~/.config/fr.irwr.atelier/`) ; illisibles, les défauts |
+| `bambu` | Bambu Studio trouvé au démarrage, et les exports à lui ouvrir validés dans `out/<id>/` (1 pour une pièce, N pour un lot) |
+| `terminal` | le terminal d'un dossier racine `<nom>` : pseudo-terminal, `agy` sur la conversation du projet puis le shell, registre `sessions.json`, sortie par lots retenue sans acquittement, fermeture au groupe, verrou d'une seule fenêtre à terminaux, `PATH` du shell interactif |
 
 ## Écran
 
@@ -92,8 +93,17 @@ quelque chose change.
   remontre sa géométrie sans relire un fichier qui n'existe plus.
 - **Lumière liée à la vue** : une lumière d'ambiance et une lampe portée par la caméra ; la
   pièce reste éclairée du même côté de l'écran quand on la fait tourner.
-- **Sans WebGL 2** (sondé au démarrage) : la zone 3D montre la vue PNG `iso_avant_droite`, avec
-  la marque des vues PNG.
+- **Vue 3D d'un lot** : charge les STL disponibles en parallèle (`Promise.allSettled`, bandeau
+  `chargement…`, tolérance aux STL manquants ou illisibles). Mode **Plateau** par défaut
+  (rangées équilibrées à 10 mm sur Z = 0) avec bascule **Origine** (coordonnées brutes des
+  STL, globale aux lots via `mode_lot_3d`). Au survol, les arêtes passent en `--texte` et la
+  légende en bas à gauche nomme la sous-pièce ; un clic simple (différé de 300 ms pour laisser
+  passer le double-clic `recadrer`) ouvre la sous-pièce. Sans WebGL 2, un message renvoie vers
+  les sous-pièces et leurs PNG.
+- **Colonne droite d'un lot** : liste plate utilitaire des sous-pièces (état, dimensions,
+  volume ou écart), sans vignettes PNG.
+- **Sans WebGL 2** (sondé au démarrage) : sur une pièce seule ou sous-pièce, la zone 3D montre
+  la vue PNG `iso_avant_droite`, avec la marque des vues PNG.
 
 **Vues PNG** : les quatre principales ; « +6 vues » déplie les six autres, chargées seulement
 une fois dépliées (choix gardé dans les préférences). Une vignette s'ouvre en grand à la place
@@ -167,13 +177,14 @@ Sous la pièce et la colonne vues et cotes ; la liste garde toute la hauteur. Th
 `ide/DESIGN.md`, « Terminal ».
 
 - **Nouvelle pièce dans l'Établi** : le bouton `+ Nouvelle pièce` remplace son libellé par un
-  mini-formulaire inline (nom + filière `build123d` ou `Blender`). `creer_piece` crée
-  `pieces/<nom>/piece.py` ou `scene.py` (docstring d'une ligne) et `NOTES.md` (`# <nom>`),
-  enregistre l'empreinte initiale pour naître en `○ jamais généré` sans run automatique,
-  sélectionne la pièce et ouvre son terminal (ou laisse le focus sur sa ligne si
-  `terminaux.lock` est tenu par une autre fenêtre). `agy` sans `--no-server` ne déclenche pas
-  le hook `SessionStart` avec les variables du terminal quand un serveur CLI partagé tourne ;
-  l'amorce de création passe donc `--no-server -i "/nouvelle-piece"`.
+  mini-formulaire inline demandant uniquement le **nom** (sans sélecteur de filière : `agy`
+  conseille la filière et le découpage pièce seule vs lot). `creer_piece` crée l'ébauche
+  `pieces/<nom>/NOTES.md` (`# <nom>`), sélectionne l'ébauche et ouvre son terminal (ou laisse
+  le focus sur sa ligne si `terminaux.lock` est tenu par une autre fenêtre). `agy` sans
+  `--no-server` ne déclenche pas le hook `SessionStart` avec les variables du terminal quand un
+  serveur CLI partagé tourne ; l'amorce de création passe donc `--no-server -i "/nouvelle-piece"`.
+  La même session et le même PTY survivent ensuite au passage de l'ébauche en pièce seule ou en
+  lot et à la navigation entre le lot et ses sous-pièces (`cle_terminal` = nom racine `<nom>`).
 - **Ouverture, à la demande** : ni la sélection d'une pièce, ni ↑↓ dans la liste, ni le
   démarrage n'ouvrent de terminal. La zone d'une pièce sans terminal montre « Ouvrir le
   terminal de <nom> » (Entrée ou clic). `terminal_ouvrir` lance celui d'une pièce de

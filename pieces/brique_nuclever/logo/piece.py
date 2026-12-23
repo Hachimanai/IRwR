@@ -6,7 +6,7 @@ et `generer` en avertit, c'est voulu. Toutes ses cotes viennent de `brique_nucle
 
 from build123d import Part
 
-from pieces.brique_nuclever.piece import logo
+from pieces.brique_nuclever.brique.piece import logo
 
 
 def construire() -> Part:

@@ -7,7 +7,7 @@ La pièce est son code : `out/` se régénère et ne se versionne pas.
 
 | | build123d | Blender |
 | --- | --- | --- |
-| Fichier | `pieces/<nom>/piece.py` | `pieces/<nom>/scene.py` |
+| Fichier | `pieces/<nom>/piece.py` ou `pieces/<lot>/<piece>/piece.py` | `pieces/<nom>/scene.py` ou `pieces/<lot>/<piece>/scene.py` |
 | Pour | cotes, ajustements, visserie | formes libres, sculptées, organiques |
 | Géométrie | BREP, courbes exactes | maillage (triangles) |
 | Exports | STEP + STL | STL + `.blend` |
@@ -30,10 +30,12 @@ Une nouvelle pièce démarre par la skill `nouvelle-piece`.
   support sort dans la matière de la pièce. Volume contrôlé : 256 × 256 × 260 mm.
 - Contrat : `construire()` rend un `Part` (build123d) ou un objet MESH (Blender) ; mm, Z vers
   le haut, posé sur Z = 0 dans son orientation d'impression ; un seul solide ; cotes en
-  constantes en tête de fichier ; `<nom>` en minuscules, chiffres et `_`.
-- Flux : écrire la pièce et son `NOTES.md`, `uv run generer <nom>`, **lire les PNG** (les
-  contrôles ne voient pas une erreur de forme), puis ouvrir dans Bambu Studio le `.step`
-  (build123d) ou le `.stl` (Blender).
+  constantes en tête de fichier ; `<nom>` (et chaque segment de `<lot>/<piece>`) en minuscules,
+  chiffres et `_` (≤ 64 car.). Un dossier racine `pieces/<nom>/` est une ébauche (`NOTES.md`
+  seul), une pièce seule ou un lot (`pieces/<lot>/<piece>/`, jamais hybride).
+- Flux : écrire la pièce (ou le lot) et son `NOTES.md`, `uv run generer <nom>` (ou `<lot>/<piece>`),
+  **lire les PNG** (les contrôles ne voient pas une erreur de forme), puis ouvrir dans Bambu
+  Studio le `.step` (build123d) ou le `.stl` (Blender).
 
 ## Où lire le détail
 

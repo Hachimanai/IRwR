@@ -1,8 +1,8 @@
 # IDE de l'atelier (`ide/`)
 
-Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, leurs vues et leur état,
-réécrit les cotes littérales, lance `uv run generer <nom>` et tient un terminal par pièce, où
-tourne `agy`. La géométrie reste en Python :
+Appli Tauri 2 : cœur Rust, écran HTML/JS. Elle montre les pièces, lots et ébauches, leurs vues
+et leur état, réécrit les cotes littérales, lance `uv run generer <cible>` et tient un terminal
+partagé par dossier racine `pieces/<nom>/`, où tourne `agy`. La géométrie reste en Python :
 l'appli n'en calcule aucune. Architecture et jalons : `docs/ide.md`.
 
 Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par les tests.
@@ -48,21 +48,21 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   - CSP sans aucune origine distante ;
   - permissions (capabilities) limitées au dépôt ;
   - `ecrire_cote` et `creer_piece` sont les seules commandes qui écrivent dans le dépôt :
-    `ecrire_cote` ne modifie que `pieces/<nom>/piece.py` ou `scene.py` ; `creer_piece` ne crée
-    qu'un nouveau dossier `pieces/<nom>/` (validé par `nom_valide`, refusant tout existant et
-    tout lien symbolique, avec `piece.py` ou `scene.py` et `NOTES.md`) ; `noter_preferences`
-    écrit hors du dépôt, dans `preferences.json` du dossier de configuration de l'appli, comme
-    le verrou `terminaux.lock` ; `terminal_ecrire` transmet des frappes à un processus que
-    l'écran n'a pas choisi ;
-  - `<nom>` validé par la règle de nom avant tout usage ;
-  - terminal d'une pièce (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`,
-    `terminal_fermer`, `terminal_lu`) : l'écran ne donne que le nom, la taille, les frappes,
-    les octets affichés et le booléen `nouvelle` ; Rust choisit programme, arguments, dossier
-    et environnement (hérité, sans `ANTIGRAVITY_*`, avec `AGY_CLI_GRAPHICS=off`,
-    `AGY_CLI_OSC94=off`, `IRWR_PIECE` et `IRWR_SESSIONS`). Ouvrir lance seulement pour une
-    pièce de l'inventaire ; rattacher, écrire, taille, fermer et acquitter se valident sur les
-    terminaux vivants, pièce disparue comprise, et `arreter` sur l'inventaire ou un terminal
-    vivant ;
+    `ecrire_cote` ne modifie que `pieces/<id>/piece.py` ou `scene.py` (`<nom>` ou `<lot>/<piece>`,
+    vérification `symlink_metadata` segment par segment) ; `creer_piece` ne crée qu'une nouvelle
+    ébauche `pieces/<nom>/NOTES.md` (nom racine validé, refusant tout existant et tout lien
+    symbolique) ; `noter_preferences` écrit hors du dépôt, dans `preferences.json` du dossier de
+    configuration de l'appli, comme le verrou `terminaux.lock` ; `terminal_ecrire` transmet des
+    frappes à un processus que l'écran n'a pas choisi ;
+  - `<nom>` et `<lot>/<piece>` validés par `inventaire::IdPiece` avant tout usage ;
+  - terminal d'un dossier racine (`terminal_ouvrir`, `terminal_ecrire`, `terminal_taille`,
+    `terminal_fermer`, `terminal_lu`) : l'écran ne donne que la clé racine (`cle_terminal`), la
+    taille, les frappes, les octets affichés et le booléen `nouvelle` ; Rust choisit programme,
+    arguments, dossier et environnement (hérité, sans `ANTIGRAVITY_*`, avec
+    `AGY_CLI_GRAPHICS=off`, `AGY_CLI_OSC94=off`, `IRWR_PIECE` et `IRWR_SESSIONS`). Ouvrir lance
+    seulement pour une racine de l'inventaire (`Ebauche`, `Piece`, `Lot`, `Hybride`) ; rattacher,
+    écrire, taille, fermer et acquitter se valident sur les terminaux vivants, racine disparue
+    comprise, et `arreter` sur une pièce/lot de l'inventaire ou un terminal vivant ;
   - menace acceptée : une page compromise taperait des commandes avec les droits de
     l'utilisateur ; parades : CSP sans origine distante, aucune page distante chargée, garde de
     navigation, programme et arguments fixés par Rust ;
@@ -70,9 +70,10 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   - Bambu Studio (`ouvrir_bambu`) aussi : cherché au démarrage comme dans `init.sh`
     (`bambu-studio`, `BambuStudio`, puis `flatpak run com.bambulab.BambuStudio`), dans les
     seuls dossiers absolus du `PATH`, par un fil à part que la fenêtre n'attend pas, et lancé
-    dans son propre groupe. La commande ne reçoit que le nom : le fichier est l'`export` de
-    l'atelier affiché (`.step` ou `.stl` d'un rendu réussi), refusé s'il n'est pas un fichier
-    régulier posé dans `out/<nom>/`, sans lien symbolique (`bambu::valider`).
+    dans son propre groupe. La commande ne reçoit que la cible (`<nom>`, `<lot>/<piece>` ou
+    `<lot>`) : les fichiers sont les exports de l'atelier affiché (1 pour une pièce, N pour un
+    lot complet), chacun refusé s'il n'est pas un fichier régulier posé dans `out/<id>/`, sans
+    lien symbolique segment par segment (`bambu::valider`).
 - **Commandes Tauri** : toute commande `#[tauri::command]` figure dans `COMMANDES`
   (`build.rs`), et n'est appelable que par sa permission `allow-<commande>` accordée dans
   `capabilities/`. Le lot qui l'ajoute pose les deux, ajoute la permission à
@@ -165,8 +166,9 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
 - **Surveillance** (`notify`) :
   - surveiller les dossiers `pieces/`, `commun/` et `out/`, pas les fichiers : une sauvegarde
     par fichier temporaire puis renommage échapperait à une surveillance de fichier ;
-  - pendant « en cours », ignorer `out/<nom>/` et ne relire qu'à l'état final : `out/` est
-    surveillé sans ses sous-dossiers, la racine aussi, pour voir naître ces dossiers ;
+  - pendant « en cours », ignorer `out/<id>/` et ne relire qu'à l'état final : `out/` est
+    surveillé récursivement mais `surveillance::classer` ne retient que `out/<nom>.json|lock` et
+    `out/<lot>/<piece>.json|lock` (segments validés) ; tout le reste sous `out/` est ignoré ;
   - événements retenus : création, suppression, modification, et fermeture après écriture,
     seul signe d'un verrou relâché par un `kill -9` ; jamais ouverture ni fermeture en lecture,
     sinon la sonde du verrou se verrait elle-même ;
@@ -200,16 +202,20 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
     `refus`) dans `tests/fixtures/contrat/ecrire_cote/`, que le bouchon du banc rend ;
   - le lecteur suit les fins de ligne de Python (`\n`, `\r\n`, `\r` seul), la marque
     d'ordre des octets et les f-strings imbriquées de Python 3.12.
-- **Préférences** (`preferences`) : dernière pièce affichée, dépli « +6 vues », hauteur du
-  terminal en lignes (`hauteur_terminal`, 15 par défaut, gardée telle quelle : l'écran la
-  borne) et repli choisi (`terminal_replie`), dans `<app_config_dir>/preferences.json`, hors du
-  dépôt ; un fichier sans ces deux champs se relit :
+- **Préférences** (`preferences`) : dernière cible affichée (`derniere_piece`), lots dépliés
+  (`lots_deplies`), mode 3D de lot (`mode_lot_3d` : `plateau` ou `origine`), dépli « +6 vues »,
+  hauteur du terminal en lignes (`hauteur_terminal`, 15 par défaut, gardée telle quelle :
+  l'écran la borne) et repli choisi (`terminal_replie`), dans
+  `<app_config_dir>/preferences.json`, hors du dépôt ; les champs récents portent
+  `#[serde(default)]` :
   - absent, illisible, trop gros, pas un fichier régulier ou JSON faux (champ inconnu compris) :
     les défauts, l'erreur tracée une fois ; ouvert sans attente, comme la sonde du verrou ;
-  - `preferences` rouvre la dernière pièce si elle est dans l'inventaire, sinon celle dont la
-    source a l'heure de modification la plus récente (égalité : la première par nom) ;
-  - `noter_preferences` refuse une pièce hors de l'inventaire et écrit par un temporaire du
-    même dossier, puis un renommage ;
+  - `preferences` rouvre la dernière cible si elle est dans l'inventaire, sinon l'entrée saine
+    (`Piece`, `Lot`, `Ebauche`) dont la source a l'heure de modification la plus récente
+    (égalité : la première par nom ; `Hybride` en dernier recours seulement) ;
+  - `noter_preferences` refuse une cible hors de l'inventaire ou une syntaxe invalide dans
+    `lots_deplies` (en filtrant silencieusement les lots supprimés), et écrit par un temporaire
+    du même dossier, puis un renommage ;
   - `cargo test` écrit et compare les réponses de référence de `preferences` (calculées par
     `lire` et `a_ouvrir`) dans `tests/fixtures/contrat/preferences/`, et l'enveloppe de
     `atelier` dans `tests/fixtures/contrat/atelier.json` : le bouchon du banc d'écran les lit ;

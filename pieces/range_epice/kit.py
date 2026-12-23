@@ -1,6 +1,6 @@
 """Kit « Yet another Spice Rack V2 » (Johann Arndt, MakerWorld) lu dans son projet Bambu Studio.
 
-Partagé par `range_epice_gauche` et `range_epice_droite` (filière Blender) : ce dossier n'est
+Partagé par `range_epice/gauche` et `range_epice/droite` (filière Blender) : ce fichier n'est
 pas une pièce, il porte le `.3mf` du créateur (non versionné : `.gitignore`, et la licence
 Standard Digital File License interdit d'en redistribuer le maillage) et cette lecture.
 

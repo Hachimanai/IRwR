@@ -6,8 +6,17 @@
   rend l'objet Blender maillé (type MESH) à imprimer. Sans effet de bord à l'import.
 - Unités en mm (Blender : 1 unité = 1 mm), Z vers le haut, pièce posée sur Z = 0 dans son
   orientation d'impression.
-- Une pièce = un seul solide. Un assemblage s'écrit en plusieurs pièces.
-- `<nom>` : minuscules, chiffres et `_`, en commençant par une lettre.
+- Une pièce = un seul solide. Un assemblage ou un ensemble multi-couleurs s'écrit en **lot** :
+  un dossier racine `pieces/<lot>/` contenant un sous-dossier par solide
+  (`pieces/<lot>/<piece>/piece.py` ou `scene.py`), sans `piece.py` ni `scene.py` à la racine du
+  lot (un dossier hybride est refusé). Les ressources partagées (`NOTES.md`, `photos/`,
+  `polices/`, module commun) vivent à la racine `pieces/<lot>/`.
+- Un dossier racine `pieces/<nom>/` sans source (`piece.py`/`scene.py` ni sous-dossier pièce)
+  mais contenant `NOTES.md` est une **ébauche** reconnue par l'IDE ; `NOTES.md` est requis pour
+  qu'un dossier vide soit reconnu comme ébauche (pour une pièce ou un lot, il documente le
+  projet sans être exigé par `generer`).
+- `<nom>` (et chaque segment de `<lot>/<piece>`) : minuscules, chiffres et `_`, en commençant
+  par une lettre, 64 caractères au plus. Profondeur maximale : 2 niveaux.
 - Les cotes se nomment en constantes en tête de fichier, jamais en dur dans la géométrie.
   Seules les constantes avant le premier `def` (ou `class`, ou décorateur) sont éditables dans
   l'IDE : `NOM = nombre` sur une ligne, NOM en majuscules ; une expression y reste en lecture
@@ -21,7 +30,8 @@
   porte que les filets : l'unir à un cylindre de rayon `min_radius` pour faire la tige. Prévoir
   0,1 à 0,2 mm de jeu au rayon entre pièces imprimées, et pas de filetage imprimé sous M5 en
   buse 0,4 (sous M4 en buse 0,2).
-- `pieces/<nom>/NOTES.md` accompagne chaque pièce : cotes mesurées et leur origine, ce avec
+- `pieces/<nom>/NOTES.md` accompagne chaque projet (pièce seule, lot ou ébauche ; une
+  sous-pièce peut aussi avoir son propre `NOTES.md`) : cotes mesurées et leur origine, ce avec
   quoi la pièce s'assemble, hypothèses, supports (aucun, ou où les activer ou peindre dans
   Bambu Studio) et le tableau « Tirages » (résultat de chaque impression).
 

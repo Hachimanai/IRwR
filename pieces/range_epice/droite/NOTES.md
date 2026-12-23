@@ -2,11 +2,11 @@
 
 Les **2 colonnes de droite** du range-épices 4 × 5 : modules `Middle_4x1` + `Right_4x1` du kit
 « Yet another Spice Rack V2 » (Johann Arndt) fusionnés. Il se glisse par son flanc gauche
-(queue d'aronde du kit) dans `range_epice_gauche`, en glissant vers l'avant et le haut à 15°
+(queue d'aronde du kit) dans `range_epice/gauche`, en glissant vers l'avant et le haut à 15°
 depuis l'arrière et le dessous du bloc gauche. Boîte ouverte sur l'avant comme le bloc gauche
 (fond, dos, côté droit, dessus, un pilier à l'avant côté joint, plaque avant sous la
 rangée du bas). Pourquoi deux blocs, boîte, source des cotes et
-licence : voir `pieces/range_epice_gauche/NOTES.md`.
+licence : voir `pieces/range_epice/gauche/NOTES.md`.
 
 ## Cotes
 
@@ -57,9 +57,9 @@ union avec des copies décalées de quelques µm a été essayé et écarté (pi
 
 Posé sur le dos de la boîte, avant ouvert vers le haut, 97 mm de haut, **aucun support**, un
 bloc par plateau. Surplomb de 26 cm² (design d'origine, et le pilier en pont d'≈ 55 mm) et
-parois minces (2,2 % sous 0,8 mm, sur les rails) : voir `range_epice_gauche`.
+parois minces (2,2 % sous 0,8 mm, sur les rails) : voir `range_epice/gauche`.
 
-Réglages Bambu Studio : les mêmes que `range_epice_gauche` (même projet).
+Réglages Bambu Studio : les mêmes que `range_epice/gauche` (même projet).
 
 ## Tirages
 

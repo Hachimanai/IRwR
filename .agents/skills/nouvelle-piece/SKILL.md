@@ -56,6 +56,10 @@ Classer chaque information manquante :
   fixation, épaisseur d'une planche, taille d'une vis) ;
 - la filière, si l'utilisateur ne l'a pas nommée (règle de `AGENTS.md`), avec une
   recommandation ;
+- le découpage **pièce seule** (`pieces/<nom>/piece.py` ou `scene.py`) vs **lot** de plusieurs
+  solides (`pieces/<nom>/<sous>/piece.py` ou `scene.py`), si le besoin implique plusieurs pièces
+  distinctes (assemblage, multi-couleurs, sous-éléments) ; un dossier racine ne mélange jamais
+  source à la racine et sous-dossiers pièces ;
 - le matériau quand la pièce a un ajustement ou une contrainte (chaleur, extérieur, charge) ;
 - le sens de l'effort quand la pièce porte quelque chose : il fixe l'orientation d'impression ;
 - une contradiction dans les entrées.
@@ -93,10 +97,17 @@ Rien ne manque de bloquant : ne rien demander, annoncer les hypothèses et const
 
 ## 4. Construire, et s'arrêter quand il le faut
 
-Écrire `pieces/<nom>/` selon `docs/contrat-piece.md` : cotes en constantes nommées en tête de fichier, et
-`NOTES.md` avec les cotes reçues (d'où elles viennent : mesure, croquis, photo), les
-hypothèses, ce avec quoi la pièce s'assemble, et les supports à activer ou peindre dans
-Bambu Studio (ou « aucun »).
+Écrire dans `pieces/<nom>/` selon `docs/contrat-piece.md` (un projet démarré depuis `+ Nouvelle pièce`
+dans l'IDE commence en ébauche avec `pieces/<nom>/NOTES.md` seul) :
+
+- **pièce seule** : `pieces/<nom>/piece.py` (ou `scene.py`) et `pieces/<nom>/NOTES.md` ;
+- **lot** : un sous-dossier par solide (`pieces/<nom>/<sous>/piece.py` ou `scene.py`), avec les
+  ressources partagées (`NOTES.md`, `photos/`, `polices/`, module commun) à la racine `pieces/<nom>/`
+  et aucun `piece.py` / `scene.py` à la racine du lot.
+
+Poser les cotes en constantes nommées en tête de fichier, et renseigner `NOTES.md` avec les cotes
+reçues (d'où elles viennent : mesure, croquis, photo), les hypothèses, ce avec quoi la pièce
+s'assemble, et les supports à activer ou peindre dans Bambu Studio (ou « aucun »).
 
 En cours de route, une question nouvelle peut surgir : deux cotes incompatibles (un trou M4 à
 2 mm du bord d'une patte de 6 mm), une face que les images ne montrent pas et qui porte une
@@ -107,7 +118,8 @@ tranche seul et rejoint la liste des hypothèses.
 
 ## 5. Vérifier contre les images
 
-`uv run generer <nom>`, puis lire les PNG comme le dit `docs/generer.md`, et la ligne
+`uv run generer <nom>` (génère la pièce seule ou toutes les pièces du lot ; `<nom>/<sous>` pour
+une seule sous-pièce), puis lire les PNG comme le dit `docs/generer.md`, et la ligne
 `imprimabilité` : un surplomb ou une paroi mince doit se retrouver dans `NOTES.md` (support,
 pont, détail voulu). Quand l'utilisateur a
 fourni des images, comparer la vue qui leur correspond (photo de face ↔ `face`, croquis vu de

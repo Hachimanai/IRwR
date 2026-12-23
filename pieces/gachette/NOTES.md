@@ -12,7 +12,7 @@ Mesuré par `generer` : 51,9 × 46,5 × 9,15 mm, 5,74 cm³.
   et autour du pivot).
 - **2 vis M3 métal** de réglage : vissées depuis la face avant (côté lame), elles débouchent
   dans la fente et appuient sur la gâchette. Taraudage direct Ø 2,5 mm dans le PETG.
-- **`gachette_rondelle`** : remplace le bossage côté plateau, à enfiler sur l'axe sous la
+- **`gachette/rondelle`** : remplace le bossage côté plateau, à enfiler sur l'axe sous la
   détente (choix du 2026-10-17 : la détente pose ainsi à plat ; sur la tranche, les couches
   croiseraient l'effort du levier). Une rondelle métal M4 DIN 125 (Ø 9 × 0,8) peut la
   remplacer si 0,35 mm de jeu latéral en plus est acceptable.

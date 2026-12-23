@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-NOM = re.compile(r"[a-z][a-z0-9_]*")
+NOM = re.compile(r"[a-z][a-z0-9_]{0,63}")
 ID_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 TAILLE_MAXIMALE = 64 * 1024
 
@@ -71,7 +71,7 @@ def main() -> int:
         "injectSteps": [
             {
                 "systemMessage": {
-                    "systemMessage": f"Ce terminal travaille la pièce {piece}, dans pieces/{piece}/."
+                    "systemMessage": f"Ce terminal travaille pieces/{piece}/ (ébauche, pièce ou lot)."
                 }
             }
         ]

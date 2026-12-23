@@ -2,7 +2,7 @@
 
 Le design du kit « Yet another Spice Rack V2 » tel quel (voir `pieces/range_epice/kit.py`) :
 module gauche + 2 milieux fusionnés. Le flanc droit garde la queue d'aronde du kit et reçoit
-`range_epice_droite`. Une boîte ouverte sur l'avant l'entoure : fond, dos, côté gauche et un
+`range_epice/droite`. Une boîte ouverte sur l'avant l'entoure : fond, dos, côté gauche et un
 dessus relevé au-dessus de la rangée du haut.
 """
 
@@ -29,7 +29,7 @@ def construire():
     milieu_1 = ENTRAXE_GAUCHE_MILIEU - FUSION
     milieu_2 = milieu_1 + ENTRAXE_MILIEU_MILIEU - FUSION
     x = (-FLANC_GAUCHE["Left"], milieu_2 + FLANC_DROIT["Middle"])
-    voisin = milieu_2 + ENTRAXE_MILIEU_MILIEU  # module milieu de range_epice_droite, emboîté
+    voisin = milieu_2 + ENTRAXE_MILIEU_MILIEU  # module milieu de range_epice/droite, emboîté
     return bloc(
         "range_epice_gauche",
         [(f"Left_{RANGEES}x1", 0.0), (f"Middle_{RANGEES}x1", milieu_1), (f"Middle_{RANGEES}x1", milieu_2)],

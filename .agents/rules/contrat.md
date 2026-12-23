@@ -1,23 +1,26 @@
 ---
 trigger: glob
-description: "Contrat partagé entre generer (Python) et l'IDE (Rust) : noms de pièce, états, cotes littérales, verrou, log et schéma out/<nom>.json."
+description: "Contrat partagé entre generer (Python) et l'IDE (Rust) : noms et identifiants de pièce/lot, états, cotes littérales, verrou, log et schéma out/<id>.json."
 globs: "atelier/generer.py, atelier/blender_scene.py, atelier/controles.py, atelier/dependances.py, tests/test_generer.py, tests/test_contrat.py, tests/test_cotes.py, tests/fixtures/contrat/**, tests/ecran/**, docs/generer.md, ide/src/**/*.rs"
 ---
 
 # Contrat entre `generer` et l'IDE
 
 `generer` (Python) et l'appli de `ide/` (Rust) partagent des règles recopiées dans les deux
-langages : la règle de nom de pièce (`NOM`, `FICHIERS` dans `atelier/generer.py`), les dossiers
-des dépendances (`DOSSIERS_DEPENDANCES`), les noms
+langages : la règle de nom de segment et d'identifiant canonique (`<nom>` ou `<lot>/<piece>`,
+≤ 64 car. par segment, `NOM`, `FICHIERS` dans `atelier/generer.py`), la détection des lots,
+ébauches et dossiers hybrides, les dossiers des dépendances (`DOSSIERS_DEPENDANCES`), les noms
 d'état (`ECHEC`, `AVERTISSEMENT` dans `atelier/controles.py` ; `EN_COURS`, `OK`, `INTERROMPU`,
 `ERREUR_USAGE` dans `atelier/generer.py`), la grammaire d'une cote
-littérale, et la forme de `out/<nom>.json`. Une dérive ne casse aucun test d'un seul côté :
+littérale, et la forme de `out/<id>.json`. Une dérive ne casse aucun test d'un seul côté :
 l'appli lit de travers, en silence.
 
-Côté Python, `generer` écrit `out/<nom>.lock`, `out/<nom>.json` (version 1) et `out/<nom>.log`,
+Côté Python, `generer` écrit en miroir dans `out/` : `out/<id>.lock`, `out/<id>.json` (version 1)
+et `out/<id>.log` (`<id>` = `<nom>` ou `<lot>/<piece>`),
 décrits dans `docs/generer.md` ; `tests/fixtures/contrat/` porte les exemples d'état, les noms
-de pièce et les cotes (`cotes.json`, vérifié contre `ast` par `tests/test_cotes.py`). Le
-lecteur Rust est `ide/src/etat.rs` (règle de nom : `ide/src/inventaire.rs` ; cotes :
+de segment et identifiants (`noms.json` : `valides`/`invalides` et `ids_valides`/`ids_invalides`)
+et les cotes (`cotes.json`, vérifié contre `ast` par `tests/test_cotes.py`). Le
+lecteur Rust est `ide/src/etat.rs` (règle de nom et `IdPiece` : `ide/src/inventaire.rs` ; cotes :
 `ide/src/cotes.rs`) ; il lit les mêmes exemples, et `tests/fixtures/contrat/affichage/` garde les sorties de référence
 d'`affichage()` ; `preferences/`, `ecrire_cote/` et `atelier.json` gardent celles des commandes
 `preferences`, `ecrire_cote` et `atelier`, `terminal/` l'état du terminal de chaque cas et
@@ -25,9 +28,9 @@ d'`affichage()` ; `preferences/`, `ecrire_cote/` et `atelier.json` gardent celle
 
 ## Règles
 
-- `out/<nom>.json` n'a qu'un écrivain : `generer`. Il l'écrit au début (« en cours ») puis à
-  la fin, par renommage, et en dernier, avant de relâcher le verrou `out/<nom>.lock`. L'appli
-  le lit et ne l'écrit jamais.
+- `out/<id>.json` (`<nom>` ou `<lot>/<piece>`) n'a qu'un écrivain : `generer`. Il l'écrit au
+  début (« en cours ») puis à la fin, par renommage, et en dernier, avant de relâcher le verrou
+  `out/<id>.lock`. L'appli le lit et ne l'écrit jamais.
 - Le schéma de `out/<nom>.json` porte un numéro de version. Changer sa forme, c'est changer ce
   numéro, et l'appli refuse une version qu'elle ne connaît pas au lieu de la deviner.
 - Un changement du contrat se fait **en un seul commit** : `atelier/generer.py`, le code Rust
@@ -40,7 +43,7 @@ d'`affichage()` ; `preferences/`, `ecrire_cote/` et `atelier.json` gardent celle
   trois ÉCHEC (`echec.json`, `echec_exception.json`, `echec_source_disparue.json`). `pytest`
   vérifie qu'un vrai run de `generer` produit la même forme.
 
-## `out/<nom>.json`, version 1
+## `out/<id>.json`, version 1
 
 Quatorze champs, tous présents dans chaque état, dans cet ordre : `version`, `etat`, `code`,
 `debut`, `fin`, `groupe`, `empreintes`, `log`, `message`, `ecarts`, `dimensions`, `volume`,
@@ -52,14 +55,14 @@ peuvent valoir `null` : `docs/generer.md`. Valeurs de `etat` : `en cours`, `OK`,
 Le lecteur Rust refuse, au lieu de deviner, et l'écran montre « ? état illisible » avec la
 raison :
 - une autre `version` que `1`, un champ manquant ou inconnu ;
-- un chemin hors du contrat : `log` autre que `<nom>.log`, un fichier hors de `<nom>/`, une
+- un chemin hors du contrat : `log` autre que `<id>.log`, un fichier hors de `<id>/`, une
   empreinte hors de `pieces/` ou `commun/`, ou avec `..`.
 
 ## Verrou et `.log`
 
-- `out/<nom>.lock` : `generer` l'ouvre en écriture et le prend (`flock`), ne le supprime
-  jamais. Sa fermeture, même par un `kill -9`, donne l'événement de fichier qui fait relire
-  l'appli.
+- `out/<id>.lock` : `generer` l'ouvre en écriture (après avoir créé `out/<lot>/` si besoin) et
+  le prend (`flock`), ne le supprime jamais. Sa fermeture, même par un `kill -9`, donne
+  l'événement de fichier qui fait relire l'appli.
 - L'appli le sonde sans le créer : ouvert en lecture seule et sans attente, pris en partagé
   (`try_lock_shared`) puis relâché. Absent ou illisible, il compte comme libre.
 - « en cours » sur disque avec un verrou libre se lit « interrompu » : le run a été tué avant

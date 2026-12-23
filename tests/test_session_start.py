@@ -41,7 +41,7 @@ def test_dans_l_ide_le_hook_injecte_la_piece_et_enregistre_la_session(tmp_path: 
         "injectSteps": [
             {
                 "systemMessage": {
-                    "systemMessage": "Ce terminal travaille la pièce gachette, dans pieces/gachette/."
+                    "systemMessage": "Ce terminal travaille pieces/gachette/ (ébauche, pièce ou lot)."
                 }
             }
         ]
@@ -70,3 +70,29 @@ def test_un_identifiant_invalide_n_est_pas_enregistre_et_un_fichier_corrompu_se_
         {"IRWR_PIECE": "gachette", "IRWR_SESSIONS": str(sessions)},
     )
     assert json.loads(sessions.read_text(encoding="utf-8")) == {"gachette": "ok-id-42"}
+
+
+def test_un_nom_de_piece_trop_long_est_rejete(tmp_path: Path) -> None:
+    sessions = tmp_path / "sessions.json"
+    nom_max = "a" * 64
+    sortie = _lancer(
+        json.dumps({"conversationId": "id-64"}),
+        {"IRWR_PIECE": nom_max, "IRWR_SESSIONS": str(sessions)},
+    )
+    assert sortie == {
+        "injectSteps": [
+            {
+                "systemMessage": {
+                    "systemMessage": f"Ce terminal travaille pieces/{nom_max}/ (ébauche, pièce ou lot)."
+                }
+            }
+        ]
+    }
+    assert json.loads(sessions.read_text(encoding="utf-8")) == {nom_max: "id-64"}
+
+    sortie_trop_long = _lancer(
+        json.dumps({"conversationId": "id-65"}),
+        {"IRWR_PIECE": "a" * 65, "IRWR_SESSIONS": str(sessions)},
+    )
+    assert sortie_trop_long == {}
+    assert json.loads(sessions.read_text(encoding="utf-8")) == {nom_max: "id-64"}

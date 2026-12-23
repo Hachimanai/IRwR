@@ -1,7 +1,7 @@
 # Range-épices 4 × 5 — bloc gauche
 
 Range-épices de 4 rangées × 5 colonnes (20 pots de Ø 45 mm), en deux blocs qui s'emboîtent :
-ce bloc porte les **3 colonnes de gauche**, `range_epice_droite` les 2 de droite. Le design est
+ce bloc porte les **3 colonnes de gauche**, `range_epice/droite` les 2 de droite. Le design est
 celui du kit « Yet another Spice Rack V2 (Modular & Stackable) » de Johann Arndt (MakerWorld),
 pris tel quel : modules `Left_4x1` + 2 × `Middle_4x1` fusionnés (`pieces/range_epice/kit.py`).
 Une boîte l'entoure, ouverte seulement sur l'avant (demande du 2026-10-21) : fond, dos, côté
@@ -78,7 +78,7 @@ module seul).
 Réglages du projet du créateur (relus le 2026-10-21) : couche 0,2 mm, 2 parois, remplissage
 15 %, bordure auto. Il insiste sur une imprimante bien calibrée pour la glissière.
 
-Projet Bambu Studio retenu (`pieces/range_epice_droite.3mf`, non versionné, les deux blocs,
+Projet Bambu Studio retenu (`pieces/range_epice/range_epice_droite.3mf`, non versionné, les deux blocs,
 un par plateau ; relu le 2026-10-21) :
 
 - profil 0.20mm Standard @BBL X2D, buse 0,4, plaque Textured PEI, Bambu PLA Basic, extrudeur 1 ;

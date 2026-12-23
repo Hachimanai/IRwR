@@ -4,7 +4,7 @@ Reproduction d'une pièce moulée fissurée au pied de sa chape. Le profil (vu d
 relevé sur une photo à plat avec un mètre ruban dans le plan, puis recalé sur la longueur et
 la hauteur hors tout mesurées au pied à coulisse ; il s'extrude sur l'épaisseur du corps.
 S'y ajoutent : le bossage du pivot (côté dessus seulement, celui du dessous est la pièce
-`gachette_rondelle`), la fente de la chape dans le plan médian, les deux taraudages M3 qui
+`gachette/rondelle`), la fente de la chape dans le plan médian, les deux taraudages M3 qui
 débouchent au fond de la fente, et le téton de l'encoche.
 
 Repère : X de l'arrière du crochet vers le bout de la lame, Y du bas de la lame vers le
