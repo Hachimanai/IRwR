@@ -949,12 +949,18 @@ mod tests {
         racine
     }
 
-    /// Écrit un script exécutable.
+    /// Écrit un script exécutable par temporaire et renommage : évite ETXTBSY si déjà exécuté.
     fn script(chemin: &Path, corps: &str) {
         use std::os::unix::fs::PermissionsExt;
-        fs::create_dir_all(chemin.parent().unwrap()).unwrap();
-        fs::write(chemin, format!("#!/bin/sh\n{corps}\n")).unwrap();
-        fs::set_permissions(chemin, fs::Permissions::from_mode(0o755)).unwrap();
+        static COMPTEUR: AtomicU64 = AtomicU64::new(0);
+        let dossier = chemin.parent().unwrap();
+        fs::create_dir_all(dossier).unwrap();
+        let nom = chemin.file_name().unwrap().to_string_lossy();
+        let rang = COMPTEUR.fetch_add(1, Ordering::Relaxed);
+        let temporaire = dossier.join(format!(".{nom}.{}.{rang}.tmp", std::process::id()));
+        fs::write(&temporaire, format!("#!/bin/sh\n{corps}\n")).unwrap();
+        fs::set_permissions(&temporaire, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&temporaire, chemin).unwrap();
     }
 
     /// Faux shell : rend entre marques un `PATH` qui mène au faux `agy`, sinon renvoie ses
