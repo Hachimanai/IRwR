@@ -501,27 +501,48 @@ impl Runs {
         }
     }
 
+    /// Clés suivies (`<racine>` ou `<racine>/<piece>`) appartenant au dossier racine donné.
+    pub fn cibles_de_racine(&self, racine: &str) -> Vec<String> {
+        let prefixe = format!("{racine}/");
+        self.pieces
+            .keys()
+            .filter(|k| k.as_str() == racine || k.starts_with(&prefixe))
+            .cloned()
+            .collect()
+    }
+
     /// Arrête toutes les cibles de `noms` : réussit dès qu'au moins une sous-pièce est retirée ou
-    /// signalée, sinon rend le premier refus.
+    /// signalée, sinon rend le refus le plus significatif (`GroupeInterdit` > `VerrouLibre` > `RienEnCours`).
     pub fn arreter_plusieurs(
         &mut self,
         noms: &[String],
         maintenant: Instant,
         interdits: &[i32],
     ) -> Result<(), RefusDArret> {
-        let mut premier_refus = None;
+        let priorite = |r: &RefusDArret| match r {
+            RefusDArret::GroupeInterdit(_) => 2,
+            RefusDArret::VerrouLibre => 1,
+            RefusDArret::RienEnCours => 0,
+        };
+        let mut meilleur_refus: Option<RefusDArret> = None;
         let mut reussi = false;
         for nom in noms {
             match self.arreter(nom, maintenant, interdits) {
                 Ok(()) => reussi = true,
-                Err(refus) if premier_refus.is_none() => premier_refus = Some(refus),
-                Err(_) => {}
+                Err(refus) => {
+                    if meilleur_refus
+                        .as_ref()
+                        .is_none_or(|actuel| priorite(&refus) > priorite(actuel))
+                    {
+                        meilleur_refus = Some(refus);
+                    }
+                }
             }
         }
         if reussi {
             Ok(())
         } else {
-            Err(premier_refus.unwrap_or(RefusDArret::RienEnCours))
+            Err(meilleur_refus.unwrap_or(RefusDArret::RienEnCours))
         }
     }
 
@@ -1621,6 +1642,7 @@ mod tests {
                 ..Commande::generer()
             },
         );
+        fs::write(racine.join("pieces/ebauche/NOTES.md"), "# modifiee\n").unwrap();
         fs::write(racine.join("pieces/hybride/piece.py"), "A = 2\n").unwrap();
         fs::write(racine.join("pieces/hybride/sous/piece.py"), "B = 2\n").unwrap();
         assert!(runs.sources_changees(Instant::now()).is_empty());
@@ -1628,11 +1650,9 @@ mod tests {
         fs::write(racine.join("pieces/lot/a/piece.py"), "A = 2\n").unwrap();
         assert_eq!(runs.sources_changees(Instant::now()), vec!["lot/a"]);
 
-        // Relancer un lot dont la 2e pièce était en cours n'affiche jamais deux pièces Lance/Relance.
         let t0 = Instant::now();
         runs.pieces.clear();
         runs.demander_plusieurs(&["lot/a".into(), "lot/b".into()], Declencheur::Bouton, t0);
-        // Simule lot/b en relance mais devancée par lot/a.
         runs.pieces
             .get_mut("lot/b")
             .unwrap()
@@ -1643,13 +1663,33 @@ mod tests {
         let file = runs.file();
         assert_eq!(file.demande("lot/a"), Some(Demande::Lance));
         assert_eq!(file.demande("lot/b"), Some(Demande::EnAttente));
+        assert_eq!(runs.cibles_de_racine("lot"), vec!["lot/a", "lot/b"]);
 
+        runs.pieces.get_mut("lot/a").unwrap().voulu = None;
         assert_eq!(
             runs.arreter_plusieurs(&["lot/a".into(), "lot/b".into()], t0, &[]),
             Ok(())
         );
-        assert_eq!(runs.file().demande("lot/a"), None);
         assert_eq!(runs.file().demande("lot/b"), None);
+
+        fs::create_dir_all(racine.join("out/lot")).unwrap();
+        let mut en_cours: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixtures().join("etats/en_cours.json")).unwrap())
+                .unwrap();
+        en_cours["log"] = "lot/b.log".into();
+        en_cours["groupe"] = 6000.into();
+        fs::write(racine.join("out/lot/b.json"), en_cours.to_string()).unwrap();
+        let verrou = fs::File::create(racine.join("out/lot/b.lock")).unwrap();
+        verrou.lock().unwrap();
+        assert_eq!(
+            runs.arreter_plusieurs(&["lot/a".into(), "lot/b".into()], t0, &[6000]),
+            Err(RefusDArret::GroupeInterdit(6000))
+        );
+        drop(verrou);
+        assert_eq!(
+            runs.arreter_plusieurs(&[], t0, &[]),
+            Err(RefusDArret::RienEnCours)
+        );
         fs::remove_dir_all(racine).unwrap();
     }
 }

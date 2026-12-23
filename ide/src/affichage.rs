@@ -259,7 +259,9 @@ pub fn lot(sous_pieces: &[Affichage]) -> Affichage {
         .unwrap_or(EtatAffiche::Jamais);
     let mut a = Affichage::depuis(&EtatLu::Absent, etat);
     a.generer = !sous_pieces.is_empty();
-    a.arreter = sous_pieces.iter().any(|s| s.arreter);
+    a.arreter = sous_pieces
+        .iter()
+        .any(|s| s.arreter || s.etat == EtatAffiche::EnAttente);
     a.externe = sous_pieces.iter().any(|s| s.externe);
     a.chrono = sous_pieces
         .iter()
@@ -325,7 +327,11 @@ fn resume_lot(sous_pieces: &[Affichage]) -> Option<String> {
         .count();
     let cours = sous_pieces
         .iter()
-        .filter(|s| matches!(s.etat, EtatAffiche::EnCours | EtatAffiche::EnAttente))
+        .filter(|s| s.etat == EtatAffiche::EnCours)
+        .count();
+    let attente = sous_pieces
+        .iter()
+        .filter(|s| s.etat == EtatAffiche::EnAttente)
         .count();
     let interrompu = sous_pieces
         .iter()
@@ -341,6 +347,9 @@ fn resume_lot(sous_pieces: &[Affichage]) -> Option<String> {
     let mut morceaux = Vec::new();
     if cours > 0 {
         morceaux.push(format!("{cours} en cours"));
+    }
+    if attente > 0 {
+        morceaux.push(format!("{attente} en attente"));
     }
     if echec > 0 {
         morceaux.push(format!(
@@ -1088,10 +1097,29 @@ mod tests {
         assert_eq!(l_echec.etat, EtatAffiche::Echec);
         assert_eq!(l_echec.vue_3d, Marque::DernierReussi);
 
-        let l_cours = lot(&[ok, cours]);
+        let l_cours = lot(&[ok.clone(), cours]);
         assert_eq!(l_cours.etat, EtatAffiche::EnCours);
         assert!(l_cours.relancer && l_cours.arreter);
         assert!(l_cours.chrono.is_some() && l_cours.age.is_none());
+
+        let attente = affichage(&lu("ok.json", &[]), Verrou::Libre, Some(Demande::EnAttente));
+        let l_attente = lot(&[attente.clone(), attente]);
+        assert_eq!(l_attente.etat, EtatAffiche::EnAttente);
+        assert!(l_attente.arreter && l_attente.relancer);
+        assert_eq!(l_attente.detail.as_deref(), Some("2 en attente"));
+
+        let jamais = affichage(&EtatLu::Absent, Verrou::Libre, None);
+        let l_jamais = lot(&[jamais.clone(), jamais]);
+        assert_eq!(l_jamais.etat, EtatAffiche::Jamais);
+        assert_eq!(l_jamais.vue_3d, Marque::Vide);
+        assert_eq!(l_jamais.detail.as_deref(), Some("0/2 générées"));
+        assert_eq!(lot(&[ok.clone(), ok]).detail.as_deref(), Some("2 OK"));
+        assert_eq!(lot(&[]).etat, EtatAffiche::Jamais);
+        assert_eq!(
+            raison_bambu(true, GenreEntree::Piece, 0, 1).as_deref(),
+            Some("pas d'export")
+        );
+        assert_eq!(raison_bambu(true, GenreEntree::Piece, 1, 1), None);
 
         assert_eq!(
             raison_bambu(false, GenreEntree::Lot, 5, 5).as_deref(),

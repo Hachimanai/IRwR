@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, OpenOptions, TryLockError};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -204,13 +204,39 @@ fn composant_simple(composant: &str) -> bool {
     !composant.is_empty() && composant != "." && composant != ".." && !composant.contains('/')
 }
 
-/// Lit `<sortie>/<nom>.json` et compare ses empreintes aux fichiers de `racine`.
+/// Taille maximale d'un fichier d'état JSON, en octets (évite une lecture non bornée).
+const TAILLE_MAX_ETAT: u64 = 1024 * 1024;
+
+/// Lit `<sortie>/<nom>.json` sans bloquer sur un tube nommé ni suivre une taille excessive, et
+/// compare ses empreintes aux fichiers de `racine`.
 pub fn lire(racine: &Path, sortie: &Path, nom: &str) -> EtatLu {
-    let texte = match fs::read(sortie.join(format!("{nom}.json"))) {
-        Ok(texte) => texte,
+    let chemin = sortie.join(format!("{nom}.json"));
+    let ouvert = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&chemin)
+    {
+        Ok(fichier) => fichier,
         Err(e) if e.kind() == ErrorKind::NotFound => return EtatLu::Absent,
         Err(e) => return EtatLu::Illisible(Refus::Lecture(e.to_string())),
     };
+    let meta = match ouvert.metadata() {
+        Ok(meta) => meta,
+        Err(e) => return EtatLu::Illisible(Refus::Lecture(e.to_string())),
+    };
+    if !meta.is_file() {
+        return EtatLu::Illisible(Refus::Lecture("pas un fichier régulier".to_owned()));
+    }
+    if meta.len() > TAILLE_MAX_ETAT {
+        return EtatLu::Illisible(Refus::Lecture("fichier trop gros".to_owned()));
+    }
+    let mut texte = Vec::new();
+    if let Err(e) = ouvert.take(TAILLE_MAX_ETAT + 1).read_to_end(&mut texte) {
+        return EtatLu::Illisible(Refus::Lecture(e.to_string()));
+    }
+    if texte.len() as u64 > TAILLE_MAX_ETAT {
+        return EtatLu::Illisible(Refus::Lecture("fichier trop gros".to_owned()));
+    }
     match analyser(&texte, nom) {
         Ok(etat) => {
             let perimes = perimes(&etat, racine);
@@ -612,13 +638,30 @@ mod tests {
         valeur["log"] = "cadeau/boulon.log".into();
         valeur["fichiers"] =
             serde_json::json!(["cadeau/boulon/boulon.step", "cadeau/boulon/face.png"]);
-        valeur["empreintes"] = serde_json::json!({ "pieces/cadeau/boulon/piece.py": "ab" });
+        valeur["empreintes"] =
+            serde_json::json!({ "pieces/cadeau/boulon/piece.py": empreinte(b"A = 1\n") });
         let ok = analyser(valeur.to_string().as_bytes(), "cadeau/boulon").unwrap();
         assert_eq!(ok.log, "cadeau/boulon.log");
         assert_eq!(
             ok.fichier(".step").map(String::as_str),
             Some("cadeau/boulon/boulon.step")
         );
+
+        let racine = dossier_jetable("etat-lot");
+        let sortie = racine.join("out");
+        fs::create_dir_all(racine.join("pieces/cadeau/boulon")).unwrap();
+        fs::create_dir_all(sortie.join("cadeau")).unwrap();
+        fs::write(racine.join("pieces/cadeau/boulon/piece.py"), "A = 1\n").unwrap();
+        fs::write(sortie.join("cadeau/boulon.json"), valeur.to_string()).unwrap();
+        let (lu, verrou) = lire_avec_verrou(&racine, &sortie, "cadeau/boulon");
+        assert_eq!(verrou, Verrou::Libre);
+        assert!(matches!(lu, EtatLu::Lu { ref perimes, .. } if perimes.is_empty()));
+        fs::write(racine.join("pieces/cadeau/boulon/piece.py"), "A = 2\n").unwrap();
+        assert!(matches!(
+            lire(&racine, &sortie, "cadeau/boulon"),
+            EtatLu::Lu { ref perimes, .. } if perimes == &["pieces/cadeau/boulon/piece.py"]
+        ));
+        fs::remove_dir_all(racine).unwrap();
 
         let mut mauvais = valeur.clone();
         mauvais["fichiers"] = serde_json::json!(["cadeau/boulon/../autre/a.step"]);

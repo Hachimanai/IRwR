@@ -103,6 +103,10 @@ pub fn valider(sortie: &Path, nom: &str, relatif: &str) -> Result<PathBuf, Refus
         .and_then(|reste| reste.strip_prefix('/'))
         .filter(|f| !f.is_empty() && !f.contains('/') && !f.starts_with('.'))
         .ok_or_else(refus)?;
+    let meta_sortie = fs::symlink_metadata(sortie).map_err(|_| refus())?;
+    if meta_sortie.file_type().is_symlink() || !meta_sortie.file_type().is_dir() {
+        return Err(refus());
+    }
     let base = sortie.canonicalize().map_err(|_| refus())?;
     let dossier = id.dossier_dans(&base).map_err(|_| refus())?;
     let chemin = dossier.join(fichier);

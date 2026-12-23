@@ -383,6 +383,7 @@ pub fn inventaire(racine: &Path) -> Inventaire {
             });
         }
     }
+    resultat.ecartes.sort();
     resultat
 }
 

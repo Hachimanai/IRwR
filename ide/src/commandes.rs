@@ -526,7 +526,7 @@ pub fn creer_piece<R: Runtime>(
     terminaux: State<'_, Mutex<Terminaux>>,
     nom: String,
 ) -> Result<Atelier, ErreurDeCommande> {
-    if !nom_valide(&nom) {
+    if !nom_valide(&nom) && nom.len() <= inventaire::NOM_MAX {
         return Err(ErreurDeCommande::NomInvalide(nom));
     }
     let mut runs = verrouiller(&runs);
@@ -576,8 +576,22 @@ pub fn arreter(
     let terminaux = verrouiller(&terminaux);
     let cibles = match cibles_generables(runs.racine(), &nom) {
         Ok(cibles) => cibles,
-        Err(_) if vivant(&terminaux, &nom).is_ok() => vec![nom.clone()],
-        Err(erreur) => return Err(erreur),
+        Err(_) => match IdPiece::analyser(&nom) {
+            Some(id) if vivant(&terminaux, id.racine()).is_ok() => {
+                if id.est_sous_piece() {
+                    vec![nom.clone()]
+                } else {
+                    let actives = runs.cibles_de_racine(&nom);
+                    if actives.is_empty() {
+                        vec![nom.clone()]
+                    } else {
+                        actives
+                    }
+                }
+            }
+            Some(_) => return Err(ErreurDeCommande::PieceInconnue(nom)),
+            None => return Err(ErreurDeCommande::NomInvalide(nom)),
+        },
     };
     let interdits = terminaux.groupes();
     drop(terminaux);
@@ -787,7 +801,7 @@ pub async fn terminal_ouvrir<R: Runtime>(
         })
     };
     let taille = (colonnes, lignes);
-    if !nom_valide(&nom) {
+    if !nom_valide(&nom) && nom.len() <= inventaire::NOM_MAX {
         return Err(ErreurDeCommande::NomInvalide(nom));
     }
     if colonnes == 0 || lignes == 0 {
@@ -2784,6 +2798,17 @@ mod tests {
         for refusee in ["brouillon", "hybride"] {
             assert!(generer(app.state(), app.state(), refusee.into()).is_err());
             assert!(ouvrir_bambu(app.state(), refusee.into()).is_err());
+            assert!(
+                ecrire_cote(
+                    app.state(),
+                    refusee.into(),
+                    "PAS".into(),
+                    1,
+                    "ab".into(),
+                    "12".into()
+                )
+                .is_err()
+            );
         }
         assert!(
             ecrire_cote(
@@ -2796,18 +2821,32 @@ mod tests {
             )
             .is_err()
         );
+        let cotes_boulon = lot.pieces[0].cotes.clone().unwrap();
+        assert_eq!(
+            ecrire_cote(
+                app.state(),
+                "cadeau/boulon".into(),
+                "PAS".into(),
+                1,
+                cotes_boulon.empreinte,
+                "12".into()
+            )
+            .unwrap()
+            .ecriture,
+            Ecriture::Ecrite
+        );
+
         let (ouvert_eb, _) = ouvrir_terminal(app.handle(), "brouillon", (80, 24));
         assert_eq!(ouvert_eb, Ok(()));
         let (ouvert_hyb, _) = ouvrir_terminal(app.handle(), "hybride", (80, 24));
         assert_eq!(ouvert_hyb, Ok(()));
-        // Sous-pièce refusée par terminal_ouvrir (seule la clé racine est acceptée).
         assert!(
             ouvrir_terminal(app.handle(), "cadeau/boulon", (80, 24))
                 .0
                 .is_err()
         );
 
-        // Bambu Studio sur le lot ouvre les 2 .step validés.
+        // Bambu Studio sur le lot ouvre les 2 .step validés ; sur une sous-pièce ouvre 1 .step.
         ouvrir_bambu(app.state(), "cadeau".into()).unwrap();
         let note = racine.join("argv");
         let fin = Instant::now() + Duration::from_secs(10);
@@ -2824,8 +2863,53 @@ mod tests {
                 canon.join("out/cadeau/socle/socle.step").display()
             )
         );
+        fs::remove_file(&note).unwrap();
+        ouvrir_bambu(app.state(), "cadeau/boulon".into()).unwrap();
+        let fin = Instant::now() + Duration::from_secs(10);
+        while !note.exists() {
+            assert!(
+                Instant::now() < fin,
+                "faux Bambu Studio sous-pièce jamais lancé"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            format!(
+                "{}\n",
+                canon.join("out/cadeau/boulon/boulon.step").display()
+            )
+        );
 
-        // noter_preferences refuse une syntaxe invalide dans lots_deplies mais filtre un lot disparu.
+        // Symlink sur 1 des N exports du lot : refusé sans lancement partiel.
+        fs::remove_file(&note).unwrap();
+        fs::remove_file(racine.join("out/cadeau/socle/socle.step")).unwrap();
+        symlink(
+            racine.join("pieces/cadeau/socle/piece.py"),
+            racine.join("out/cadeau/socle/socle.step"),
+        )
+        .unwrap();
+        assert!(matches!(
+            ouvrir_bambu(app.state(), "cadeau".into()),
+            Err(ErreurDeCommande::Bambu(RefusBambu::HorsDeLaSortie(_)))
+        ));
+        assert!(!note.exists());
+
+        // Lot partiel (1/2 sans export) : exports vide, raison explicite, ouvrir_bambu refusé.
+        fs::remove_file(racine.join("out/cadeau/socle.json")).unwrap();
+        let partiel = rafraichir(app.handle());
+        let lot_partiel = partiel.pieces.iter().find(|p| p.nom == "cadeau").unwrap();
+        assert!(lot_partiel.exports.is_empty());
+        assert_eq!(
+            lot_partiel.raison_bambu.as_deref(),
+            Some("1/2 pièce sans export")
+        );
+        assert_eq!(
+            ouvrir_bambu(app.state(), "cadeau".into()),
+            Err(ErreurDeCommande::Bambu(RefusBambu::PasDExport))
+        );
+
+        // noter_preferences refuse une syntaxe invalide dans lots_deplies mais filtre sur disque.
         assert!(
             noter_preferences(
                 app.state(),
@@ -2848,10 +2932,36 @@ mod tests {
             },
         )
         .unwrap();
+        let sur_disque = preferences::lire(&racine.join("config/preferences.json"));
+        assert_eq!(sur_disque.lots_deplies, vec!["cadeau"]);
         let lues = preferences(app.state(), app.state());
         assert_eq!(lues.derniere_piece.as_deref(), Some("cadeau/socle"));
         assert_eq!(lues.lots_deplies, vec!["cadeau"]);
         assert_eq!(lues.mode_lot_3d, ide::preferences::ModeLot3d::Origine);
+
+        // arreter sur un lot disparu dont le terminal racine vit retire les sous-pièces de Runs.
+        let (ouvert_lot, _) = ouvrir_terminal(app.handle(), "cadeau", (80, 24));
+        assert_eq!(ouvert_lot, Ok(()));
+        {
+            let etat_runs = app.state::<Mutex<Runs>>();
+            let mut r = verrouiller(&etat_runs);
+            r.demander_plusieurs(
+                &["cadeau/boulon".into(), "cadeau/socle".into()],
+                Declencheur::Enregistrement,
+                Instant::now(),
+            );
+        }
+        fs::remove_dir_all(racine.join("pieces/cadeau")).unwrap();
+        assert_eq!(
+            arreter(app.state(), app.state(), app.state(), "cadeau".into()),
+            Ok(())
+        );
+        assert!(
+            verrouiller(&app.state::<Mutex<Runs>>())
+                .file()
+                .demande("cadeau/boulon")
+                .is_none()
+        );
 
         fermer(app.handle());
         fs::remove_dir_all(racine).unwrap();

@@ -299,4 +299,27 @@ mod tests {
         assert!(reception.recv_timeout(REGROUPEMENT * 5).is_err());
         fs::remove_dir_all(racine).unwrap();
     }
+
+    #[test]
+    fn la_surveillance_recursive_voit_out_lot_et_ignore_ses_exports() {
+        let racine = dossier_jetable("sortie-lot");
+        fs::create_dir_all(racine.join("out/cadeau/boulon")).unwrap();
+        let (_surveillance, reception) = Surveillance::demarrer(&racine).unwrap();
+        vider(&reception);
+
+        // Un export ou PNG sous out/<lot>/<piece>/ ne déclenche aucune cible.
+        fs::write(racine.join("out/cadeau/boulon/face.png"), "png").unwrap();
+        fs::write(racine.join("out/cadeau/boulon/boulon.stl"), "stl").unwrap();
+        assert!(reception.recv_timeout(REGROUPEMENT * 4).is_err());
+
+        // L'état JSON 2 niveaux remonte bien sous `cadeau/boulon`.
+        fs::write(racine.join("out/cadeau/boulon.json.tmp"), "{}").unwrap();
+        fs::rename(
+            racine.join("out/cadeau/boulon.json.tmp"),
+            racine.join("out/cadeau/boulon.json"),
+        )
+        .unwrap();
+        assert!(attendre(&reception, &Cible::Etat("cadeau/boulon".into())));
+        fs::remove_dir_all(racine).unwrap();
+    }
 }
