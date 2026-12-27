@@ -40,8 +40,8 @@
         <span id="raison-terminal-3d" class="raison-terminal-3d" hidden></span>
       </div>
       <div class="grand" hidden>
-        <p class="tete-grand"><button id="retour-3d" class="bouton" type="button" title="Échap">← 3D</button> <span class="legende-grand"></span></p>
-        <div class="cadre-grand" role="group" tabindex="0" aria-label="vue en grand"><img class="vue image-grand" alt=""></div>
+        <p class="tete-grand"><button id="retour-3d" class="bouton" type="button" title="Échap">← 3D</button> <span class="legende-grand"></span><span class="espace"></span><button id="zoom-grand" class="bouton" type="button" hidden>100 %</button></p>
+        <div class="cadre-grand" role="group" tabindex="0" aria-label="vue en grand"><img class="vue image-grand" alt=""><p id="erreur-grand" class="erreur-grand" hidden></p></div>
       </div>
       <div class="barre-3d">
         <p class="bandeau" hidden></p>
@@ -85,6 +85,10 @@
     <section id="pieces-lot" class="pieces-lot" aria-label="pièces du lot" hidden>
       <h2 id="titre-pieces-lot" class="intitule"></h2>
       <ul id="liste-pieces-lot" class="liste-pieces-lot"></ul>
+    </section>
+    <section id="schemas" class="schemas" aria-label="schémas" hidden>
+      <h2 id="titre-schemas" class="intitule">Schémas</h2>
+      <div id="grille-schemas" class="grille"></div>
     </section>
     <section id="message-colonne" class="message-colonne" aria-label="détail" hidden>
       <p id="texte-colonne" class="texte-colonne"></p>

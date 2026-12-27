@@ -11,7 +11,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
-from banc import CONFIGURATION, SORTIE, UI, Ecran
+from banc import CONFIGURATION, PIECES_DIR, SORTIE, UI, Ecran
 from playwright.sync_api import Browser, Error, Route, sync_playwright
 
 # Navigateurs essayés dans l'ordre, par un vrai lancement ; le premier qui démarre sert.
@@ -87,10 +87,17 @@ def ecran(navigateur: Browser, serveur: str) -> Iterator[Ecran]:
         if url.startswith(f"{serveur}/"):
             route.continue_()
         elif url.startswith(ASSET):
-            # Le protocole asset de la fenêtre réelle : un fichier de `vu.sortie`, sinon 404.
+            # Le protocole asset de la fenêtre réelle : `out/` ou `pieces/<racine>/schemas/`.
             chemin = urllib.parse.unquote(urllib.parse.urlsplit(url).path[1:])
-            relatif = chemin.removeprefix(f"{SORTIE}/")
-            corps = vu.lire(relatif) if relatif != chemin else None
+            if chemin.startswith(f"{SORTIE}/"):
+                relatif = chemin.removeprefix(f"{SORTIE}/")
+                corps = vu.lire(relatif)
+            elif chemin.startswith(f"{PIECES_DIR}/"):
+                relatif = chemin.removeprefix(f"{PIECES_DIR}/")
+                corps = vu.lire_schema(relatif)
+            else:
+                relatif = chemin
+                corps = None
             route.fulfill(
                 status=200 if corps is not None else 404,
                 body=corps or b"",

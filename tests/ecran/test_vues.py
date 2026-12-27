@@ -13,11 +13,13 @@ from banc import (
     AFFICHAGES,
     SORTIE,
     Ecran,
+    ebauche,
     emettre,
     ouvrir,
     pave,
     piece,
     png,
+    schema,
 )
 from PIL import Image
 from playwright.sync_api import Page, Route, expect
@@ -1007,3 +1009,111 @@ def test_barre_3d_sans_collision_a_1100_par_480_y_compris_en_grand(ecran: Ecran)
     b_bandeau_grand = page.locator("#zone-3d .bandeau").bounding_box()
     assert b_retour and b_bandeau_grand
     assert not _chevauche(b_retour, b_bandeau_grand), (b_retour, b_bandeau_grand)
+
+
+def test_ebauche_avec_schema_affiche_automatiquement_et_bascule_zoom(ecran: Ecran) -> None:
+    ecran.schemas["boite/schemas/schema_cotes.png"] = png(1600, 1000)
+    ecran.schemas["boite/schemas/schema_coupe.png"] = png(800, 600)
+    ouvrir(
+        ecran,
+        ebauche(
+            "boite",
+            schemas=[
+                schema("boite", "schema_cotes.png", "v1"),
+                schema("boite", "schema_coupe.png", "v1"),
+            ],
+        ),
+    )
+    page = ecran.page
+    cadre = page.locator(".cadre-grand")
+    image = page.locator(".image-grand")
+    expect(page.locator(".grand")).to_be_visible()
+    expect(page.locator("#retour-3d")).to_be_hidden()
+    expect(page.locator(".message-3d")).to_be_hidden()
+    expect(page.locator(".legende-grand")).to_have_text("schema_cotes")
+    expect(cadre).to_have_class(re.compile(r"\bajuste\b"))
+    zoom = page.locator("#zoom-grand")
+    expect(zoom).to_be_visible()
+    expect(zoom).to_have_text("100 %")
+    expect(image).to_be_visible()
+    boite_ajustee = image.bounding_box()
+    assert boite_ajustee and boite_ajustee["width"] < 1600
+
+    # Bascule 100 % -> taille native, puis retour à Ajuster.
+    zoom.click()
+    expect(cadre).not_to_have_class(re.compile(r"\bajuste\b"))
+    expect(zoom).to_have_text("Ajuster")
+    boite_reelle = image.bounding_box()
+    assert boite_reelle and round(boite_reelle["width"]) == 1600
+    zoom.click()
+    expect(cadre).to_have_class(re.compile(r"\bajuste\b"))
+    expect(zoom).to_have_text("100 %")
+
+    # Section Schémas à droite : clic sur le second schéma change l'affichage.
+    expect(page.locator("#titre-schemas")).to_have_text("Schémas (2)")
+    page.locator('#grille-schemas .vignette[data-schema="schema_coupe.png"] .ouvrir').click()
+    expect(page.locator(".legende-grand")).to_have_text("schema_coupe")
+    # Échap sur ébauche ne ferme pas le schéma (pas de 3D derrière).
+    page.keyboard.press("Escape")
+    expect(page.locator(".grand")).to_be_visible()
+
+
+def test_piece_et_lot_ouvrent_un_schema_puis_reviennent_a_la_3d_et_rechargent_au_jeton(
+    ecran: Ecran,
+) -> None:
+    s1 = schema("ok", "plan.png", "v1")
+    ouvrir(ecran, piece("ok", "ok", schemas=[s1]), ebauche("sans_schema"))
+    page = ecran.page
+    expect(page.locator("#schemas")).to_be_visible()
+    expect(page.locator("#titre-schemas")).to_have_text("Schémas")
+    expect(page.locator(".grand")).to_be_hidden()
+
+    bouton = page.locator('#grille-schemas .vignette[data-schema="plan.png"] .ouvrir')
+    bouton.click()
+    expect(page.locator(".grand")).to_be_visible()
+    expect(page.locator("#retour-3d")).to_be_visible()
+    expect(page.locator("#retour-3d")).to_be_focused()
+    expect(page.locator("#zone-3d .bandeau")).to_be_hidden()
+    src_v1 = page.locator(".image-grand").get_attribute("src")
+    assert src_v1 and "jeton=v1" in src_v1
+
+    # Mise à jour du jeton par le cœur : l'image se recharge.
+    emettre(
+        ecran,
+        piece("ok", "ok", schemas=[schema("ok", "plan.png", "v2")]),
+        ebauche("sans_schema"),
+    )
+    src_v2 = page.locator(".image-grand").get_attribute("src")
+    assert src_v2 and "jeton=v2" in src_v2
+
+    # Échap revient à la 3D et rend le focus à la vignette du schéma.
+    page.keyboard.press("Escape")
+    expect(page.locator(".grand")).to_be_hidden()
+    expect(bouton).to_be_focused()
+
+    # Suppression du schéma pendant qu'il est ouvert : fermeture propre sans erreur.
+    bouton.click()
+    expect(page.locator(".grand")).to_be_visible()
+    emettre(ecran, piece("ok", "ok", schemas=[]), ebauche("sans_schema"))
+    expect(page.locator(".grand")).to_be_hidden()
+    expect(page.locator("#schemas")).to_be_hidden()
+
+    # Ébauche sans schéma : message « En conception » inchangé.
+    page.get_by_role("button", name="sans_schema jamais généré").click()
+    expect(page.locator(".message-3d")).to_be_visible()
+    expect(page.locator("#schemas")).to_be_hidden()
+
+
+def test_schema_illisible_affiche_un_message_puis_se_retablit(ecran: Ecran) -> None:
+    ecran.schemas["boite/schemas/casse.png"] = b"pas un png"
+    ouvrir(ecran, ebauche("boite", schemas=[schema("boite", "casse.png", "v1")]))
+    page = ecran.page
+    expect(page.locator("#erreur-grand")).to_be_visible()
+    expect(page.locator("#erreur-grand")).to_have_text("Schéma illisible : casse.png")
+    expect(page.locator(".image-grand")).to_be_hidden()
+
+    # Remplacé par un PNG valide avec nouveau jeton : l'image réapparaît.
+    ecran.schemas["boite/schemas/casse.png"] = png(200, 100)
+    emettre(ecran, ebauche("boite", schemas=[schema("boite", "casse.png", "v2")]))
+    expect(page.locator("#erreur-grand")).to_be_hidden()
+    expect(page.locator(".image-grand")).to_be_visible()

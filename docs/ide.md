@@ -110,6 +110,15 @@ une fois dépliées (choix gardé dans les préférences). Une vignette s'ouvre 
 de la 3D ; « ← 3D » ou Échap y revient (Échap focalisé sur la ligne d'état pendant un run
 arrête d'abord le run).
 
+**Schémas** (`pieces/<racine>/schemas/`) : les images régulières (`.png`, `.jpg`, `.jpeg`,
+`.webp`, `.svg`, hors liens symboliques et fichiers cachés) sont partagées entre une racine
+(ébauche, pièce, lot ou hybride) et ses sous-pièces, servies par le protocole `asset:` (portée
+non récursive ouverte par dossier `schemas/` existant) et rechargées automatiquement quand leur
+taille ou date change. Sur une ébauche qui possède au moins un schéma, la zone centrale
+affiche directement le premier schéma en mode ajusté, avec bascule `100 %` / `Ajuster` ; sur
+une pièce, un lot ou une sous-pièce, la section `Schémas` de la colonne droite liste les
+vignettes ouvrables en grand à la place de la 3D (`← 3D` ou Échap revient à la 3D).
+
 ## États à l'écran
 
 `affichage()` (module `affichage`) décide seul, par pièce, de l'état montré et de la marque de

@@ -98,9 +98,11 @@ Ce fichier fixe les règles du code de `ide/`, décidées en revue et tenues par
   dans `style-src-elem` seul, pour les balises `<style>` d'xterm.js (rendu WebGL du
   terminal, seul admis) ; `script-src` et `style-src` restent `'self'`.
 - **Protocole asset** : `assetProtocol.scope` reste vide dans `tauri.conf.json` ; `preparer`
-  (`commandes.rs`) ouvre `<racine>/out/` au démarrage. Tauri y refuse `..`, les fichiers cachés
-  et un lien qui sort de `out/` (testé). L'écran forme l'adresse par `adresseDeSortie` de
-  `pont.js`, à partir du champ `sortie` de l'atelier.
+  (`commandes.rs`) ouvre `<racine>/out/` au démarrage, et `autoriser_schemas` ouvre en
+  non-récursif chaque dossier réel `pieces/<racine>/schemas/` contenant au moins une image
+  (sans suivre de lien symbolique). Tauri y refuse `..`, les fichiers cachés et un lien qui
+  sort du dossier autorisé (testé). L'écran forme l'adresse par `adresseDeSortie` (champ
+  `sortie`) ou `adresseDePiece` (champ `pieces_dir`) de `pont.js`.
 - **Configuration** : `tests/configuration.rs` liste les clés relues de `tauri.conf.json`, de la
   racine à la fenêtre ; une clé nouvelle (`devUrl`, `devCsp`, `assetProtocol`, `url` de
   fenêtre, capabilities en ligne) l'y ajoute, avec son test.

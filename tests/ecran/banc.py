@@ -45,6 +45,12 @@ TERMINAUX = {cas: reference["terminal"] for cas, reference in _lire("terminal").
 # Demandes de bandeau de fermeture (événement « fermeture ») pour 2, 1 et 0 terminaux vivants.
 FERMETURES = json.loads((CONTRAT / "fermeture.json").read_text(encoding="utf-8"))
 SORTIE = ENVELOPPE["sortie"]
+PIECES_DIR = ENVELOPPE["pieces_dir"]
+
+
+def schema(racine: str, nom: str = "schema_cotes.png", jeton: str = "v1") -> dict[str, str]:
+    """Une entrée de schéma, dans la forme renvoyée par `inventaire::schemas_de`."""
+    return {"nom": nom, "chemin": f"{racine}/schemas/{nom}", "jeton": jeton}
 
 
 def png(largeur: int, hauteur: int) -> bytes:
@@ -417,6 +423,8 @@ class Ecran:
     # Fichiers de out/ servis au protocole asset (None : 404) ; à défaut, un
     # pixel pour un PNG, le pavé pour un STL, une trace pour un .log.
     sortie: dict[str, bytes | None] = field(default_factory=dict)
+    # Fichiers de pieces/<racine>/schemas/ servis au protocole asset (None : 404).
+    schemas: dict[str, bytes | None] = field(default_factory=dict)
     _revision: int = 0
 
     def lire(self, relatif: str) -> bytes | None:
@@ -429,6 +437,16 @@ class Ecran:
             return PAVE
         if relatif.endswith(".log"):
             return TRACE
+        return None
+
+    def lire_schema(self, relatif: str) -> bytes | None:
+        """Le contenu servi pour `pieces/<relatif>` (sous `schemas/`), `None` pour un 404."""
+        if relatif in self.schemas:
+            return self.schemas[relatif]
+        if "/schemas/" in relatif and relatif.lower().endswith(
+            (".png", ".jpg", ".jpeg", ".webp", ".svg")
+        ):
+            return PIXEL
         return None
 
     def relever(self) -> None:

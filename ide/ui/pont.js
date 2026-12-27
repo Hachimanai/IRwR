@@ -17,6 +17,11 @@ export function adresseDeSortie(sortie, relatif) {
   return tauri.core.convertFileSrc(`${sortie}/${relatif}`);
 }
 
+// Adresse d'un fichier de pieces/ servi par le protocole asset ; `piecesDir` vient de l'atelier.
+export function adresseDePiece(piecesDir, relatif) {
+  return tauri.core.convertFileSrc(`${piecesDir}/${relatif}`);
+}
+
 // Canal de sortie d'un terminal : chaque lot d'octets, reçu en ArrayBuffer, arrive à `rappel` en
 // Uint8Array.
 export function canal(rappel) {

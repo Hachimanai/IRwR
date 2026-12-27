@@ -208,6 +208,7 @@
       "nom": "exemple",
       "pieces": [],
       "raison_bambu": "Bambu Studio introuvable",
+      "schemas": [],
       "terminal": {
         "etat": "aucun",
         "message": null,
@@ -258,6 +259,7 @@
       "nom": "neuve",
       "pieces": [],
       "raison_bambu": "Bambu Studio introuvable",
+      "schemas": [],
       "terminal": {
         "etat": "aucun",
         "message": null,
@@ -265,6 +267,7 @@
       }
     }
   ],
+  "pieces_dir": "/depot/pieces",
   "revision": 0,
   "sortie": "/depot/out"
 }

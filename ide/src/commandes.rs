@@ -7,7 +7,7 @@ use ide::bambu::{self, Lanceur, RefusBambu};
 use ide::cotes::{self, Demande, Lecture, RefusDeCote, Retour};
 use ide::etat;
 use ide::inventaire::{
-    self, Entree, Filiere, GenreEntree, IdPiece, id_valide, inventaire, nom_valide,
+    self, Entree, Filiere, GenreEntree, IdPiece, Schema, id_valide, inventaire, nom_valide,
 };
 use ide::preferences::{self, Preferences};
 use ide::runs::{Commande, Declencheur, FileDesRuns, Fin, Issue, Journal, RefusDArret, Runs};
@@ -69,15 +69,18 @@ pub struct PieceAffichee {
     pub raison_bambu: Option<String>,
     /// Sous-pièces d'un lot (vide pour toute autre entrée).
     pub pieces: Vec<PieceAffichee>,
+    /// Images de `pieces/<cle_terminal>/schemas/` partagées entre la racine et ses sous-pièces.
+    pub schemas: Vec<Schema>,
     pub terminal: ZoneDuTerminal,
 }
 
-/// Tout ce que l'écran montre ; `sortie` : chemin absolu de `out/`, base du protocole asset ;
-/// `bambu` : Bambu Studio trouvé.
+/// Tout ce que l'écran montre ; `sortie` : chemin absolu de `out/`, `pieces_dir` : chemin absolu
+/// de `pieces/`, bases du protocole asset ; `bambu` : Bambu Studio trouvé.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Atelier {
     pub revision: u64,
     pub sortie: String,
+    pub pieces_dir: String,
     pub pieces: Vec<PieceAffichee>,
     pub ecartes: Vec<String>,
     pub bambu: bool,
@@ -109,6 +112,7 @@ fn photographier_piece(
     libelle: String,
     cle_terminal: String,
     filiere: Option<Filiere>,
+    schemas: Vec<Schema>,
     terminal: ZoneDuTerminal,
 ) -> PieceAffichee {
     let (lu, verrou) = etat::lire_avec_verrou(racine, sortie, &nom);
@@ -126,6 +130,7 @@ fn photographier_piece(
         exports,
         raison_bambu,
         pieces: Vec::new(),
+        schemas,
         terminal,
         disparue,
         genre: GenreEntree::Piece,
@@ -184,10 +189,12 @@ pub fn photographier(
     terminaux: &EtatDesTerminaux,
 ) -> Atelier {
     let sortie = racine.join("out");
+    let pieces_dir = racine.join("pieces");
     let trouve = inventaire(racine);
     let mut pieces = Vec::new();
     for entree in &trouve.entrees {
         let nom = entree.nom().to_owned();
+        let schemas = inventaire::schemas_de(racine, &nom);
         let zone = affichage::terminal(
             terminaux.vies.get(&nom),
             terminaux.indisponible.as_ref(),
@@ -209,6 +216,7 @@ pub fn photographier(
                     exports: Vec::new(),
                     raison_bambu: affichage::raison_bambu(bambu, GenreEntree::Ebauche, 0, 0),
                     pieces: Vec::new(),
+                    schemas,
                     terminal: zone,
                 });
             }
@@ -227,6 +235,7 @@ pub fn photographier(
                     exports: Vec::new(),
                     raison_bambu: affichage::raison_bambu(bambu, GenreEntree::Hybride, 0, 0),
                     pieces: Vec::new(),
+                    schemas,
                     terminal: zone,
                 });
             }
@@ -240,6 +249,7 @@ pub fn photographier(
                     nom.clone(),
                     nom,
                     Some(*filiere),
+                    schemas,
                     zone,
                 ));
             }
@@ -261,6 +271,7 @@ pub fn photographier(
                             libelle,
                             nom.clone(),
                             Some(enfant.filiere),
+                            schemas.clone(),
                             zone.clone(),
                         )
                     })
@@ -295,6 +306,7 @@ pub fn photographier(
                     exports,
                     raison_bambu,
                     pieces: sous_pieces,
+                    schemas,
                     terminal: zone,
                 });
             }
@@ -329,6 +341,7 @@ pub fn photographier(
                     nom.clone(),
                     nom.clone(),
                     None,
+                    Vec::new(),
                     zone,
                 ));
             } else {
@@ -347,6 +360,7 @@ pub fn photographier(
                             libelle,
                             nom.clone(),
                             None,
+                            Vec::new(),
                             zone.clone(),
                         )
                     })
@@ -371,6 +385,7 @@ pub fn photographier(
                     exports: Vec::new(),
                     raison_bambu,
                     pieces: sous_pieces,
+                    schemas: Vec::new(),
                     terminal: zone,
                 });
             }
@@ -379,17 +394,52 @@ pub fn photographier(
     Atelier {
         revision: 0,
         sortie: sortie.to_string_lossy().into_owned(),
+        pieces_dir: pieces_dir.to_string_lossy().into_owned(),
         pieces,
         ecartes: trouve.ecartes,
         bambu,
     }
 }
 
-/// Le dernier `Atelier` envoyé à l'écran, et Bambu Studio tel que trouvé au démarrage.
+/// Le dernier `Atelier` envoyé à l'écran, les dossiers `schemas/` ouverts au protocole asset,
+/// et Bambu Studio tel que trouvé au démarrage.
 pub struct Ecran {
     racine: PathBuf,
     atelier: Atelier,
+    schemas_autorises: BTreeSet<PathBuf>,
     bambu: Option<Lanceur>,
+}
+
+/// Ouvre au protocole asset chaque dossier réel `pieces/<racine>/schemas/` non encore autorisé.
+fn autoriser_schemas<R: Runtime>(
+    app: &AppHandle<R>,
+    racine: &Path,
+    atelier: &Atelier,
+    autorises: &mut BTreeSet<PathBuf>,
+) {
+    let portee = app.asset_protocol_scope();
+    for piece in &atelier.pieces {
+        if piece.disparue || piece.schemas.is_empty() {
+            continue;
+        }
+        let Some(dossier) = inventaire::dossier_schemas(racine, &piece.cle_terminal) else {
+            continue;
+        };
+        if autorises.contains(&dossier) {
+            continue;
+        }
+        match portee.allow_directory(&dossier, false) {
+            Ok(()) => {
+                autorises.insert(dossier);
+            }
+            Err(erreur) => {
+                eprintln!(
+                    "ide : protocole asset refusé sur {} : {erreur}",
+                    dossier.display()
+                );
+            }
+        }
+    }
 }
 
 /// Ce que l'appli lance, où elle note ses runs et où elle garde les préférences de l'écran ; les
@@ -1068,10 +1118,13 @@ pub fn preparer<R: Runtime>(
         terminal::prendre_l_instance,
     ));
     let atelier = photographier(racine, &runs.file(), false, &terminaux.etat());
+    let mut schemas_autorises = BTreeSet::new();
+    autoriser_schemas(app, racine, &atelier, &mut schemas_autorises);
     app.manage(Mutex::new(runs));
     app.manage(Mutex::new(Ecran {
         racine: racine.to_path_buf(),
         atelier,
+        schemas_autorises,
         bambu: None,
     }));
     let (reveil, reception) = mpsc::channel();
@@ -1249,6 +1302,8 @@ pub fn rafraichir<R: Runtime>(app: &AppHandle<R>) -> Atelier {
     let file = verrouiller(&app.state::<Mutex<Runs>>()).file();
     let terminaux = verrouiller(&app.state::<Mutex<Terminaux>>()).etat();
     let mut nouveau = photographier(&ecran.racine, &file, ecran.bambu.is_some(), &terminaux);
+    let racine = ecran.racine.clone();
+    autoriser_schemas(app, &racine, &nouveau, &mut ecran.schemas_autorises);
     nouveau.revision = ecran.atelier.revision;
     if nouveau == ecran.atelier {
         return ecran.atelier.clone();
@@ -1415,6 +1470,26 @@ mod tests {
         ] {
             assert!(!portee.is_allowed(racine.join(refuse)), "{refuse}");
         }
+        // Un dossier schemas/ créé après le démarrage est autorisé à chaud au rafraîchissement,
+        // en non-récursif, sans ouvrir piece.py ni un sous-dossier.
+        fs::create_dir_all(racine.join("pieces/exemple/schemas/sous")).unwrap();
+        fs::write(racine.join("pieces/exemple/schemas/cotes.png"), b"png").unwrap();
+        fs::write(
+            racine.join("pieces/exemple/schemas/sous/profond.png"),
+            b"png",
+        )
+        .unwrap();
+        let rafraichi = rafraichir(app.handle());
+        let piece_ex = rafraichi
+            .pieces
+            .iter()
+            .find(|p| p.nom == "exemple")
+            .unwrap();
+        assert_eq!(piece_ex.schemas.len(), 1);
+        assert_eq!(piece_ex.schemas[0].nom, "cotes.png");
+        assert!(portee.is_allowed(racine.join("pieces/exemple/schemas/cotes.png")));
+        assert!(!portee.is_allowed(racine.join("pieces/exemple/schemas/sous/profond.png")));
+        assert!(!portee.is_allowed(racine.join("pieces/exemple/piece.py")));
         fs::remove_dir_all(racine).unwrap();
     }
 
@@ -1970,6 +2045,7 @@ mod tests {
         ))
         .unwrap();
         atelier["sortie"] = "/depot/out".into();
+        atelier["pieces_dir"] = "/depot/pieces".into();
         let texte = serde_json::to_string_pretty(&atelier).unwrap() + "\n";
         comparer_a_la_reference(&fixtures().join("../atelier.json"), &texte);
         fs::remove_dir_all(racine).unwrap();

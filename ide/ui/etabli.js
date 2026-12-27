@@ -1,6 +1,6 @@
 // Écran Établi : dessine l'atelier que pousse le cœur (commande `atelier`, événement
 // `affichage`), sans déduire aucun état ; tout texte venu du cœur passe par textContent.
-import { adresseDeSortie, ecouter, invoquer } from "./pont.js";
+import { adresseDePiece, adresseDeSortie, ecouter, invoquer } from "./pont.js";
 import {
   allerAuTerminal,
   annulerFermetureTerminal,
@@ -44,8 +44,12 @@ const ecran = {
   // État courant du chargement 3D combiné du lot sélectionné et pièce survolée en 3D.
   lot3d: { nom: null, enChargement: false, affichees: 0, illisibles: 0 },
   survolLot: null,
-  // Vue PNG ouverte en grand à la place de la 3D, par son nom.
+  // Vue PNG ou schéma ouvert en grand à la place de la 3D : { type: "vue" | "schema", nom }.
   grande: null,
+  // Mode d'affichage d'un schéma en grand : ajusté à la zone ou taille réelle (100 %).
+  zoomSchema: "ajuste",
+  // Adresse d'un schéma en grand dont le chargement a échoué.
+  grandIllisible: null,
   // Adresse d'un STL que la vue 3D n'a pas pu lire.
   stlIllisible: null,
   recu: false,
@@ -718,23 +722,81 @@ async function noterPng(image) {
   if (ancienne) URL.revokeObjectURL(ancienne);
 }
 
-// Vue PNG ouverte en grand, à la place de la 3D, avec la marque des vues PNG ; rend vrai si
-// elle est ouverte. Sans son PNG, elle se ferme.
+// Adresse d'un schéma de pieces/<racine>/schemas/, marquée par son jeton.
+function adresseSchema(schema) {
+  const base = ecran.atelier?.pieces_dir;
+  if (!base || !schema?.chemin) return null;
+  return `${adresseDePiece(base, schema.chemin)}?jeton=${encodeURIComponent(schema.jeton ?? "")}`;
+}
+
+function libelleSchema(nom) {
+  return nom.replace(/\.[^.]+$/, "") || nom;
+}
+
+// Schéma actif dans la visionneuse : celui choisi par clic, ou le premier sur une ébauche.
+function schemaActif(p) {
+  const schemas = p?.schemas ?? [];
+  if (!schemas.length) return null;
+  if (ecran.grande?.type === "schema") {
+    const trouve = schemas.find((s) => s.nom === ecran.grande.nom);
+    if (trouve) return trouve;
+  }
+  return estEbauche(p) ? schemas[0] : null;
+}
+
+// Vue PNG ou schéma ouvert en grand, à la place de la 3D ; rend vrai si la visionneuse est
+// ouverte. Sans son image, elle se ferme.
 function dessinerEnGrand(p) {
-  const adresse = ecran.grande ? adressePng(p, ecran.grande) : null;
-  const vignette = adresse ? $("vues").querySelector(`[data-vue="${ecran.grande}"]`) : null;
   const vueGrande = $("zone-3d").querySelector(".grand");
+  const cadre = vueGrande.querySelector(".cadre-grand");
+  const image = vueGrande.querySelector(".image-grand");
+  const erreurGrand = $("erreur-grand");
+  const zoom = $("zoom-grand");
+  const retour = $("retour-3d");
+  const legende = vueGrande.querySelector(".legende-grand");
+
+  const schema = schemaActif(p);
+  if (schema) {
+    const adresse = adresseSchema(schema);
+    const autoEbauche = estEbauche(p);
+    const ajuste = ecran.zoomSchema !== "reel";
+    vueGrande.hidden = false;
+    retour.hidden = autoEbauche;
+    zoom.hidden = false;
+    texte(zoom, ajuste ? "100 %" : "Ajuster");
+    zoom.setAttribute("aria-pressed", String(!ajuste));
+    cadre.classList.toggle("ajuste", ajuste);
+    const illisible = Boolean(adresse) && ecran.grandIllisible === adresse;
+    poserImage(image, adresse);
+    image.hidden = !adresse || illisible;
+    image.alt = `schéma ${libelleSchema(schema.nom)}`;
+    image.classList.remove("grise");
+    erreurGrand.hidden = !illisible;
+    texte(erreurGrand, illisible ? `Schéma illisible : ${schema.nom}` : "");
+    texte(legende, libelleSchema(schema.nom));
+    legende.title = schema.nom;
+    return true;
+  }
+
+  const vueNom = ecran.grande?.type === "vue" ? ecran.grande.nom : null;
+  const adresse = vueNom ? adressePng(p, vueNom) : null;
+  const vignette = adresse ? $("vues").querySelector(`[data-vue="${vueNom}"]`) : null;
   if (!adresse && ecran.grande) {
-    const vue = ecran.grande;
+    const ancienne = ecran.grande;
     ecran.grande = null;
-    if (vueGrande.contains(document.activeElement)) ecran.focusARendre = vue;
+    if (vueGrande.contains(document.activeElement)) ecran.focusARendre = ancienne;
   }
   vueGrande.hidden = !adresse;
-  const image = vueGrande.querySelector(".image-grand");
-  poserImage(image, adresse, p?.nom, ecran.grande);
+  retour.hidden = false;
+  zoom.hidden = true;
+  cadre.classList.remove("ajuste");
+  erreurGrand.hidden = true;
+  texte(erreurGrand, "");
+  poserImage(image, adresse, p?.nom, vueNom ?? "");
   image.alt = vignette?.querySelector("img").alt ?? "";
   image.classList.toggle("grise", p?.affichage.vues_png === "en cours");
-  texte(vueGrande.querySelector(".legende-grand"), vignette?.querySelector("figcaption").textContent);
+  texte(legende, vignette?.querySelector("figcaption").textContent);
+  legende.title = "";
   return Boolean(adresse);
 }
 
@@ -769,7 +831,9 @@ function mettreAJourZoneLot(p) {
   $("recadrer").hidden = !montrerControles;
 
   let texteBandeau = "";
-  if (enChargement) {
+  if (enGrand && ecran.grande?.type === "schema") {
+    texteBandeau = "";
+  } else if (enChargement) {
     texteBandeau = "chargement…";
   } else if (affichees > 0) {
     const morceaux = [];
@@ -813,18 +877,18 @@ function dessinerVue3d(p) {
         : p.terminal.etat === "autre fenêtre"
           ? p.terminal.message
           : null;
-    zone.querySelector(".message-3d").hidden = false;
+    zone.querySelector(".message-3d").hidden = enGrand;
     texte(
       zone.querySelector(".texte-3d"),
       ouvert
         ? "En conception — décrire la pièce ou le lot dans le terminal agy ci-dessous"
         : "En conception — ouvrir le terminal agy pour choisir la filière et créer la pièce ou le lot",
     );
-    btnOuvrirTerm.hidden = ouvert;
+    btnOuvrirTerm.hidden = ouvert || enGrand;
     btnOuvrirTerm.setAttribute("aria-disabled", String(Boolean(raisonTerm)));
     btnOuvrirTerm.title = raisonTerm ?? "";
-    raisonTerm3d.hidden = ouvert || !raisonTerm;
-    texte(raisonTerm3d, !ouvert ? raisonTerm : "");
+    raisonTerm3d.hidden = ouvert || enGrand || !raisonTerm;
+    texte(raisonTerm3d, !ouvert && !enGrand ? raisonTerm : "");
     bandeau(zone.querySelector(".bandeau"), null, false);
     return;
   }
@@ -842,7 +906,7 @@ function dessinerVue3d(p) {
     zone.querySelector(".generer-3d").hidden = true;
     btnOuvrirTerm.hidden = true;
     raisonTerm3d.hidden = true;
-    zone.querySelector(".message-3d").hidden = false;
+    zone.querySelector(".message-3d").hidden = enGrand;
     texte(zone.querySelector(".texte-3d"), a.message ?? "dossier hybride");
     bandeau(zone.querySelector(".bandeau"), null, false);
     return;
@@ -961,7 +1025,9 @@ function dessinerVue3d(p) {
   texte(btnGen, "Générer");
   btnGen.hidden = !a?.generer || marque !== "vide";
   $("recadrer").hidden = !webgl || !montre || enGrand;
-  if (enGrand) bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, true);
+  if (enGrand) {
+    bandeau(zone.querySelector(".bandeau"), ecran.grande?.type === "vue" ? a?.bandeau_png : null, true);
+  }
   else if (webgl) bandeau(zone.querySelector(".bandeau"), a?.bandeau_3d, montre);
   else bandeau(zone.querySelector(".bandeau"), a?.bandeau_png, Boolean(repli));
 }
@@ -1036,6 +1102,57 @@ function dessinerPiecesDuLot(p) {
   }
 }
 
+function vignetteDeSchema(schema) {
+  const figure = document.createElement("figure");
+  figure.className = "vue vignette";
+  figure.dataset.schema = schema.nom;
+  const bouton = document.createElement("button");
+  bouton.className = "ouvrir";
+  bouton.type = "button";
+  bouton.title = "ouvrir en grand";
+  const image = document.createElement("img");
+  image.alt = `schéma ${libelleSchema(schema.nom)}`;
+  bouton.append(image);
+  bouton.addEventListener("click", () => ouvrirSchema(schema.nom));
+  const legende = document.createElement("figcaption");
+  figure.append(bouton, legende);
+  return figure;
+}
+
+function dessinerSchemas(p) {
+  const section = $("schemas");
+  const schemas = p?.schemas ?? [];
+  section.hidden = schemas.length === 0;
+  if (!schemas.length) return;
+  texte($("titre-schemas"), schemas.length > 1 ? `Schémas (${schemas.length})` : "Schémas");
+  const grille = $("grille-schemas");
+  const structure = [p.nom, ...schemas.map((s) => s.nom)].join("\0");
+  if (grille.dataset.structure !== structure) {
+    const focusNom =
+      document.activeElement?.closest?.("#grille-schemas .vignette")?.dataset.schema ?? null;
+    grille.dataset.structure = structure;
+    grille.replaceChildren(...schemas.map(vignetteDeSchema));
+    if (focusNom) {
+      const cible = [...grille.querySelectorAll(".vignette")].find(
+        (f) => f.dataset.schema === focusNom,
+      );
+      cible?.querySelector(".ouvrir")?.focus();
+    }
+  }
+  const actif = schemaActif(p);
+  const figures = [...grille.querySelectorAll(".vignette")];
+  for (const [i, schema] of schemas.entries()) {
+    const figure = figures[i];
+    const image = figure.querySelector("img");
+    poserImage(image, adresseSchema(schema));
+    const bouton = figure.querySelector(".ouvrir");
+    bouton.setAttribute("aria-pressed", String(actif?.nom === schema.nom));
+    const legende = figure.querySelector("figcaption");
+    texte(legende, libelleSchema(schema.nom));
+    legende.title = schema.nom;
+  }
+}
+
 function dessinerColonne(p) {
   const cotes = document.querySelector(".cotes");
   if (estLot(p)) {
@@ -1044,6 +1161,7 @@ function dessinerColonne(p) {
     $("message-colonne").hidden = true;
     $("pieces-lot").hidden = false;
     dessinerPiecesDuLot(p);
+    dessinerSchemas(p);
     return;
   }
   if (estEbauche(p)) {
@@ -1051,6 +1169,7 @@ function dessinerColonne(p) {
     cotes.hidden = true;
     $("pieces-lot").hidden = true;
     $("message-colonne").hidden = true;
+    dessinerSchemas(p);
     return;
   }
   if (estHybride(p)) {
@@ -1059,6 +1178,7 @@ function dessinerColonne(p) {
     $("pieces-lot").hidden = true;
     $("message-colonne").hidden = false;
     texte($("texte-colonne"), p.affichage.message ?? "dossier hybride");
+    dessinerSchemas(p);
     return;
   }
   $("vues").hidden = false;
@@ -1067,6 +1187,7 @@ function dessinerColonne(p) {
   $("message-colonne").hidden = true;
   dessinerVues(p);
   dessinerCotes(p);
+  dessinerSchemas(p);
 }
 
 function dessinerVues(p) {
@@ -1085,7 +1206,10 @@ function dessinerVues(p) {
     poserImage(image, depliee ? adresse : null, p?.nom, figure.dataset.vue);
     figure.hidden = !adresse || !depliee;
     const ouvrir = figure.querySelector(".ouvrir");
-    ouvrir.setAttribute("aria-pressed", String(figure.dataset.vue === ecran.grande));
+    ouvrir.setAttribute(
+      "aria-pressed",
+      String(ecran.grande?.type === "vue" && figure.dataset.vue === ecran.grande.nom),
+    );
   }
   bandeau(section.querySelector(".bandeau"), p?.affichage.bandeau_png, montre);
   const plus = $("plus-de-vues");
@@ -1403,30 +1527,56 @@ function genererApres(ecriture) {
 
 // Ouvre une vue PNG en grand à la place de la 3D, à sa taille réelle.
 function ouvrirEnGrand(vue) {
-  ecran.grande = vue;
+  ecran.grande = { type: "vue", nom: vue };
   dessinerPiece();
   // Chaque vue s'ouvre par son coin haut gauche, pas au défilement de la précédente.
   $("zone-3d").querySelector(".cadre-grand").scrollTo(0, 0);
   $("retour-3d").focus();
 }
 
-// Rend le focus à la vignette de la vue `vue` ; repliée ou sans PNG, à « +6 vues », sinon à
-// Générer.
-function rendreLeFocus(vue) {
-  const candidats = [
-    document.querySelector(`.vignette[data-vue="${vue}"] .ouvrir`),
-    $("plus-de-vues"),
-    $("generer"),
-  ];
+// Ouvre un schéma en grand dans la zone centrale.
+function ouvrirSchema(nom) {
+  ecran.grande = { type: "schema", nom };
+  ecran.grandIllisible = null;
+  dessinerPiece();
+  $("zone-3d").querySelector(".cadre-grand").scrollTo(0, 0);
+  if (!$("retour-3d").hidden) $("retour-3d").focus();
+  else $("zoom-grand").focus();
+}
+
+function basculerZoomSchema() {
+  ecran.zoomSchema = ecran.zoomSchema === "reel" ? "ajuste" : "reel";
+  dessinerPiece();
+  $("zone-3d").querySelector(".cadre-grand").scrollTo(0, 0);
+}
+
+// Rend le focus à la vignette qui avait ouvert la vue ou le schéma ; sinon à un contrôle voisin.
+function rendreLeFocus(ancienne) {
+  const candidats =
+    ancienne?.type === "schema"
+      ? [
+          [...document.querySelectorAll("#grille-schemas .vignette")].find(
+            (f) => f.dataset.schema === ancienne.nom,
+          )?.querySelector(".ouvrir"),
+          $("generer"),
+          boutonDeListe(ecran.choisie),
+        ]
+      : [
+          ancienne?.nom
+            ? document.querySelector(`.vignette[data-vue="${ancienne.nom}"] .ouvrir`)
+            : null,
+          $("plus-de-vues"),
+          $("generer"),
+        ];
   candidats.find((element) => element?.offsetParent)?.focus();
 }
 
-// Revient à la 3D ; le focus retourne à la vignette qui avait ouvert la vue.
+// Revient à la 3D ; le focus retourne à la vignette qui avait ouvert la vue ou le schéma.
 function fermerEnGrand() {
-  const vue = ecran.grande;
+  const ancienne = ecran.grande;
   ecran.grande = null;
   dessinerPiece();
-  rendreLeFocus(vue);
+  rendreLeFocus(ancienne);
 }
 
 // Lance le rendu de la pièce ou du lot `nom`, par défaut la sélection courante.
@@ -1543,7 +1693,7 @@ function clavier(evenement) {
     remettre(champ);
   } else if (key === "Escape" && cible?.closest(".ligne") && piece()?.affichage.arreter) {
     arreter();
-  } else if (key === "Escape" && ecran.grande) {
+  } else if (key === "Escape" && ecran.grande && !estEbauche(piece())) {
     fermerEnGrand();
   } else if ((key === "ArrowDown" || key === "ArrowUp") && cible?.classList.contains("ligne-piece")) {
     voisine(cible, key === "ArrowDown" ? 1 : -1);
@@ -1629,12 +1779,26 @@ function brancher() {
     figure.querySelector(".ouvrir").addEventListener("click", () => ouvrirEnGrand(figure.dataset.vue));
   }
   $("retour-3d").addEventListener("click", fermerEnGrand);
+  $("zoom-grand").addEventListener("click", basculerZoomSchema);
   $("quitter").addEventListener("click", quitter);
   $("annuler-fermeture").addEventListener("click", annulerFermeture);
   brancherTerminal(refuser, noterPreferences);
   for (const image of document.querySelectorAll(".vignette img, .image-grand, .repli-iso")) {
     image.addEventListener("load", () => noterPng(image));
   }
+  const imageGrande = $("zone-3d").querySelector(".image-grand");
+  imageGrande.addEventListener("load", () => {
+    if (ecran.grandIllisible && ecran.grandIllisible === imageGrande.getAttribute("src")) {
+      ecran.grandIllisible = null;
+      dessinerEnGrand(piece());
+    }
+  });
+  imageGrande.addEventListener("error", () => {
+    const adresse = imageGrande.getAttribute("src");
+    if (!adresse || !schemaActif(piece()) || ecran.grandIllisible === adresse) return;
+    ecran.grandIllisible = adresse;
+    dessinerEnGrand(piece());
+  });
   document.addEventListener("keydown", clavier);
   $("trace").addEventListener("toggle", () => {
     ecran.journal = "";

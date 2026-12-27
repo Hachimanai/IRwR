@@ -14,6 +14,17 @@ pub(crate) const FICHIERS: [(&str, Filiere); 2] = [
     ("scene.py", Filiere::Blender),
 ];
 
+/// Extensions d'images reconnues dans `pieces/<racine>/schemas/`.
+const EXTENSIONS_SCHEMA: &[&str] = &["png", "jpg", "jpeg", "webp", "svg"];
+
+/// Image de schéma dans `pieces/<racine>/schemas/`, avec son jeton de version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Schema {
+    pub nom: String,
+    pub chemin: String,
+    pub jeton: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Filiere {
@@ -271,6 +282,72 @@ pub fn nom_valide(nom: &str) -> bool {
 /// Règle d'identifiant canonique : `<nom>` ou `<lot>/<piece>`.
 pub fn id_valide(identifiant: &str) -> bool {
     IdPiece::analyser(identifiant).is_some()
+}
+
+/// Résout `pieces/<nom_racine>/schemas` en vérifiant chaque segment sans suivre de lien.
+pub fn dossier_schemas(racine: &Path, nom_racine: &str) -> Option<PathBuf> {
+    if !nom_valide(nom_racine) {
+        return None;
+    }
+    let pieces = racine.join("pieces");
+    verifier_dossier_reel(&pieces).ok()?;
+    let dossier = pieces.join(nom_racine);
+    verifier_dossier_reel(&dossier).ok()?;
+    let schemas = dossier.join("schemas");
+    verifier_dossier_reel(&schemas).ok()?;
+    Some(schemas)
+}
+
+fn jeton_fichier(meta: &fs::Metadata) -> String {
+    let horodatage = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()))
+        .unwrap_or((0, 0));
+    format!("{}-{}-{}", meta.len(), horodatage.0, horodatage.1)
+}
+
+/// Images régulières (hors fichiers cachés et liens) de `pieces/<nom_racine>/schemas/`, triées.
+pub fn schemas_de(racine: &Path, nom_racine: &str) -> Vec<Schema> {
+    let Some(dossier) = dossier_schemas(racine, nom_racine) else {
+        return Vec::new();
+    };
+    let Ok(entrees) = fs::read_dir(&dossier) else {
+        return Vec::new();
+    };
+    let mut trouves = Vec::new();
+    for entree in entrees.flatten() {
+        let nom = entree.file_name().to_string_lossy().into_owned();
+        if nom.starts_with('.') {
+            continue;
+        }
+        let chemin = entree.path();
+        let extension = chemin
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        if !extension
+            .as_deref()
+            .is_some_and(|e| EXTENSIONS_SCHEMA.contains(&e))
+        {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&chemin) else {
+            continue;
+        };
+        let genre = meta.file_type();
+        if genre.is_symlink() || !genre.is_file() {
+            continue;
+        }
+        trouves.push(Schema {
+            chemin: format!("{nom_racine}/schemas/{nom}"),
+            jeton: jeton_fichier(&meta),
+            nom,
+        });
+    }
+    trouves.sort_by(|a, b| a.nom.cmp(&b.nom));
+    trouves
 }
 
 fn filieres_du_dossier(dossier: &Path) -> Vec<Filiere> {
@@ -667,6 +744,41 @@ mod tests {
         });
         assert!(matches!(echec, Err(RefusDeCreation::Ecriture(_))));
         assert!(!racine.join("pieces/rate_notes").exists());
+        fs::remove_dir_all(racine).unwrap();
+    }
+
+    #[test]
+    fn schemas_de_filtre_trie_refuse_les_liens_et_change_de_jeton() {
+        let racine = dossier_jetable("schemas-de");
+        let schemas = racine.join("pieces/boite/schemas");
+        fs::create_dir_all(&schemas).unwrap();
+        fs::write(schemas.join("b_vue.PNG"), b"png-b").unwrap();
+        fs::write(schemas.join("a_cotes.svg"), b"<svg/>").unwrap();
+        fs::write(schemas.join("c_croquis.jpg"), b"jpg").unwrap();
+        fs::write(schemas.join(".cache.png"), b"cache").unwrap();
+        fs::write(schemas.join("notes.txt"), b"txt").unwrap();
+        fs::create_dir_all(schemas.join("sous.png")).unwrap();
+        let ailleurs = racine.join("ailleurs.png");
+        fs::write(&ailleurs, b"secret").unwrap();
+        symlink(&ailleurs, schemas.join("lien.png")).unwrap();
+
+        let liste = schemas_de(&racine, "boite");
+        let noms: Vec<&str> = liste.iter().map(|s| s.nom.as_str()).collect();
+        assert_eq!(noms, vec!["a_cotes.svg", "b_vue.PNG", "c_croquis.jpg"]);
+        assert_eq!(liste[0].chemin, "boite/schemas/a_cotes.svg");
+
+        let jeton_avant = liste[1].jeton.clone();
+        fs::write(schemas.join("b_vue.PNG"), b"png-b-plus-long").unwrap();
+        let apres = schemas_de(&racine, "boite");
+        assert_ne!(apres[1].jeton, jeton_avant);
+
+        // Un dossier schemas/ qui est un lien symbolique est refusé.
+        fs::create_dir_all(racine.join("pieces/liee")).unwrap();
+        symlink(&schemas, racine.join("pieces/liee/schemas")).unwrap();
+        assert!(schemas_de(&racine, "liee").is_empty());
+        assert!(schemas_de(&racine, "../boite").is_empty());
+        assert!(schemas_de(&racine, "absente").is_empty());
+
         fs::remove_dir_all(racine).unwrap();
     }
 }
