@@ -86,7 +86,7 @@ code. Les poser une à une fait perdre un aller-retour par question.
   avec l'image sous les yeux et répond « 1 : 12,4 ; 2 : … » sans ambiguïté sur ce qu'est
   chaque cote. Le schéma se dessine en Python, matplotlib hors du projet
   (`uv run --no-project --with matplotlib python schema.py`), ou à partir des vues d'une
-  ébauche ; s'écrit dans le dossier scratch (pas dans `pieces/`, il ne se versionne pas) et se
+  ébauche ; s'écrit dans `pieces/<nom>/schemas/` (versionné avec la pièce, comme `photos/`) et se
   relit avec `read_file` avant d'être montré, pour vérifier que les cotes tombent au bon endroit.
 - Proposer une valeur par défaut quand il y en a une sensée (« sinon je pars sur 3 mm »), pour
   que l'utilisateur puisse répondre « ok ».
@@ -102,7 +102,7 @@ dans l'IDE commence en ébauche avec `pieces/<nom>/NOTES.md` seul) :
 
 - **pièce seule** : `pieces/<nom>/piece.py` (ou `scene.py`) et `pieces/<nom>/NOTES.md` ;
 - **lot** : un sous-dossier par solide (`pieces/<nom>/<sous>/piece.py` ou `scene.py`), avec les
-  ressources partagées (`NOTES.md`, `photos/`, `polices/`, module commun) à la racine `pieces/<nom>/`
+  ressources partagées (`NOTES.md`, `photos/`, `schemas/`, `polices/`, module commun) à la racine `pieces/<nom>/`
   et aucun `piece.py` / `scene.py` à la racine du lot.
 
 Poser les cotes en constantes nommées en tête de fichier, et renseigner `NOTES.md` avec les cotes

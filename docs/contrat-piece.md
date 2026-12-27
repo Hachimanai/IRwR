@@ -10,7 +10,7 @@
   un dossier racine `pieces/<lot>/` contenant un sous-dossier par solide
   (`pieces/<lot>/<piece>/piece.py` ou `scene.py`), sans `piece.py` ni `scene.py` à la racine du
   lot (un dossier hybride est refusé). Les ressources partagées (`NOTES.md`, `photos/`,
-  `polices/`, module commun) vivent à la racine `pieces/<lot>/`.
+  `schemas/`, `polices/`, module commun) vivent à la racine `pieces/<lot>/`.
 - Un dossier racine `pieces/<nom>/` sans source (`piece.py`/`scene.py` ni sous-dossier pièce)
   mais contenant `NOTES.md` est une **ébauche** reconnue par l'IDE ; `NOTES.md` est requis pour
   qu'un dossier vide soit reconnu comme ébauche (pour une pièce ou un lot, il documente le
