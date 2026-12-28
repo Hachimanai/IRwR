@@ -61,7 +61,17 @@ fn fermer_sur_signal(app: AppHandle) {
     }
 }
 
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn g_set_prgname(prgname: *const libc::c_char);
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    // SAFETY : chaîne C statique pour que GTK émette `fr.irwr.atelier` comme app_id Wayland.
+    unsafe {
+        g_set_prgname(c"fr.irwr.atelier".as_ptr());
+    }
     let courant = std::env::current_dir().expect("dossier courant illisible");
     let Some(racine) = ide::racine_du_depot(&courant) else {
         eprintln!(

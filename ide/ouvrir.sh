@@ -10,24 +10,32 @@ cargo=${CARGO:-cargo}
 case "${1:-}" in
     "") ;;
     --menu)
-        dossier=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+        base=${XDG_DATA_HOME:-$HOME/.local/share}
+        dossier=$base/applications
+        icone=$base/icons/hicolor/512x512/apps/fr.irwr.atelier.png
         depot=$(dirname "$ide")
-        mkdir -p "$dossier"
-        cat >"$dossier/irwr-atelier.desktop" <<FIN
+        mkdir -p "$dossier" "$(dirname "$icone")"
+        ln -sf "$ide/icons/icon.png" "$icone"
+        rm -f "$dossier/irwr-atelier.desktop"
+        cat >"$dossier/fr.irwr.atelier.desktop" <<FIN
 [Desktop Entry]
 Type=Application
 Name=Atelier IRwR
 Comment=IDE de l'atelier de pièces 3D
 Exec="$ide/ouvrir.sh"
 Path=$depot
-Icon=$ide/icons/icon.png
+Icon=fr.irwr.atelier
+StartupWMClass=fr.irwr.atelier
 Terminal=false
 Categories=Development;
 FIN
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t "$base/icons/hicolor" >/dev/null 2>&1
+        fi
         if command -v kbuildsycoca6 >/dev/null 2>&1; then
             kbuildsycoca6 >/dev/null 2>&1
         fi
-        echo "ide : entrée de menu écrite dans $dossier/irwr-atelier.desktop"
+        echo "ide : entrée de menu écrite dans $dossier/fr.irwr.atelier.desktop"
         exit 0
         ;;
     *)
